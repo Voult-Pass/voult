@@ -41,6 +41,9 @@ pub struct SettingsScreen {
     /// What the field was filled with, to follow a rename made elsewhere.
     name_shown: String,
     settings: Option<Settings>,
+    /// The settings as they were when first read, which the sliders keep a
+    /// place for.
+    loaded: Option<Settings>,
     browsers: Option<Vec<Browser>>,
     /// "Never for this site".
     never: Vec<String>,
@@ -60,7 +63,7 @@ impl SettingsScreen {
             .and_then(|s| s.vault_name.clone())
             .unwrap_or_default();
         let name = ui::input_state(window, cx, "Vault name", &name_shown);
-        let mailbox = cx.new(MailboxConnect::new);
+        let mailbox = cx.new(|cx| MailboxConnect::new(cx).on_page());
         let subs = vec![
             cx.observe_in(&session, window, |this, _, window, cx| {
                 this.follow_name(window, cx);
@@ -88,6 +91,7 @@ impl SettingsScreen {
             name,
             name_shown,
             settings: None,
+            loaded: None,
             browsers: None,
             never: Vec::new(),
             mailbox,
@@ -132,7 +136,10 @@ impl SettingsScreen {
             let reply = reply.await;
             let _ = this.update(cx, |this, cx| {
                 match reply {
-                    Ok(Reply::Settings(settings)) => this.settings = Some(settings),
+                    Ok(Reply::Settings(settings)) => {
+                        this.loaded.get_or_insert(settings);
+                        this.settings = Some(settings);
+                    }
                     Ok(_) => {}
                     Err(e) => this.error = Some(e.message.into()),
                 }
@@ -219,7 +226,8 @@ impl SettingsScreen {
         cx.spawn(async move |this, cx| {
             if let Err(e) = reply.await {
                 let _ = this.update(cx, |this, cx| {
-                    ui::toast(cx, e.message);
+                    ui::toast(cx, format!("Not saved. {}", e.message));
+                    // The daemon's value goes back on the control.
                     this.load(cx);
                 });
             }

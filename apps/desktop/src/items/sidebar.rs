@@ -3,8 +3,10 @@
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
 use gpui_component::input::{InputEvent, InputState};
+use gpui_component::scroll::ScrollableElement as _;
+use gpui_component::tooltip::Tooltip;
 use voult_core::FolderId;
-use voult_proto::app::{Reply, Request};
+use voult_proto::app::{FolderRow, Reply, Request};
 
 use crate::daemon::{self, Listing};
 use crate::settings::Section;
@@ -289,6 +291,52 @@ impl Sidebar {
     }
 }
 
+/// From one row's top to the next one's: the same everywhere.
+const BETWEEN: Rems = theme::at(4.);
+
+impl Sidebar {
+    /// A folder's row. The open one carries its menu inside it.
+    fn folder(&self, i: usize, folder: &FolderRow, window: &Window, cx: &mut Context<Self>) -> Div {
+        let id = folder.id;
+        let open = self.nav.read(cx).place == Place::Folder(id);
+        let name = ui::shown(folder.name.clone());
+        // Longer than what fits beside its count.
+        let cut = name.chars().count() > if theme::tight(window) { 10 } else { 18 };
+        let row = self
+            .entry(
+                ("folder", i),
+                "folder",
+                name.clone(),
+                Some(folder.count as usize),
+                Place::Folder(id),
+                cx,
+            )
+            .when(open, |d| d.pr(theme::at(40.)))
+            .when(cut, |d| {
+                d.tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
+            });
+        let menu = open.then(|| {
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .right(theme::at(6.))
+                .flex()
+                .items_center()
+                // A press on the menu is not one on the row under it.
+                .occlude()
+                .child(self.folder_menu(id, folder.name.clone(), cx))
+        });
+        div()
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .child(row)
+            .children(menu)
+    }
+}
+
 impl Render for Sidebar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let session = daemon::session(cx);
@@ -296,31 +344,11 @@ impl Render for Sidebar {
         let ready = session.listing == Listing::Ready;
         let list = session.list.clone();
         let unfiled = list.items.iter().filter(|i| i.folder.is_none()).count();
-        let place = self.nav.read(cx).place;
         let mut folders: Vec<Div> = list
             .folders
             .iter()
             .enumerate()
-            .map(|(i, f)| {
-                let row = self.entry(
-                    ("folder", i),
-                    "folder",
-                    f.name.clone(),
-                    Some(f.count as usize),
-                    Place::Folder(f.id),
-                    cx,
-                );
-                let open = place == Place::Folder(f.id);
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap_1()
-                    .child(row.flex_1().min_w_0())
-                    .when(open, |d| {
-                        d.child(self.folder_menu(f.id, f.name.clone(), cx))
-                    })
-            })
+            .map(|(i, folder)| self.folder(i, folder, window, cx))
             .collect();
         if unfiled > 0 && !list.folders.is_empty() {
             let row = self.entry(
@@ -334,13 +362,11 @@ impl Render for Sidebar {
             folders.push(div().flex().flex_col().flex_none().child(row));
         }
         if ready {
-            let new = ui::button("new-folder", "New folder")
-                .ghost()
-                .icon("plus")
-                .on_click(
-                    cx.listener(|this, _, window, cx| this.name_dialog(None, "", window, cx)),
-                );
-            folders.push(div().flex().flex_none().child(new));
+            // A row like the others, so that its icon stands under theirs.
+            let new = ui::nav_row("new-folder", "plus", "New folder", None, false).on_click(
+                cx.listener(|this, _, window, cx| this.name_dialog(None, "", window, cx)),
+            );
+            folders.push(div().flex().flex_col().flex_none().child(new));
         }
         let folders = self.follow.parts(folders, window, cx);
         div()
@@ -352,7 +378,7 @@ impl Render for Sidebar {
             .px(theme::at(10.))
             .pt_1()
             .pb_2()
-            .gap(theme::at(2.))
+            .gap(BETWEEN)
             .child(self.entry(
                 "all",
                 "items",
@@ -362,19 +388,32 @@ impl Render for Sidebar {
                 cx,
             ))
             .child(
+                // The folders scroll between "All items" and the foot.
                 div()
-                    .id("folders")
+                    .relative()
                     .flex()
                     .flex_col()
                     .flex_1()
                     .min_h_0()
-                    .gap_1()
-                    // Room for the focus ring, which scrolling would clip.
-                    .m(px(-4.))
-                    .p(px(4.))
-                    .overflow_y_scroll()
-                    .track_scroll(&self.follow.scroll)
-                    .children(folders),
+                    // Room for the focus ring, which scrolling would clip, and a
+                    // step before the foot when a row is cut off there.
+                    .mx(px(-4.))
+                    .mt(px(-4.))
+                    .mb(theme::at(8.))
+                    .child(
+                        div()
+                            .id("folders")
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_h_0()
+                            .gap(BETWEEN)
+                            .p(px(4.))
+                            .overflow_y_scroll()
+                            .track_scroll(&self.follow.scroll)
+                            .children(folders),
+                    )
+                    .vertical_scrollbar(&self.follow.scroll),
             )
             .child(self.entry(
                 "trash",

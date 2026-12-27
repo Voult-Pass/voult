@@ -1,13 +1,15 @@
-//! How the editor looks.
+//! How the editor looks: a head with the title, the fields in a column that
+//! scrolls and follows the keyboard, and a foot with Cancel and Save.
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
-use gpui_component::input::{Copy, Cut, IndentInline, OutdentInline};
+use gpui_component::input::{Copy, Cut, IndentInline, InputState, OutdentInline};
+use gpui_component::scroll::ScrollableElement as _;
 use voult_core::items::{ItemType, SsoProvider, SsoSignIn};
 use voult_proto::Text;
 
 use super::{Editor, EditorEvent, Password};
-use crate::items::common::{self, caption};
+use crate::items::common::{self, COLUMN, caption};
 use crate::items::model;
 use crate::theme::{self, color};
 use crate::ui;
@@ -20,67 +22,151 @@ const PROVIDERS: [SsoProvider; 5] = [
     SsoProvider::Custom,
 ];
 
+/// Above a part, in pixels at the usual text size.
+const BETWEEN_FIELDS: f32 = 16.;
+const BETWEEN_GROUPS: f32 = 24.;
+
+/// One step of the form's column: something that scrolls into view as a whole.
+fn part(above: f32, content: impl IntoElement) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .w_full()
+        .max_w(COLUMN)
+        // Also the room for focus rings, which scrolling would clip.
+        .px_6()
+        .pt(theme::at(above))
+        .child(content)
+}
+
+/// A field with its remove button inside, so that every field of the form is as
+/// wide as every other.
+fn removable(
+    state: &Entity<InputState>,
+    name: String,
+    remove: ui::Button,
+) -> impl IntoElement + use<> {
+    // The input pads its suffix; pull the button to where the eye of the
+    // password field stands.
+    let remove = div().mr(theme::at(-12.)).child(remove);
+    ui::input(state).aria_label(name).suffix(remove)
+}
+
+/// "Add website" and the like. The button's icon stands on the fields' left
+/// edge; its own padding hangs out to the left.
+fn add(button: ui::Button) -> Div {
+    div()
+        .flex()
+        .ml(theme::at(-14.))
+        .pt_1()
+        .child(button.ghost().icon("plus"))
+}
+
 impl Editor {
-    fn password_part(&self, cx: &mut Context<Self>) -> Div {
-        let mode = |to: Password| {
-            cx.listener(move |this, _, window, cx| {
-                this.mode = to;
-                this.password.update(cx, |field, cx| {
-                    field.clear(cx);
-                    match to {
-                        Password::Replace => field.focus_handle(cx).focus(window, cx),
-                        _ => this.password_part.focus(window, cx),
-                    }
-                });
-                this.changed(cx);
-            })
+    /// What "Change", "Remove" and the ways back do.
+    fn set_mode(
+        cx: &mut Context<Self>,
+        to: Password,
+    ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+        cx.listener(move |this, _, window, cx| {
+            this.mode = to;
+            this.generator.update(cx, |g, cx| g.reset(cx));
+            this.password.update(cx, |field, cx| {
+                field.clear(cx);
+                match to {
+                    Password::Replace => field.focus_handle(cx).focus(window, cx),
+                    _ => this.password_part.focus(window, cx),
+                }
+            });
+            this.changed(cx);
+        })
+    }
+
+    /// The login's password: kept, removed, or typed and generated.
+    fn password_parts(&self, parts: &mut Vec<Div>, cx: &mut Context<Self>) {
+        // What stands in the field's place while nothing is typed.
+        let fixed = |words: &'static str| {
+            div()
+                .flex()
+                .flex_1()
+                .items_center()
+                .min_w(theme::at(160.))
+                .h(theme::CONTROL_HEIGHT)
+                .px_3()
+                .rounded(theme::RADIUS)
+                .bg(color(theme::WELL))
+                .text_color(color(theme::MUTED))
+                .child(ui::text(words).truncate())
         };
-        let part = div()
-            .track_focus(&self.password_part)
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(caption("Password"));
+        let row = || div().flex().flex_wrap().items_center().gap_2();
+        let labelled =
+            |control: Div| ui::labelled("Password", control).track_focus(&self.password_part);
         match self.mode {
-            Password::Keep => part.child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_2()
-                    .child(div().flex_1().child(caption("Unchanged")))
-                    .child(
-                        ui::button("new-password", "Change")
-                            .name("Change password")
-                            .on_click(mode(Password::Replace)),
-                    )
-                    .child(
-                        ui::button("remove-password", "Remove")
-                            .ghost()
-                            .name("Remove password")
-                            .on_click(mode(Password::Remove)),
-                    ),
-            ),
-            Password::Remove => part.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(div().flex_1().child(caption("Removed when you save")))
-                    .child(ui::button("keep-password", "Keep it").on_click(mode(Password::Keep))),
-            ),
-            Password::Replace => part
-                .child(self.password.clone())
-                .child(self.generator.clone())
-                .when(self.before.has_password, |d| {
-                    d.child(
-                        div().flex().ml_neg_3().child(
-                            ui::button("keep-password", "Keep the current one")
-                                .link()
-                                .on_click(mode(Password::Keep)),
+            Password::Keep => parts.push(part(
+                BETWEEN_FIELDS,
+                labelled(
+                    row()
+                        .child(fixed("Unchanged"))
+                        .child(
+                            ui::button("new-password", "Change")
+                                .name("Change password")
+                                .on_click(Self::set_mode(cx, Password::Replace)),
+                        )
+                        .child(
+                            ui::button("remove-password", "Remove")
+                                .ghost()
+                                .name("Remove password")
+                                .on_click(Self::set_mode(cx, Password::Remove)),
                         ),
-                    )
-                }),
+                ),
+            )),
+            Password::Remove => parts.push(part(
+                BETWEEN_FIELDS,
+                labelled(
+                    row().child(fixed("Removed when you save")).child(
+                        ui::button("keep-password", "Keep it")
+                            .on_click(Self::set_mode(cx, Password::Keep)),
+                    ),
+                ),
+            )),
+            Password::Replace => {
+                let button = self.generator.update(cx, |g, cx| g.button(cx));
+                let field = div()
+                    .flex()
+                    .gap_2()
+                    .child(div().flex_1().min_w_0().child(self.password.clone()))
+                    .child(button);
+                let strength = self.generator.read(cx).strength();
+                let keep = self.before.has_password.then(|| {
+                    ui::button("keep-password", "Keep the current one")
+                        .link()
+                        .on_click(Self::set_mode(cx, Password::Keep))
+                });
+                // Under the field: how strong it is, and the way back.
+                let under = (strength.is_some() || keep.is_some()).then(|| {
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
+                        .gap_x_4()
+                        .pt_1()
+                        // The link sticks out by its padding; keep it on the edge.
+                        .pr(theme::at(6.))
+                        .child(strength.unwrap_or_else(div))
+                        .children(keep)
+                });
+                parts.push(part(
+                    BETWEEN_FIELDS,
+                    labelled(div().flex().flex_col().child(field).children(under)),
+                ));
+                if let Some(panel) = self.generator.update(cx, |g, cx| g.panel(cx)) {
+                    let [length, sets] = panel;
+                    parts.push(part(8., length));
+                    parts.push(part(0., sets));
+                }
+            }
         }
     }
 
@@ -95,53 +181,33 @@ impl Editor {
 
     fn urls_part(&self, cx: &mut Context<Self>) -> Div {
         let rows = self.urls.iter().enumerate().map(|(i, (state, _))| {
-            let name = format!("Website {}", i + 1);
-            div()
-                .flex()
-                .gap_2()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(ui::input(state).aria_label(name)),
-                )
-                .child(
-                    ui::icon_button(
-                        ("remove-url", i),
-                        "close",
-                        format!("Remove website {}", i + 1),
-                    )
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        drop(this.urls.remove(i));
-                        if this.urls.is_empty() {
-                            this.add_url("", window, cx);
-                        }
-                        let (next, _) = &this.urls[i.min(this.urls.len() - 1)];
-                        next.update(cx, |s, cx| s.focus(window, cx));
-                        this.changed(cx);
-                    })),
-                )
-        });
-        div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(caption("Websites"))
-            .children(rows)
-            .child(
-                div().flex().ml_neg_3().child(
-                    ui::button("add-url", "Add website")
-                        .ghost()
-                        .icon("plus")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.add_url("", window, cx);
-                            if let Some((state, _)) = this.urls.last() {
-                                state.update(cx, |s, cx| s.focus(window, cx));
-                            }
-                            cx.notify();
-                        })),
-                ),
+            let remove = ui::icon_button(
+                ("remove-url", i),
+                "close",
+                format!("Remove website {}", i + 1),
             )
+            .on_click(cx.listener(move |this, _, window, cx| {
+                drop(this.urls.remove(i));
+                if this.urls.is_empty() {
+                    this.add_url("", window, cx);
+                }
+                let (next, _) = &this.urls[i.min(this.urls.len() - 1)];
+                next.update(cx, |s, cx| s.focus(window, cx));
+                this.changed(cx);
+            }));
+            removable(state, format!("Website {}", i + 1), remove)
+        });
+        let rows = div().flex().flex_col().gap_2().children(rows);
+        let more = add(ui::button("add-url", "Add website").on_click(cx.listener(
+            |this, _, window, cx| {
+                this.add_url("", window, cx);
+                if let Some((state, _)) = this.urls.last() {
+                    state.update(cx, |s, cx| s.focus(window, cx));
+                }
+                cx.notify();
+            },
+        )));
+        ui::labelled("Websites", div().flex().flex_col().child(rows).child(more))
     }
 
     fn sso_part(&self, cx: &mut Context<Self>) -> Div {
@@ -165,86 +231,54 @@ impl Editor {
                     });
                 },
             );
+            let remove = ui::icon_button(
+                ("remove-sso", i),
+                "close",
+                format!("Remove sign-in {}", i + 1),
+            )
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.sso.remove(i);
+                this.sso_part.focus(window, cx);
+                this.changed(cx);
+            }));
             div()
                 .flex()
                 .gap_2()
-                .child(div().w(theme::at(112.)).flex_none().child(picker))
                 .child(
-                    div().flex_1().min_w_0().child(
-                        ui::input(&s.account).aria_label(format!("Sign-in {} account", i + 1)),
-                    ),
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_none()
+                        .w(theme::at(132.))
+                        .child(picker),
                 )
-                .child(
-                    ui::icon_button(
-                        ("remove-sso", i),
-                        "close",
-                        format!("Remove sign-in {}", i + 1),
-                    )
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.sso.remove(i);
-                        this.sso_part.focus(window, cx);
-                        this.changed(cx);
-                    })),
-                )
+                .child(div().flex_1().min_w_0().child(removable(
+                    &s.account,
+                    format!("Sign-in {} account", i + 1),
+                    remove,
+                )))
         });
-        div()
-            .track_focus(&self.sso_part)
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(caption("Sign in with another account"))
-            .children(rows.collect::<Vec<_>>())
-            .child(
-                div().flex().ml_neg_3().child(
-                    ui::button("add-sso", "Add sign-in")
-                        .ghost()
-                        .icon("plus")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            let new = SsoSignIn {
-                                provider: SsoProvider::Google,
-                                account: String::new(),
-                            };
-                            this.add_sso(new, window, cx);
-                            this.changed(cx);
-                        })),
-                ),
-            )
+        let rows = rows.collect::<Vec<_>>();
+        let rows = div().flex().flex_col().gap_2().children(rows);
+        let more = add(ui::button("add-sso", "Add sign-in").on_click(cx.listener(
+            |this, _, window, cx| {
+                let new = SsoSignIn {
+                    provider: SsoProvider::Google,
+                    account: String::new(),
+                };
+                this.add_sso(new, window, cx);
+                this.changed(cx);
+            },
+        )));
+        ui::labelled(
+            "Sign in with another account",
+            div().flex().flex_col().child(rows).child(more),
+        )
+        .track_focus(&self.sso_part)
     }
 
-    fn parts(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let mut heading = div().flex().flex_col().gap_3().child(
-            ui::text(match self.item {
-                Some(_) => "Edit item",
-                None => "New item",
-            })
-            .text_size(theme::SECTION)
-            .font_weight(FontWeight::SEMIBOLD),
-        );
-        if self.item.is_none() {
-            let kinds = [(ItemType::Login, "Login"), (ItemType::Note, "Note")];
-            heading = heading.child(div().flex().gap_2().children(kinds.map(|(kind, label)| {
-                let button =
-                    ui::button(label, label).on_click(cx.listener(move |this, _, _, cx| {
-                        this.kind = kind;
-                        this.changed(cx);
-                    }));
-                match self.kind == kind {
-                    true => button.primary().name(format!("{label}, chosen")),
-                    false => button,
-                }
-            })));
-        }
-        let mut parts = vec![
-            heading.into_any_element(),
-            ui::text_field("Name", &self.title).into_any_element(),
-        ];
-        if self.kind == ItemType::Login {
-            parts.push(ui::text_field("Username", &self.username).into_any_element());
-            parts.push(self.password_part(cx).into_any_element());
-            parts.push(self.urls_part(cx).into_any_element());
-            parts.push(self.sso_part(cx).into_any_element());
-        }
-        let notes = match self.notes_ready {
+    fn notes_part(&self, cx: &mut Context<Self>) -> Div {
+        match self.notes_ready {
             // Tab moves on: a note needs no indentation, and the keyboard must
             // be able to leave it.
             true => ui::text_area("Notes", &self.notes)
@@ -260,15 +294,26 @@ impl Editor {
                     cx.stop_propagation();
                     window.focus_prev(cx);
                 }),
-            false if self.notes_failed => ui::labelled("Notes", caption("Left as they are.")),
+            false if self.notes_failed => ui::labelled(
+                "Notes",
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .children(self.notes_error.clone().map(ui::error_line))
+                    .child(caption("Left as they are.")),
+            ),
             false => ui::labelled("Notes", caption("Loading\u{2026}")),
-        };
-        parts.push(notes.into_any_element());
+        }
+    }
+
+    fn folder_part(&self, cx: &mut Context<Self>) -> Div {
         let this = cx.weak_entity();
+        let name = common::folder_name(cx, self.folder);
         let folder = common::choose(
             "folder-choice",
-            common::folder_name(cx, self.folder),
-            format!("Folder, {}", common::folder_name(cx, self.folder)),
+            name.clone(),
+            format!("Folder, {name}"),
             common::folder_choices(cx),
             move |folder, _, cx| {
                 let _ = this.update(cx, |this, cx| {
@@ -277,46 +322,206 @@ impl Editor {
                 });
             },
         );
-        parts.push(ui::labelled("Folder", div().flex().child(folder)).into_any_element());
+        // A column, so that it is as wide as the fields.
+        ui::labelled("Folder", div().flex().flex_col().child(folder))
+    }
+
+    /// Login or note, for a new item: two halves of one control.
+    fn kinds(&self, cx: &mut Context<Self>) -> Div {
+        let kinds = [(ItemType::Login, "Login"), (ItemType::Note, "Note")];
+        let halves = kinds.map(|(kind, label)| {
+            let chosen = self.kind == kind;
+            let name: SharedString = match chosen {
+                true => format!("{label}, chosen").into(),
+                false => label.into(),
+            };
+            let choose = cx.listener(move |this: &mut Self, _: &ClickEvent, _, cx| {
+                this.kind = kind;
+                this.changed(cx);
+            });
+            div()
+                .id(label)
+                .role(Role::Button)
+                .aria_label(name)
+                .tab_index(0)
+                .flex()
+                .items_center()
+                .h(theme::at(30.))
+                .px(theme::at(14.))
+                .rounded(px(6.))
+                .cursor_pointer()
+                .font_weight(FontWeight::MEDIUM)
+                .map(|d| match chosen {
+                    // Every state needs a hover style, or GPUI leaves it lit.
+                    true => d
+                        .bg(color(theme::CONTROL))
+                        .hover(|s| s.bg(color(theme::CONTROL))),
+                    false => d
+                        .text_color(color(theme::MUTED))
+                        .hover(|s| s.text_color(color(theme::TEXT))),
+                })
+                .focus_visible(ui::focus_ring)
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(choose)
+                .child(label)
+        });
+        div()
+            .flex()
+            .flex_none()
+            .gap_1()
+            .p(theme::at(3.))
+            .rounded(theme::RADIUS)
+            .bg(color(theme::WELL))
+            .children(halves)
+    }
+
+    fn head(&self, cx: &mut Context<Self>) -> Div {
+        let title = match self.item {
+            Some(_) => "Edit item",
+            None => "New item",
+        };
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap_x_4()
+            .gap_y_2()
+            .min_h(theme::CONTROL_HEIGHT)
+            .child(
+                ui::text(title)
+                    .text_size(theme::SECTION)
+                    .font_weight(FontWeight::SEMIBOLD),
+            )
+            .when(self.item.is_none(), |d| d.child(self.kinds(cx)))
+    }
+
+    fn parts(&self, cx: &mut Context<Self>) -> Vec<Div> {
+        let name = Styled::h(ui::input(&self.title), theme::DOOR_CONTROL)
+            .aria_label("Name")
+            .text_size(theme::SECTION);
+        let missing = self
+            .name_missing
+            .then(|| ui::error_line("Give it a name first."));
+        let name = ui::labelled(
+            "Name",
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(name)
+                .children(missing),
+        );
+        let mut parts = vec![part(4., name)];
+        if self.kind == ItemType::Login {
+            let username = ui::text_field("Username", &self.username);
+            parts.push(part(BETWEEN_FIELDS, username));
+            self.password_parts(&mut parts, cx);
+            parts.push(part(BETWEEN_GROUPS, self.urls_part(cx)));
+            parts.push(part(BETWEEN_FIELDS, self.sso_part(cx)));
+        }
+        parts.push(part(BETWEEN_GROUPS, self.notes_part(cx)));
+        parts.push(part(BETWEEN_FIELDS, self.folder_part(cx)));
         parts
+    }
+
+    fn foot(&self, cx: &mut Context<Self>) -> Div {
+        let state = match (self.saving, self.item) {
+            (true, _) => Some("Saving\u{2026}"),
+            (false, Some(_)) if !self.dirty(cx) => Some("No changes"),
+            _ => None,
+        };
+        let buttons = div()
+            .flex()
+            .gap_2()
+            .child(
+                ui::button("cancel", "Cancel")
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(EditorEvent::Close))),
+            )
+            .child(
+                ui::button("save", "Save")
+                    .primary()
+                    .busy(self.saving)
+                    .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
+            );
+        let content = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .max_w(COLUMN)
+            .px_6()
+            .py_3()
+            .children(self.error.clone().map(ui::error_line))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_end()
+                    .gap_2()
+                    .child(div().flex_1().children(state.map(caption)))
+                    .child(buttons),
+            );
+        div()
+            .flex_none()
+            .border_t_1()
+            .border_color(color(theme::HAIRLINE))
+            .child(content)
     }
 }
 
 impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let parts = self.parts(cx);
-        let footer = div()
+        // Where the window is very low for its text, the head scrolls with the
+        // form, which would otherwise hardly be seen.
+        let low = window.viewport_size().height < window.rem_size() * 25.;
+        // A line appears under the head once fields have gone up beneath it.
+        let under = self.follow.scroll.offset().y < px(0.);
+        let head = part(16., self.head(cx)).pb_2();
+        let (head, mut parts) = match low {
+            true => (None, vec![head]),
+            false => (Some(head), Vec::new()),
+        };
+        parts.extend(self.parts(cx));
+        if let Some(last) = parts.pop() {
+            parts.push(last.pb_4());
+        }
+        // The generator's choices have just appeared below the password.
+        if std::mem::take(&mut self.reveal_panel) {
+            // Name, username and password come first, then its two pieces.
+            self.follow.scroll.scroll_to_item(usize::from(low) + 4);
+        }
+        let parts = self.follow.parts(parts, window, cx);
+        let form = div()
+            .relative()
             .flex()
             .flex_col()
-            .flex_none()
-            .gap_2()
-            .px_6()
-            .py_3()
-            .border_t_1()
-            .border_color(color(theme::HAIRLINE))
-            .children(self.error.clone().map(ui::error_line))
+            .flex_1()
+            .min_h_0()
             .child(
                 div()
+                    .id("editor")
                     .flex()
-                    .max_w(theme::at(552.))
-                    .justify_end()
-                    .gap_2()
-                    .child(
-                        ui::button("cancel", "Cancel")
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(EditorEvent::Close))),
-                    )
-                    .child(
-                        ui::button("save", "Save")
-                            .primary()
-                            .busy(self.saving)
-                            .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
-                    ),
-            );
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.follow.scroll)
+                    .children(parts),
+            )
+            .vertical_scrollbar(&self.follow.scroll);
         div()
             .flex()
             .flex_col()
             .size_full()
-            .child(self.follow.column("editor", parts, window, cx))
-            .child(footer)
+            .children(head.map(|head| {
+                div()
+                    .flex_none()
+                    .border_b_1()
+                    .border_color(color(theme::HAIRLINE).opacity(f32::from(u8::from(under))))
+                    .child(head)
+            }))
+            .child(form)
+            .child(self.foot(cx))
     }
 }

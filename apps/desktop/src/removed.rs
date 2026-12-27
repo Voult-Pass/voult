@@ -5,10 +5,11 @@ use gpui::*;
 use voult_proto::app::Request;
 
 use crate::daemon;
-use crate::settings::common::{Closed, Opened, actions, muted, warning};
+use crate::settings::common::{Closed, Opened, warning};
 use crate::settings::export::ExportDialog;
 use crate::settings::recovery::RecoveryDialog;
-use crate::setup::{centred, page};
+use crate::setup::{apart, centred, hugging, near, page, says};
+use crate::theme;
 use crate::ui::{self, DialogFocus};
 
 pub struct RemovedView {
@@ -121,55 +122,63 @@ impl RemovedView {
 }
 
 impl Render for RemovedView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let buttons = actions()
-            .justify_center()
-            .child(
-                ui::button("start-over", "Start over…")
-                    .danger()
-                    .on_click(cx.listener(|this, _, window, cx| this.ask(window, cx))),
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let session = daemon::session(cx);
+        let status = session.read(cx).status.as_ref();
+        let undone = status.is_some_and(|s| s.take_back_undone).then(|| {
+            near(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(warning(
+                        "\u{201c}Take back control\u{201d} was undone. Export a copy.",
+                    ))
+                    .child(hugging(
+                        ui::button("dismiss-undone", "Dismiss")
+                            .link()
+                            .on_click(move |_, _, cx| {
+                                session.update(cx, |s, cx| s.dismiss_take_back_undone(cx))
+                            }),
+                    )),
             )
-            .child(ui::button("take-back", "Take back control…").on_click(
-                cx.listener(|this, _, window, cx| this.open(window, cx, RecoveryDialog::take_back)),
-            ))
-            .child(
+        });
+        let content = page("This computer was removed from your vault")
+            .mark()
+            .wrap_title(theme::at(290.))
+            .children(undone)
+            .child(near(says(
+                "Voult here can no longer open or sync it. It still holds a copy of what it had. \
+                 If you did not remove it, take back control with your recovery file.",
+            )))
+            .child(apart(
                 ui::button("export-held", "Export what it holds…")
-                    .primary()
+                    .door()
+                    .full()
                     .focus(&self.first)
                     .on_click(
                         cx.listener(|this, _, window, cx| this.open(window, cx, ExportDialog::new)),
                     ),
-            );
-        let session = daemon::session(cx);
-        let status = session.read(cx).status.as_ref();
-        let undone =
-            status.is_some_and(|s| s.take_back_undone).then(|| {
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap_2()
-                    .child(warning(
-                        "\u{201c}Take back control\u{201d} was undone. Export a copy.",
-                    ))
-                    .child(ui::button("dismiss-undone", "Dismiss").ghost().on_click(
-                        move |_, _, cx| session.update(cx, |s, cx| s.dismiss_take_back_undone(cx)),
-                    ))
-            });
-        let content = page("This computer was removed from your vault", None)
-            .children(undone)
-            .child(
-                muted(
-                    "Voult here can no longer open or sync it. It still holds a copy of what \
-                     it had. If you did not remove it, take back control with your recovery \
-                     file.",
-                )
-                .text_center(),
-            )
-            .child(buttons);
+            ))
+            .child(near(
+                ui::button("take-back", "Take back control…")
+                    .tall()
+                    .full()
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.open(window, cx, RecoveryDialog::take_back)
+                    })),
+            ))
+            // Only asks. The button that deletes is in the question.
+            .child(near(
+                ui::button("start-over", "Start over…")
+                    .careful()
+                    .tall()
+                    .full()
+                    .on_click(cx.listener(|this, _, window, cx| this.ask(window, cx))),
+            ));
         div()
             .size_full()
-            .child(centred("removed", content))
+            .child(centred("removed", content, window))
             .children(self.dialog.as_ref().map(Opened::view))
             .children(self.question(cx))
     }

@@ -6,11 +6,12 @@ use gpui_component::input::InputState;
 use voult_proto::Code;
 use voult_proto::app::{JoinFailure, Joining, Provider, Request};
 
-use super::{Cancelled, Sheet, centred, page};
+use super::{Cancelled, Sheet, apart, back_button, centred, field, hugging, near, page, says};
 use crate::daemon;
-use crate::settings::common::{actions, muted, provider_name};
+use crate::prompts::number_block;
+use crate::settings::common::provider_name;
 use crate::settings::mailbox::{Connected, MailboxConnect, another_account};
-use crate::theme::{self, color};
+use crate::theme;
 use crate::ui::{self, SecretEvent, SecretField, keys::Back};
 
 pub struct JoinView {
@@ -230,35 +231,39 @@ impl JoinView {
             .status
             .as_ref()
             .and_then(|s| s.sync.mailbox);
-        let column = page("Add this computer", None)
-            .child(muted("Your other computer has to say yes.").text_center())
-            .child(ui::text_field("This computer's name", &self.device_name))
-            .child(ui::text(
+        let column = page("Add this computer")
+            .way_out(back_button().on_click(cx.listener(|this, _, _, cx| this.cancel(cx))))
+            .child(near(says("Your other computer has to say yes.")))
+            .child(apart(field("This computer's name", &self.device_name)))
+            // Right under the name, which is what it is mostly about.
+            .children(self.error.clone().map(|e| near(ui::error_line(e))))
+            .child(apart(ui::text(
                 "Over your network: on the other computer, open Voult, go to Devices and choose \
                  Add a computer. Then:",
-            ))
-            .child(
+            )))
+            .child(near(
                 ui::button("network", "Connect over this network")
-                    .primary()
+                    .door()
                     .full()
                     .focus(&self.first)
                     .on_click(cx.listener(|this, _, _, cx| this.start(None, cx))),
-            )
-            .child(ui::text(
+            ))
+            .child(apart(ui::text(
                 "Or through the Drive or Dropbox your other computer syncs with:",
-            ));
+            )));
         match connected {
             Some(provider) => column
-                .child(
+                .child(near(
                     ui::button(
                         "mailbox",
                         format!("Connect through {}", provider_name(provider)),
                     )
+                    .tall()
                     .full()
                     .on_click(cx.listener(move |this, _, _, cx| this.start(Some(provider), cx))),
-                )
-                .child(actions().justify_center().child(another_account())),
-            None => column.child(self.mailbox.clone()),
+                ))
+                .child(near(hugging(another_account()))),
+            None => column.child(near(self.mailbox.clone())),
         }
     }
 
@@ -269,131 +274,127 @@ impl JoinView {
             Some(_) => "Somebody else may have answered",
             None => "Somebody else on the network may have answered",
         };
-        page("This computer was not added", None)
-            .child(
-                ui::text(format!(
-                    "{who} instead of your computer. Nothing was copied. Try again, and \
-                     check that both show the same number."
-                ))
-                .text_center(),
+        page("This computer was not added")
+            .wrap_title(theme::at(320.))
+            .way_out(
+                back_button()
+                    .focus(&self.first)
+                    .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
             )
-            .child(
-                actions()
-                    .justify_center()
-                    .child(
-                        ui::button("cancel", "Back")
-                            .focus(&self.first)
-                            .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
-                    )
-                    .child(
-                        ui::button("retry", "Try again")
-                            .primary()
-                            .on_click(cx.listener(move |this, _, _, cx| this.start(through, cx))),
-                    ),
-            )
+            .child(near(ui::text(format!(
+                "{who} instead of your computer. Nothing was copied. Try again, and \
+                 check that both show the same number."
+            ))))
+            .child(apart(
+                ui::button("retry", "Try again")
+                    .door()
+                    .full()
+                    .on_click(cx.listener(move |this, _, _, cx| this.start(through, cx))),
+            ))
     }
 
     fn progress(&self, step: &Joining, cx: &mut Context<Self>) -> Sheet {
-        let cancel = |label: &'static str, cx: &mut Context<Self>| {
-            ui::button("cancel", label)
+        // Stops the attempt. It stands where "Back" does on the other pages.
+        let cancel = |cx: &mut Context<Self>| {
+            ui::button("cancel", "Cancel")
+                .link()
                 .focus(&self.first)
                 .disabled(self.busy)
                 .on_click(cx.listener(|this, _, _, cx| this.cancel(cx)))
         };
         match step {
-            Joining::Searching => page("Looking for your other computer…", None)
-                .child(
-                    muted(match self.through {
-                        Some(_) => "Open Voult on your other computer and unlock it.",
-                        None => {
-                            "On the other computer, open Voult, go to Devices and choose Add a \
-                             computer."
-                        }
-                    })
-                    .text_center(),
-                )
-                .child(actions().justify_center().child(cancel("Cancel", cx))),
+            Joining::Searching => page("Looking for your other computer…")
+                .wrap_title(theme::at(320.))
+                .way_out(cancel(cx))
+                .child(near(says(match self.through {
+                    Some(_) => "Open Voult on your other computer and unlock it.",
+                    None => {
+                        "On the other computer, open Voult, go to Devices and choose Add a \
+                         computer."
+                    }
+                }))),
             Joining::Compare {
                 number,
                 confirmed: false,
-            } => page("Compare the number", None)
-                .child(
+            } => page("Compare the number")
+                // Holds the keyboard: a stray Enter must answer nothing.
+                .child(near(
                     ui::text(
                         "Does your other computer show this number, and did you press Allow \
                          there?",
                     )
-                    .text_center()
                     .track_focus(&self.first),
-                )
-                .child(ui::number(number))
-                .children(self.error.clone().map(ui::error_line))
-                .child(
-                    actions()
-                        .justify_center()
+                ))
+                .child(apart(number_block(number)))
+                .children(self.error.clone().map(|e| near(ui::error_line(e))))
+                .child(apart(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_3()
+                        // "No" first, so that Tab reaches the safe answer first.
+                        // As easy to hit as "Yes": it is the answer that protects.
+                        .child(div().flex().flex_col().min_w(theme::at(96.)).child(
+                            ui::button("deny", "No").tall().on_click(cx.listener(
+                                |this, _, _, cx| {
+                                    this.denied = true;
+                                    this.stop(cx);
+                                },
+                            )),
+                        ))
                         .child(
-                            ui::button("deny", "No").on_click(cx.listener(|this, _, _, cx| {
-                                this.denied = true;
-                                this.stop(cx);
-                            })),
-                        )
-                        .child(
-                            ui::button("matches", "Yes, it matches")
-                                .primary()
-                                .on_click(cx.listener(|this, _, _, cx| this.confirm(cx))),
+                            div().flex_1().child(
+                                ui::button("matches", "Yes, it matches")
+                                    .door()
+                                    .full()
+                                    .on_click(cx.listener(|this, _, _, cx| this.confirm(cx))),
+                            ),
                         ),
-                ),
-            Joining::Compare { number, .. } => page("Waiting for the other computer…", None)
-                .child(muted("It is sending your vault.").text_center())
-                .child(ui::number(number))
-                .child(actions().justify_center().child(cancel("Cancel", cx))),
-            Joining::Password => page("Enter your master password", None)
-                .child(muted("The same one you use on your other computer.").text_center())
-                .child(self.password.clone())
-                .children(self.error.clone().map(ui::error_line))
-                .child(
+                )),
+            Joining::Compare { number, .. } => page("Waiting for the other computer…")
+                .way_out(cancel(cx))
+                .child(near(says("It is sending your vault.")))
+                .child(apart(number_block(number))),
+            Joining::Password => page("Enter your master password")
+                .way_out(cancel(cx))
+                .child(near(says("The same one you use on your other computer.")))
+                .child(apart(self.password.clone()))
+                .children(self.error.clone().map(|e| near(ui::error_line(e))))
+                .child(near(
                     ui::button("finish", if self.busy { "Unlocking…" } else { "Finish" })
-                        .primary()
+                        .door()
                         .full()
                         .disabled(self.password.read(cx).is_empty())
                         .busy(self.busy)
                         .on_click(cx.listener(|this, _, window, cx| this.finish(window, cx))),
-                )
-                .child(actions().justify_center().child(cancel("Cancel", cx))),
+                )),
             Joining::Failed { reason } => {
                 let through = self.through;
-                page("This computer was not added", None)
-                    .child(
-                        ui::text(failure(*reason, through))
-                            .text_center()
-                            .text_color(color(theme::TEXT)),
+                page("This computer was not added")
+                    .wrap_title(theme::at(320.))
+                    .way_out(
+                        back_button()
+                            .focus(&self.first)
+                            .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
                     )
-                    .children(self.error.clone().map(ui::error_line))
-                    .child(
-                        actions().justify_center().child(cancel("Back", cx)).child(
-                            ui::button("retry", "Try again").primary().on_click(
-                                cx.listener(move |this, _, _, cx| this.start(through, cx)),
-                            ),
-                        ),
-                    )
+                    .child(near(ui::text(failure(*reason, through))))
+                    .children(self.error.clone().map(|e| near(ui::error_line(e))))
+                    .child(apart(
+                        ui::button("retry", "Try again")
+                            .door()
+                            .full()
+                            .on_click(cx.listener(move |this, _, _, cx| this.start(through, cx))),
+                    ))
             }
         }
     }
 }
 
 impl Render for JoinView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let content = match self.step.clone() {
             _ if self.denied => self.denied_view(cx),
-            None => self
-                .choose_way(cx)
-                .children(self.error.clone().map(ui::error_line))
-                .child(
-                    actions().justify_center().child(
-                        ui::button("back", "Back")
-                            .link()
-                            .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
-                    ),
-                ),
+            None => self.choose_way(cx),
             Some(step) => self.progress(&step, cx),
         };
         div()
@@ -401,6 +402,6 @@ impl Render for JoinView {
             .key_context("Dialog")
             .on_action(cx.listener(|this, _: &Back, _, cx| this.cancel(cx)))
             .size_full()
-            .child(centred("join-page", content))
+            .child(centred("join-page", content, window))
     }
 }

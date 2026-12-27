@@ -6,7 +6,7 @@ use gpui::prelude::FluentBuilder as _;
 use gpui::*;
 use voult_proto::app::{ItemRow, Provider};
 
-use super::super::common::{Opened, actions, muted, warning};
+use super::super::common::{Opened, actions, muted, page, warning};
 use super::super::recovery::RecoveryDialog;
 use super::{DevicesEvent, DevicesScreen};
 use crate::daemon;
@@ -68,6 +68,16 @@ impl DevicesScreen {
         };
         let selected = self.selected.min(count.saturating_sub(1));
         let marked = self.readable.is_focused(window) && window.last_input_was_keyboard();
+        // In a small window the long button is its icon alone.
+        let tight = theme::tight(window);
+        // As many rows as leave room for the words around them; the page
+        // scrolls when even that is too much.
+        let height = window.viewport_size().height / window.rem_size();
+        let shown = count.min(match height {
+            h if h > 46. => 6,
+            h if h > 36. => 4,
+            _ => 3,
+        });
         // Enter goes where the password is changed, else to the login here.
         let chosen = logins.get(selected).map(|row| (row.id, address(row)));
         let this = cx.weak_entity();
@@ -75,6 +85,12 @@ impl DevicesScreen {
             range
                 .map(|ix| {
                     let row = &logins[ix];
+                    let here = marked && ix == selected;
+                    let fill = if here { theme::VIOLET } else { theme::LIFT };
+                    let detail = muted(row.username.clone())
+                        .text_size(theme::SMALL)
+                        .truncate()
+                        .when(here, |d| d.text_color(color(theme::MUTED_ON_VIOLET)));
                     // Two logins may share a title or a username.
                     div()
                         .id(("readable-row", ix))
@@ -83,13 +99,15 @@ impl DevicesScreen {
                         .gap_3()
                         .w_full()
                         .h(theme::ROW)
-                        .px_2()
+                        .px_3()
                         .rounded(theme::RADIUS)
-                        .when(marked && ix == selected, |d| d.bg(color(theme::VIOLET)))
+                        .when(here, |d| d.bg(color(fill)))
+                        // In both states: GPUI bug, see `ui::nav_row`.
+                        .hover(move |s| s.bg(color(fill)))
                         .child(ui::item_tile(
                             &row.title,
                             daemon::session(cx).read(cx).icon(row),
-                            36.,
+                            38.,
                         ))
                         .child(
                             div()
@@ -97,12 +115,12 @@ impl DevicesScreen {
                                 .flex_col()
                                 .flex_1()
                                 .min_w_0()
-                                .child(ui::text(row.title.clone()).truncate())
                                 .child(
-                                    muted(row.username.clone())
-                                        .text_size(theme::SMALL)
-                                        .truncate(),
-                                ),
+                                    ui::text(row.title.clone())
+                                        .truncate()
+                                        .font_weight(FontWeight::MEDIUM),
+                                )
+                                .child(detail),
                         )
                         .child({
                             let (this, id) = (this.clone(), row.id);
@@ -115,11 +133,15 @@ impl DevicesScreen {
                                 })
                         })
                         .children(address(row).map(|url| {
-                            ui::button(("open", ix), "Change password")
-                                .name(format!("Change password for {}", row.title))
-                                .link()
-                                .icon("external-link")
-                                .on_click(move |_, _, cx| cx.open_url(&url))
+                            let name = format!("Change password for {}", row.title);
+                            let change = match tight {
+                                true => ui::icon_button(("open", ix), "external-link", name),
+                                false => ui::button(("open", ix), "Change password")
+                                    .name(name)
+                                    .link()
+                                    .icon("external-link"),
+                            };
+                            change.on_click(move |_, _, cx| cx.open_url(&url))
                         }))
                 })
                 .collect()
@@ -147,8 +169,9 @@ impl DevicesScreen {
                 Some((id, None)) => cx.emit(DevicesEvent::Show(*id)),
                 None => {}
             }))
-            .flex_1()
-            .min_h(theme::at(96.))
+            // Out by the rows' padding, so that the tiles stand under the title.
+            .mx(theme::at(-12.))
+            .h(theme::at(60. * shown as f32))
             .child(rows);
         let signed_in = mailbox.filter(|p| *p != Provider::Folder).map(|p| {
             let (name, account) = match p {
@@ -161,57 +184,58 @@ impl DevicesScreen {
                  again in Settings."
             ))
         });
-        div()
-            .flex()
-            .flex_col()
-            .size_full()
-            .max_w(theme::at(640.))
-            .gap_3()
-            .p_6()
-            .child(ui::heading(format!("{name} was removed")))
-            .child(ui::text(format!(
-                "It gets nothing new, but keeps what it had. {change}"
-            )))
-            .child(rows)
-            .children(signed_in)
-            .child(muted(
-                "If it was unlocked, or someone knew your master password, change that as well.",
-            ))
-            .children((!lost).then(|| {
-                match made_then {
-                    true => warning(format!(
-                        "Your recovery file was made while {name} was in your vault. If it could \
+        let mut parts = vec![
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .pb_5()
+                .child(ui::heading(format!("{name} was removed")))
+                .child(muted(format!(
+                    "It gets nothing new, but keeps what it had. {change}"
+                ))),
+            div().pb_4().child(rows),
+        ];
+        parts.extend(signed_in.map(|warning| warning.pb_3()));
+        parts.push(div().pb_3().child(muted(
+            "If it was unlocked, or someone knew your master password, change that as well.",
+        )));
+        if !lost {
+            parts.push(match made_then {
+                true => warning(format!(
+                    "Your recovery file was made while {name} was in your vault. If it could \
                      have seen the file, make a new one."
-                    ))
-                    .into_any_element(),
-                    false => {
-                        muted("If your recovery file was saved or opened on it, make a new one.")
-                            .into_any_element()
-                    }
-                }
-            }))
-            .child(
-                actions()
-                    .justify_end()
-                    .child(
-                        ui::button("replace", "Replace recovery file…").on_click(cx.listener(
-                            |this, _, window, cx| {
-                                this.replace = Some(Opened::open(
-                                    |this: &mut Self| &mut this.replace,
-                                    window,
-                                    cx,
-                                    RecoveryDialog::replace,
-                                ));
-                                cx.notify();
-                            },
-                        )),
-                    )
-                    .child(ui::button("done", "Done").primary().on_click(cx.listener(
-                        |this, _, _, cx| {
-                            this.removed = None;
+                ))
+                .pb_3(),
+                false => div().pb_3().child(muted(
+                    "If your recovery file was saved or opened on it, make a new one.",
+                )),
+            });
+        }
+        parts.push(
+            actions()
+                .justify_end()
+                .pt_3()
+                .child(
+                    ui::button("replace", "Replace recovery file…").on_click(cx.listener(
+                        |this, _, window, cx| {
+                            this.replace = Some(Opened::open(
+                                |this: &mut Self| &mut this.replace,
+                                window,
+                                cx,
+                                RecoveryDialog::replace,
+                            ));
                             cx.notify();
                         },
-                    ))),
-            )
+                    )),
+                )
+                .child(ui::button("done", "Done").primary().on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.removed = None;
+                        cx.notify();
+                    },
+                ))),
+        );
+        page("removed", parts, &mut self.follow, window, cx)
     }
 }

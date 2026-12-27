@@ -19,6 +19,35 @@ use crate::shell::Place;
 use crate::theme::{self, color};
 use crate::ui::{self, keys};
 
+// A row's measures, shared with the names of the columns above it.
+const INSET: f32 = 12.;
+const TILE: f32 = 38.;
+const GAP: f32 = 14.;
+const FOLDER: f32 = 190.;
+const CHANGED: f32 = 120.;
+
+/// What the rows of one frame share.
+#[derive(Clone, Copy)]
+struct Look {
+    /// The list itself has focus.
+    focused: bool,
+    /// Focus is in the list, a row's button included, and keys are what is in
+    /// use.
+    keyboard: bool,
+    /// There is room for the date, and for the folder.
+    wide: bool,
+    folder: bool,
+}
+
+fn cell(width: f32, tone: Hsla) -> Div {
+    div()
+        .flex_none()
+        .w(theme::at(width))
+        .truncate()
+        .text_size(theme::SMALL)
+        .text_color(tone)
+}
+
 /// What the list was last built from.
 #[derive(Default)]
 pub struct Shown {
@@ -147,6 +176,10 @@ impl ItemsScreen {
         self.cursor = Some(item);
         self.anchor = Some(item);
         self.show_selected(window, cx);
+        self.show_cursor();
+    }
+
+    pub fn show_cursor(&self) {
         if let Some(ix) = self.cursor_index() {
             self.scroll.scroll_to_item(ix, ScrollStrategy::Nearest);
         }
@@ -163,9 +196,7 @@ impl ItemsScreen {
         self.anchor = Some(anchor);
         self.cursor = Some(item);
         self.show_selected(window, cx);
-        if let Some(ix) = self.cursor_index() {
-            self.scroll.scroll_to_item(ix, ScrollStrategy::Nearest);
-        }
+        self.show_cursor();
     }
 
     /// Adds or removes one row (Ctrl).
@@ -183,6 +214,8 @@ impl ItemsScreen {
         self.cursor = Some(item);
         self.anchor = Some(item);
         self.show_selected(window, cx);
+        // The bar that comes with a second row may cover the one clicked.
+        self.show_cursor();
     }
 
     fn step(&mut self, by: isize, extend: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -190,6 +223,8 @@ impl ItemsScreen {
         if count == 0 {
             return;
         }
+        // From a row's own button: its row may stop showing it.
+        self.list.focus(window, cx);
         let at = match self.cursor_index() {
             Some(at) => at.saturating_add_signed(by).min(count - 1),
             None if by < 0 => count - 1,
@@ -212,27 +247,36 @@ impl ItemsScreen {
         cx.notify();
     }
 
-    /// What can be done with a row without opening it. On the row under the
-    /// pointer and on the one the keyboard is on.
+    /// What can be done with a row without opening it. Laid over the right of
+    /// the row, on the row's own colour, under the pointer and on the row the
+    /// keyboard is on.
     fn row_actions(&self, row: &ItemRow, cx: &mut Context<Self>) -> Div {
         let item = row.id;
         let title = ui::short_name(&row.title);
         let id = |what: &str| SharedString::from(format!("row-{what}"));
         let name = row.username.clone();
         div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .right(theme::at(8.))
             .flex()
-            .flex_none()
+            .items_center()
+            .justify_end()
             .gap(theme::at(2.))
+            // Wide enough to cover the date it lies on.
+            .min_w(theme::at(CHANGED + 8.))
+            .pl(theme::at(4.))
             .when(!name.is_empty(), |d| {
                 d.child(
-                    ui::icon_button(id("username"), "user", "Copy username")
+                    ui::icon_button(id("username"), "user", "Copy username (Ctrl+Shift+C)")
                         .name(format!("Copy username of {title}"))
                         .on_click(move |_, _, cx| common::copy_plain(cx, name.clone())),
                 )
             })
             .when(row.has_password, |d| {
                 d.child(
-                    ui::icon_button(id("password"), "key", "Copy password")
+                    ui::icon_button(id("password"), "key", "Copy password (Ctrl+C)")
                         .name(format!("Copy password of {title}"))
                         .on_click(cx.listener(move |_, _, _, cx| {
                             let request = Request::Reveal {
@@ -260,16 +304,7 @@ impl ItemsScreen {
             )
     }
 
-    /// `focused`: the list has focus. `keyboard`: and keys are what is in use.
-    /// `wide`: there is room for the folder and the date.
-    fn row(
-        &self,
-        ix: usize,
-        focused: bool,
-        keyboard: bool,
-        wide: bool,
-        cx: &mut Context<Self>,
-    ) -> Option<Div> {
+    fn row(&self, ix: usize, look: Look, cx: &mut Context<Self>) -> Option<Div> {
         let rows: &[ItemRow] = match self.trash_place() {
             true => &self.shown.list.trash,
             false => &self.shown.list.items,
@@ -289,28 +324,37 @@ impl ItemsScreen {
             true => theme::MUTED_ON_VIOLET,
             false => theme::MUTED,
         });
-        // Several selected rows are acted on together, from the bar below.
-        let acts = !self.trash_place()
-            && self.selected.len() < 2
-            && (self.hovered == Some(item) || (focused && cursor && keyboard));
-        let in_folder = matches!(self.shown.place, Some(Place::Folder(_) | Place::Unfiled));
-        let cell = |width: f32| {
-            div()
-                .flex_none()
-                .w(theme::at(width))
-                .truncate()
-                .text_size(theme::SMALL)
-                .text_color(quiet)
-        };
+        // Built only where they show: what is merely invisible would still be
+        // read out on every row. Several selected rows are acted on together,
+        // from the bar below.
+        let keys = cursor && look.keyboard;
+        let acts =
+            !self.trash_place() && self.selected.len() < 2 && (keys || self.hovered == Some(item));
+        let actions = acts.then(|| {
+            // Hides what it lies on, in the colour the row has under it.
+            let under = color(match selected {
+                true => theme::VIOLET,
+                false => theme::PANE,
+            });
+            let over = color(match selected {
+                true => theme::VIOLET,
+                false => theme::LIFT,
+            });
+            self.row_actions(row, cx)
+                .rounded(theme::RADIUS)
+                .bg(under)
+                .group_hover("row", move |s| s.bg(over))
+        });
         let element = div()
             .id(("row", ix))
+            .group("row")
             .relative()
             .flex()
             .items_center()
-            .gap(theme::at(14.))
+            .gap(theme::at(GAP))
             .w_full()
             .h_full()
-            .px(theme::at(12.))
+            .px(theme::at(INSET))
             .rounded(theme::at(10.))
             .cursor_pointer()
             .map(|d| match selected {
@@ -320,7 +364,7 @@ impl ItemsScreen {
                     .hover(|s| s.bg(color(theme::VIOLET))),
                 false => d.hover(|s| s.bg(color(theme::LIFT))),
             })
-            .child(ui::item_tile(&title, icon, 38.))
+            .child(ui::item_tile(&title, icon, TILE))
             .child(
                 div()
                     .flex()
@@ -354,24 +398,23 @@ impl ItemsScreen {
                             .child(subtitle),
                     ),
             )
-            .when(wide && !in_folder, |d| {
-                d.child(cell(190.).child(model::one_line(&common::folder_name(cx, row.folder))))
+            .when(look.folder, |d| {
+                d.child(
+                    cell(FOLDER, quiet)
+                        .child(model::one_line(&common::folder_name(cx, row.folder))),
+                )
             })
-            // The actions take the date's place, so nothing moves.
-            .when(wide || acts, |d| {
-                d.child(match acts {
-                    true => div()
-                        .flex()
-                        .flex_none()
-                        .justify_end()
-                        .when(wide, |d| d.w(theme::at(120.)))
-                        .child(self.row_actions(row, cx)),
-                    false => cell(120.).text_right().child(ui::ago(row.modified_ms)),
-                })
+            .when(look.wide, |d| {
+                d.child(
+                    cell(CHANGED, quiet)
+                        .text_right()
+                        .child(ui::ago(row.modified_ms)),
+                )
             })
+            .children(actions)
             // Drawn over the row, so that the keyboard's place among several
             // selected rows stays visible.
-            .when(focused && cursor && keyboard, |d| {
+            .when(look.focused && keys, |d| {
                 d.child(
                     div()
                         .absolute()
@@ -385,7 +428,7 @@ impl ItemsScreen {
             .aria_label(name)
             .aria_selected(selected)
             .aria_position_in_set(ix)
-            .when(focused && cursor, |d| d.aria_active_descendant())
+            .when(look.focused && cursor, |d| d.aria_active_descendant())
             .on_hover(cx.listener(move |this, over, _, cx| {
                 let now = match over {
                     true => Some(item),
@@ -422,6 +465,46 @@ impl ItemsScreen {
         )
     }
 
+    /// The names of the columns. It stays when the sheet narrows the list, so
+    /// that no row changes its height on screen.
+    fn columns(&self, look: Look) -> Div {
+        let label = |text: &'static str| div().child(text);
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(theme::at(GAP))
+            .h(theme::at(24.))
+            // As the rows: the list's padding and theirs.
+            .px(theme::at(8. + INSET))
+            .mx(px(2.))
+            .text_size(theme::SMALL)
+            .text_color(color(theme::MUTED))
+            .child(label("Name").flex_1().min_w_0().pl(theme::at(TILE + GAP)))
+            .when(look.folder, |d| {
+                d.child(label("Folder").flex_none().w(theme::at(FOLDER)))
+            })
+            .when(look.wide, |d| {
+                d.child(
+                    label("Changed")
+                        .flex_none()
+                        .w(theme::at(CHANGED))
+                        .text_right(),
+                )
+            })
+    }
+
+    fn look(&self, window: &Window, cx: &App) -> Look {
+        let wide = !theme::narrow(window) && !self.sheet_open();
+        let in_folder = matches!(self.shown.place, Some(Place::Folder(_) | Place::Unfiled));
+        Look {
+            focused: self.list.is_focused(window),
+            keyboard: self.list.contains_focused(window, cx) && window.last_input_was_keyboard(),
+            wide,
+            folder: wide && !in_folder,
+        }
+    }
+
     fn rows(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let session = daemon::session(cx);
         match &session.read(cx).listing {
@@ -438,59 +521,73 @@ impl ItemsScreen {
         }
         let count = self.shown.ids.len();
         if count == 0 {
-            let searched = !self.shown.query.trim().is_empty();
-            let (picture, title, body) = match self.shown.place {
-                _ if searched => (
-                    "search",
-                    "No matches",
-                    "Search looks at names, usernames and addresses.",
-                ),
-                Some(Place::Trash) => (
-                    "trash",
-                    "Trash is empty",
-                    "What you move here can be restored until you delete it for good.",
-                ),
-                Some(Place::Folder(_)) => (
-                    "folder",
-                    "This folder is empty",
-                    "New items made here start in it.",
-                ),
-                _ => (
-                    "key",
-                    "Your vault is ready for its first login",
-                    "Add one here, or bring what you have from your browser: Settings, Vault, \
-                     Import.",
-                ),
-            };
-            let nothing = ui::empty_with(picture, title, body);
-            let add = !searched && !self.trash_place();
-            return nothing
-                .when(add, |d| {
-                    d.child(
-                        div().pt_4().child(
-                            ui::button("first-item", "New item").icon("plus").on_click(
-                                cx.listener(|this, _, window, cx| this.new_item(window, cx)),
-                            ),
-                        ),
-                    )
-                })
-                .into_any_element();
+            return self.nothing(cx).into_any_element();
         }
-        let wide = !theme::narrow(window) && !self.sheet_open();
-        let focused = self.list.is_focused(window);
+        let look = self.look(window, cx);
         uniform_list(
             "rows",
             count,
-            cx.processor(move |this, range: std::ops::Range<usize>, window, cx| {
-                let keyboard = window.last_input_was_keyboard();
-                range
-                    .filter_map(|ix| this.row(ix, focused, keyboard, wide, cx))
-                    .collect()
+            cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                range.filter_map(|ix| this.row(ix, look, cx)).collect()
             }),
         )
         .track_scroll(&self.scroll)
         .size_full()
         .into_any_element()
+    }
+
+    /// Why there is no row, and what leads on from here.
+    fn nothing(&self, cx: &mut Context<Self>) -> Div {
+        let searched = !self.shown.query.trim().is_empty();
+        let place = self.shown.place;
+        let (picture, title, body) = match place {
+            _ if searched => (
+                "search",
+                "No matches",
+                "Search looks at names, usernames and addresses.",
+            ),
+            Some(Place::Trash) => (
+                "trash",
+                "Trash is empty",
+                "What you move here can be restored until you delete it for good.",
+            ),
+            Some(Place::Folder(_)) => (
+                "folder",
+                "This folder is empty",
+                "New items made here start in it.",
+            ),
+            Some(Place::Unfiled) => (
+                "unfiled",
+                "Nothing is unfiled",
+                "Items that are in no folder show here.",
+            ),
+            _ => (
+                "key",
+                "Your vault is ready for its first login",
+                "Add one here, or bring what you have from your browser: Settings, Vault, \
+                 Import.",
+            ),
+        };
+        let button = if searched {
+            // What was not found here may be elsewhere.
+            matches!(
+                place,
+                Some(Place::Folder(_) | Place::Unfiled | Place::Trash)
+            )
+            .then(|| {
+                ui::button("search-all", "Search all items").on_click(cx.listener(
+                    |this, _, _, cx| this.nav.update(cx, |nav, cx| nav.go(Place::All, cx)),
+                ))
+            })
+        } else {
+            (place != Some(Place::Trash)).then(|| {
+                ui::button("first-item", "New item")
+                    .icon("plus")
+                    .on_click(cx.listener(|this, _, window, cx| this.new_item(window, cx)))
+            })
+        };
+        ui::empty_with(picture, title, body)
+            .children(button.map(|button| div().pt_4().child(button)))
     }
 
     /// Where the user is, the search, and what they can add. It stays above an
@@ -554,7 +651,7 @@ impl ItemsScreen {
         }
     }
 
-    pub fn column(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+    pub fn column(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         macro_rules! on {
             ($el:ident, $action:ident, $f:expr) => {
                 $el = $el.on_action(
@@ -569,6 +666,12 @@ impl ItemsScreen {
             .role(Role::ListBox)
             .aria_label("Items")
             .aria_size_of_set(self.shown.ids.len())
+            // The rows move from under a pointer that rests.
+            .on_scroll(cx.listener(|this, _, _, cx| {
+                if this.hovered.take().is_some() {
+                    cx.notify();
+                }
+            }))
             .flex()
             .flex_col()
             .flex_1()
@@ -601,7 +704,17 @@ impl ItemsScreen {
             w,
             cx
         ));
-        on!(rows, Open, |t: &mut Self, w, cx| t.open(w, cx));
+        on!(
+            rows,
+            Open,
+            |t: &mut Self, w: &mut Window, cx: &mut Context<Self>| {
+                // `Enter` on a row's own button is that button's.
+                match t.list.is_focused(w) {
+                    true => t.open(w, cx),
+                    false => cx.propagate(),
+                }
+            }
+        );
         on!(rows, TrashSelected, |t: &mut Self, w, cx| t
             .remove_selected(w, cx));
         on!(
@@ -618,14 +731,27 @@ impl ItemsScreen {
             }
         );
         let rows = rows.child(self.rows(window, cx));
+        let ready = daemon::session(cx).read(cx).listing == Listing::Ready;
+        let titled = ready && !self.shown.ids.is_empty() && !theme::narrow(window);
+        let columns = titled.then(|| self.columns(self.look(window, cx)));
+        let several = (self.selected.len() > 1).then(|| self.several(window, cx));
         div()
-            .relative()
             .flex()
             .flex_col()
             .flex_1()
             .min_w_0()
             .min_h_0()
-            .child(rows)
-            .vertical_scrollbar(&self.scroll)
+            .children(columns)
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .child(rows)
+                    .vertical_scrollbar(&self.scroll),
+            )
+            .children(several)
     }
 }

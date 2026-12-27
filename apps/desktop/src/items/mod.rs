@@ -127,6 +127,11 @@ impl ItemsScreen {
                 (detail, sub)
             });
         }
+        // A sheet belongs to one item: with none or several selected it is
+        // shut, and does not come back by itself when one is selected again.
+        if one.is_none() {
+            self.open = false;
+        }
         cx.notify();
     }
 
@@ -187,10 +192,19 @@ impl ItemsScreen {
         if self.editor.is_some() {
             return;
         }
-        let Some(view) = self.detail.as_ref().and_then(|(d, _)| {
-            let view = d.read(cx).view.as_ref()?;
-            (!view.trashed).then(|| (view.row.clone(), view.has_notes))
-        }) else {
+        let Some((detail, _)) = &self.detail else {
+            return;
+        };
+        // Pressed right after the item was selected: open when it is here.
+        if detail.read(cx).view.is_none() {
+            return detail.update(cx, |d, _| d.edit_when_loaded());
+        }
+        let Some(view) = detail
+            .read(cx)
+            .view
+            .as_ref()
+            .and_then(|view| (!view.trashed).then(|| (view.row.clone(), view.has_notes)))
+        else {
             return;
         };
         let editor = cx.new(|cx| Editor::new(Some((&view.0, view.1)), None, window, cx));
@@ -313,6 +327,8 @@ impl ItemsScreen {
     fn close_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open = false;
         self.list.focus(window, cx);
+        // In a small window the list comes back: with the item in sight.
+        self.show_cursor();
         cx.notify();
     }
 
@@ -321,10 +337,11 @@ impl ItemsScreen {
         self.editor.is_some() || (self.open && self.selected.len() == 1 && self.detail.is_some())
     }
 
-    /// What can be done with several rows, over the foot of the list.
-    fn several(&self, cx: &mut Context<Self>) -> Div {
+    /// What can be done with several rows, under the foot of the list, which
+    /// ends above it: no row is ever hidden behind it.
+    fn several(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let count = self.selected.len();
-        let actions = div().flex().flex_wrap().gap_2();
+        let actions = div().flex().flex_wrap().justify_center().gap_2();
         let actions = if self.trash_place() {
             actions
                 .child(
@@ -353,21 +370,24 @@ impl ItemsScreen {
                         .on_click(cx.listener(|this, _, w, cx| this.remove_selected(w, cx))),
                 )
         };
+        let risen = ui::glide("several", 1., Some(0.), ui::SETTLE, window, cx);
         div()
-            .absolute()
-            .bottom(theme::at(12.))
-            .left_0()
-            .right_0()
             .flex()
+            .flex_none()
             .justify_center()
+            .px(theme::at(12.))
+            .py(theme::at(12.))
             .child(
                 div()
+                    .relative()
+                    .top(theme::at(8. * (1. - risen)))
+                    .opacity(risen)
                     .flex()
                     .flex_wrap()
                     .items_center()
+                    .justify_center()
                     .gap_x_6()
                     .gap_y_2()
-                    .occlude()
                     .p(theme::at(10.))
                     .pl(theme::at(18.))
                     .rounded(theme::SHEET_RADIUS)
@@ -433,6 +453,11 @@ impl Render for ItemsScreen {
             shut
         };
         let alone = narrow && open;
+        // The window was made small under an open item: the list and the
+        // keyboard's place in it are gone, so the sheet takes the keys.
+        if alone && self.list.is_focused(window) {
+            self.pane.focus(window, cx);
+        }
         let sheet = (shut < 1.).then(|| self.sheet(shut, narrow)).flatten();
         div()
             .key_context("Items")
@@ -470,9 +495,6 @@ impl Render for ItemsScreen {
                                 // Beside the sheet, not under it.
                                 .when(open, |d| d.mr(theme::SHEET_WIDTH + theme::GAP + theme::GAP)),
                         )
-                    })
-                    .when(!alone && self.selected.len() > 1, |d| {
-                        d.child(self.several(cx))
                     })
                     .children(sheet),
             )

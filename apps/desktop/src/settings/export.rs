@@ -7,9 +7,10 @@ use gpui::*;
 use voult_proto::Code;
 use voult_proto::app::{ExportKind, Request};
 
-use super::common::{Closed, actions, choice, muted, warning};
+use super::common::{Closed, actions, muted, warning};
 use super::files::{just_asked, pick_new_file};
 use crate::daemon;
+use crate::theme::{self, color};
 use crate::ui::{self, DialogFocus, SecretEvent, SecretField};
 
 pub struct ExportDialog {
@@ -148,18 +149,53 @@ impl ExportDialog {
         .detach();
     }
 
+    /// One of the two kinds: a row with its dot, its name and what it is.
     fn kind_choice(
         &self,
         kind: ExportKind,
         label: &'static str,
+        about: &'static str,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        choice(
-            label,
-            label,
-            label,
-            self.kind == kind,
-            cx.listener(move |this, _, _, cx| {
+        let chosen = self.kind == kind;
+        let fill = if chosen { theme::VIOLET } else { theme::LIFT };
+        let dot = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(theme::at(18.))
+            .rounded(theme::at(9.))
+            .border_1()
+            .border_color(color(if chosen { theme::RING } else { theme::TEXT_OFF }))
+            .when(chosen, |d| {
+                d.child(
+                    div()
+                        .size(theme::at(8.))
+                        .rounded(theme::at(4.))
+                        .bg(color(theme::RING)),
+                )
+            });
+        div()
+            .id(label)
+            .role(Role::RadioButton)
+            .aria_label(label)
+            .aria_toggled(if chosen {
+                Toggled::True
+            } else {
+                Toggled::False
+            })
+            .tab_index(0)
+            .flex()
+            .gap_3()
+            .p_3()
+            .rounded(theme::RADIUS)
+            .cursor_pointer()
+            .when(chosen, |d| d.bg(color(fill)))
+            // In both states: GPUI bug, see `ui::nav_row`.
+            .hover(move |s| s.bg(color(fill)))
+            .focus_visible(ui::focus_ring)
+            .on_click(cx.listener(move |this, _, _, cx| {
                 if !this.busy {
                     // A chooser still open suggests the other kind's name.
                     this.chooser = None;
@@ -169,8 +205,21 @@ impl ExportDialog {
                     this.offer_csv = false;
                     cx.notify();
                 }
-            }),
-        )
+            }))
+            .child(div().pt(theme::at(2.)).child(dot))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().font_weight(FontWeight::MEDIUM).child(label))
+                    .child(
+                        muted(about)
+                            .text_size(theme::SMALL)
+                            .when(chosen, |d| d.text_color(color(theme::MUTED_ON_VIOLET))),
+                    ),
+            )
     }
 }
 
@@ -230,24 +279,30 @@ impl Render for ExportDialog {
                 .child(
                     div()
                         .flex()
-                        .gap_2()
-                        .child(self.kind_choice(ExportKind::Voult, "Encrypted file", cx))
-                        .child(self.kind_choice(ExportKind::Csv, "CSV, not encrypted", cx)),
-                )
-                .child(match self.kind {
-                    ExportKind::Voult => muted(
-                        "A backup only your recovery file can open. Import brings it into \
+                        .flex_col()
+                        .gap_1()
+                        .child(self.kind_choice(
+                            ExportKind::Voult,
+                            "Encrypted file",
+                            "A backup only your recovery file can open. Import brings it into \
                              this vault or a new one.",
-                    )
-                    .into_any_element(),
-                    ExportKind::Csv => warning(
+                            cx,
+                        ))
+                        .child(self.kind_choice(
+                            ExportKind::Csv,
+                            "CSV, not encrypted",
+                            "A table that other password managers and spreadsheets read.",
+                            cx,
+                        )),
+                )
+                .children((self.kind == ExportKind::Csv).then(|| {
+                    warning(
                         "A CSV file holds every password in plain text. Anyone who gets it can \
                          read them all, and spreadsheet programs may run cells that start \
                          with = + - @. Sign-in methods such as \"Continue with Google\" are left \
                          out.",
                     )
-                    .into_any_element(),
-                })
+                }))
                 .child(self.password.clone())
                 .action(cancel)
                 .action(

@@ -3,10 +3,13 @@
 
 use std::time::Duration;
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::*;
+use gpui_component::scroll::ScrollableElement as _;
 use voult_proto::app::{BrowserPrompt, JoinPrompt, Request, Status};
 
 use crate::daemon;
+use crate::settings::common::{Follow, warning};
 use crate::theme::{self, color};
 use crate::ui::{self, DialogFocus};
 
@@ -45,6 +48,52 @@ fn program_line(program: Option<&str>) -> String {
         false => clean.iter().collect(),
     };
     format!("The program asking is {path}")
+}
+
+/// The number to compare between two computers, sunk into the surface: the
+/// largest thing wherever it is asked about.
+pub fn number_block(number: &str) -> Div {
+    div()
+        .py_1()
+        .rounded(theme::SHEET_RADIUS)
+        .bg(color(theme::WELL))
+        .child(ui::number(number))
+}
+
+/// Who is asking: what kind of thing, the question, and a line about them.
+fn header(icon: &'static str, title: String, about: AnyElement) -> Div {
+    div()
+        .flex()
+        .gap_3()
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(theme::at(44.))
+                .rounded(theme::SHEET_RADIUS)
+                .bg(color(theme::CONTROL))
+                .child(ui::icon(icon, color(theme::TEXT)).size(theme::at(22.))),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .gap_1()
+                .child(
+                    div()
+                        .id("title")
+                        .role(Role::Heading)
+                        .aria_label(title.clone())
+                        .text_size(theme::SECTION)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(title),
+                )
+                .child(about),
+        )
 }
 
 /// Emitted once the user has answered.
@@ -168,64 +217,41 @@ impl PromptView {
         }
     }
 
-    fn body(&self) -> Vec<AnyElement> {
-        let mut body: Vec<AnyElement> = Vec::new();
+    /// The line that says what to check about who asks.
+    fn about(&self) -> AnyElement {
         match &self.prompt {
-            Prompt::Join(p) => {
-                body.push(
-                    ui::text("Does it show this number?")
-                        .text_color(color(theme::MUTED))
-                        .into_any_element(),
-                );
-                body.push(ui::number(&p.number).into_any_element());
-                body.push(
-                    div()
-                        .flex()
-                        .gap_2()
-                        .text_color(color(theme::WARN))
-                        .child(
-                            div()
-                                .pt_0p5()
-                                .child(ui::icon("triangle-alert", color(theme::WARN))),
-                        )
-                        .child(
-                            ui::text("Only allow this if you're setting up a computer right now.")
-                                .flex_1()
-                                .min_w_0(),
-                        )
-                        .into_any_element(),
-                );
-            }
-            Prompt::Browser(p) => {
-                body.push(
-                    ui::text(format!(
-                        "It calls itself \u{201c}{}\u{201d}. Voult cannot check that.",
-                        ui::short_name(&p.name)
-                    ))
-                    .into_any_element(),
-                );
-                body.push(
-                    ui::text(program_line(p.program.as_deref()))
-                        .line_clamp(4)
-                        .text_color(color(theme::WARN))
-                        .into_any_element(),
-                );
-                body.push(
-                    ui::text(
-                        "It will be able to fill and save logins while Voult is unlocked. \
-                         Only allow this if you just set up the extension there.",
-                    )
-                    .text_color(color(theme::MUTED))
-                    .into_any_element(),
-                );
-            }
+            Prompt::Join(_) => ui::text("Does it show this number?")
+                .text_color(color(theme::MUTED))
+                .into_any_element(),
+            Prompt::Browser(p) => ui::text(format!(
+                "It calls itself \u{201c}{}\u{201d}. Voult cannot check that.",
+                ui::short_name(&p.name)
+            ))
+            .text_color(color(theme::MUTED))
+            .into_any_element(),
         }
-        body.extend(
-            self.error
-                .clone()
-                .map(|e| ui::error_line(e).into_any_element()),
-        );
-        body
+    }
+
+    /// What comes after [`Self::about`]: the thing to check, and what allowing
+    /// does.
+    fn details(&self) -> Vec<Div> {
+        match &self.prompt {
+            Prompt::Join(p) => vec![
+                number_block(&p.number),
+                warning("Only allow this if you're setting up a computer right now."),
+            ],
+            Prompt::Browser(p) => vec![
+                // All of it: the program's name is at the end of the path.
+                // `program_line` bounds its length.
+                div().child(
+                    ui::text(program_line(p.program.as_deref())).text_color(color(theme::WARN)),
+                ),
+                div().child(ui::text(
+                    "It will be able to fill and save logins while Voult is unlocked. Only \
+                     allow this if you just set up the extension there.",
+                )),
+            ],
+        }
     }
 
     fn buttons(&self, cx: &mut Context<Self>) -> [ui::Button; 2] {
@@ -244,41 +270,68 @@ impl PromptView {
                 })),
         ]
     }
+
+    /// The content of the `--prompt` window. It scrolls when text is large,
+    /// following the keyboard; the answers are at its foot.
+    fn in_window(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let [deny, allow] = self.buttons(cx);
+        let icon = match self.prompt {
+            Prompt::Join(_) => "devices",
+            Prompt::Browser(_) => "globe",
+        };
+        // Nothing is the default button: the keyboard starts here. The handle
+        // sits inside the part, as `Follow` gives the part one of its own.
+        let head = header(icon, self.title(), self.about()).track_focus(&self.focus);
+        let mut parts = vec![div().child(head)];
+        parts.extend(self.details());
+        parts.extend(self.error.clone().map(|e| div().child(ui::error_line(e))));
+        parts.push(
+            div()
+                .flex()
+                .flex_wrap()
+                .justify_between()
+                .gap_3()
+                .mt_auto()
+                .child(deny)
+                // Wide enough to aim at, and far from the other.
+                .child(div().min_w(theme::at(120.)).child(allow.full())),
+        );
+        let follow = window.use_keyed_state("prompt-scroll", cx, |_, _| Follow::default());
+        let (parts, scroll) = follow.update(cx, |follow, cx| {
+            (follow.parts(parts, window, cx), follow.scroll.clone())
+        });
+        div()
+            .size_full()
+            .child(
+                div()
+                    .id("prompt-column")
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .size_full()
+                    .p(theme::at(16.))
+                    .overflow_y_scroll()
+                    .track_scroll(&scroll)
+                    .children(parts.into_iter().map(|part| part.flex_none())),
+            )
+            .vertical_scrollbar(&scroll)
+            .into_any_element()
+    }
 }
 
 impl Render for PromptView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some(focus) = &self.dialog else {
+            return self.in_window(window, cx);
+        };
         let [deny, allow] = self.buttons(cx);
-        let body = self.body();
-        if let Some(focus) = &self.dialog {
-            let mut dialog = ui::dialog(focus, self.title())
-                .priority(1)
-                .action(deny)
-                .action(allow);
-            dialog.extend(body);
-            return dialog.into_any_element();
-        }
-        ui::column("prompt-column", theme::at(400.))
-            .child(
-                div()
-                    .track_focus(&self.focus)
-                    .id("title")
-                    .role(Role::Heading)
-                    .aria_label(self.title())
-                    .text_size(theme::SECTION)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(self.title()),
-            )
-            .children(body)
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .justify_end()
-                    .gap_2()
-                    .child(deny)
-                    .child(allow),
-            )
+        ui::dialog(focus, self.title())
+            .priority(1)
+            .child(self.about())
+            .children(self.details())
+            .when_some(self.error.clone(), |d, e| d.child(ui::error_line(e)))
+            .action(deny)
+            .action(allow)
             .into_any_element()
     }
 }

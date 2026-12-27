@@ -4,10 +4,10 @@ use gpui::prelude::FluentBuilder as _;
 use gpui::*;
 use voult_proto::app::{Request, Settings, SyncState, SyncStatus};
 
-use super::common::{actions, muted, provider_name, row, section, warning};
+use super::common::{actions, entry, muted, provider_name, row, row_with, ruled, section, warning};
 use super::{Section, SettingsScreen, export, import, password, recovery, remove};
 use crate::daemon;
-use crate::theme::{self, color};
+use crate::theme;
 use crate::ui::{self, Stop};
 
 /// Idle lock in minutes.
@@ -47,14 +47,46 @@ fn short_seconds(seconds: u32) -> String {
     }
 }
 
-/// The usual values and the one in use, which may have been set elsewhere.
-fn stops(usual: &[u32], now: u32) -> (Vec<u32>, usize) {
+/// The places of a slider: the usual values, the one in use and the one that
+/// was in use when the page was made, either of which may have been set
+/// elsewhere. The second keeps the places from moving while the thumb is
+/// dragged away from an unusual value, and lets the user go back to it.
+fn stops(usual: &[u32], now: u32, before: Option<u32>) -> (Vec<u32>, usize) {
     let mut values = usual.to_vec();
-    let at = values.binary_search(&now).unwrap_or_else(|at| {
-        values.insert(at, now);
-        at
-    });
+    values.extend(before);
+    values.push(now);
+    values.sort_unstable();
+    values.dedup();
+    let at = values.iter().position(|&value| value == now).unwrap_or(0);
     (values, at)
+}
+
+/// The stops of a slider. Where the labels would run into each other, only the
+/// ends are named: the sentence above says the value anyway.
+fn marks(
+    values: &[u32],
+    short: fn(u32) -> String,
+    long: fn(u32) -> String,
+    window: &Window,
+) -> Vec<Stop> {
+    let rem = window.rem_size();
+    // The window less the sidebar, the edges of the pane and the page's padding.
+    let padding = if theme::tight(window) { 56. } else { 96. };
+    let room = window.viewport_size().width
+        - theme::sidebar_width(window).to_pixels(rem)
+        - theme::at(padding).to_pixels(rem);
+    let crowded = room < theme::at(56. * values.len() as f32).to_pixels(rem);
+    values
+        .iter()
+        .enumerate()
+        .map(|(i, &value)| Stop {
+            label: match crowded && i != 0 && i + 1 != values.len() {
+                true => "".into(),
+                false => short(value).into(),
+            },
+            spoken: long(value).into(),
+        })
+        .collect()
 }
 
 /// A setting that is a length of time: what it does now as a sentence, with
@@ -63,13 +95,13 @@ fn time(sentence: Div, about: &'static str, slider: impl IntoElement) -> Div {
     div()
         .flex()
         .flex_col()
-        .gap(theme::at(18.))
+        .gap(theme::at(16.))
         .pb(theme::at(24.))
         .child(
             div()
                 .flex()
                 .flex_col()
-                .gap(theme::at(2.))
+                .gap_1()
                 .child(sentence)
                 .child(muted(about)),
         )
@@ -77,23 +109,53 @@ fn time(sentence: Div, about: &'static str, slider: impl IntoElement) -> Div {
 }
 
 /// "Locks after **15 minutes** away.", also as one text for a screen reader.
-fn sentence(id: &'static str, before: &str, value: String, after: &str) -> Div {
+/// In a small window the value always has a line of its own, so that the page
+/// does not move up and down while the slider is dragged.
+fn sentence(id: &'static str, before: &str, value: String, window: &Window) -> Div {
+    let tight = theme::tight(window);
     div().child(
         div()
             .id(id)
             .role(Role::Label)
-            .aria_value(format!("{before} {value}{after}"))
+            .aria_value(format!("{before} {value}."))
             .flex()
-            .flex_wrap()
-            .gap_x(theme::at(5.))
+            .map(|d| match tight {
+                true => d.flex_col(),
+                false => d.gap_x(theme::at(5.)),
+            })
             .text_size(theme::SECTION)
             .child(before.to_string())
             .child(
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(format!("{value}{after}")),
+                    .child(format!("{value}.")),
             ),
     )
+}
+
+/// A row with a switch, which stays at the right also in a small window.
+#[track_caller]
+fn toggle_row(
+    title: &'static str,
+    about: impl Into<SharedString>,
+    switch: impl IntoElement,
+) -> Div {
+    ruled()
+        .flex()
+        .items_center()
+        .gap_5()
+        .py(theme::at(20.))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .gap(theme::at(2.))
+                .child(ui::text(title).font_weight(FontWeight::MEDIUM))
+                .child(muted(about).max_w(theme::at(520.))),
+        )
+        .child(switch)
 }
 
 impl SettingsScreen {
@@ -105,16 +167,12 @@ impl SettingsScreen {
                 None => Vec::new(),
             },
             Section::Password => self.password_page(window, cx),
-            Section::Sync => {
-                let session = daemon::session(cx);
-                let sync = session.read(cx).status.as_ref().map(|s| s.sync.clone());
-                sync.map(|sync| self.syncing(&sync, cx))
-                    .into_iter()
-                    .collect()
+            Section::Sync => self.sync_page(cx),
+            Section::Browsers => {
+                let mut rows = self.browser_list(cx);
+                rows.extend(self.never_list(cx));
+                rows
             }
-            Section::Browsers => std::iter::once(self.browser_list(cx))
-                .chain(self.never_list(cx))
-                .collect(),
             Section::Vault => self.vault_page(window, cx),
             // A screen of its own.
             Section::Devices => Vec::new(),
@@ -123,7 +181,7 @@ impl SettingsScreen {
 
     fn locking(&self, settings: Settings, window: &Window, cx: &mut Context<Self>) -> Vec<Div> {
         let away = settings.idle_minutes;
-        let toggle = row(
+        let toggle = toggle_row(
             "Lock when I am away",
             "Voult always locks with the screen and before sleep.",
             ui::switch(
@@ -137,19 +195,13 @@ impl SettingsScreen {
                     )
                 }),
             ),
-            window,
         );
-        let (minutes, at) = stops(&IDLE, away.unwrap_or(IDLE_USUAL));
+        let before = self.loaded.and_then(|s| s.idle_minutes);
+        let (minutes, at) = stops(&IDLE, away.unwrap_or(IDLE_USUAL), before);
         let idle = ui::slider(
             "idle",
             "Lock after",
-            minutes
-                .iter()
-                .map(|&m| Stop {
-                    label: short_minutes(m).into(),
-                    spoken: long_minutes(m).into(),
-                })
-                .collect(),
+            marks(&minutes, short_minutes, long_minutes, window),
             at,
             {
                 let this = cx.weak_entity();
@@ -164,27 +216,32 @@ impl SettingsScreen {
         .disabled(away.is_none());
         let idle = match away {
             Some(minutes) => time(
-                sentence("idle-now", "Locks after", long_minutes(minutes), " away."),
+                sentence(
+                    "idle-now",
+                    "Locks after",
+                    format!("{} away", long_minutes(minutes)),
+                    window,
+                ),
                 "Away means that nobody has used this computer.",
                 idle,
             ),
             None => time(
-                sentence("idle-now", "Stays open", "while you are away".into(), "."),
+                sentence(
+                    "idle-now",
+                    "Stays open",
+                    "while you are away".into(),
+                    window,
+                ),
                 "Anyone at this computer can read your passwords until the screen locks.",
                 idle,
             ),
         };
-        let (seconds, at) = stops(&CLIPBOARD, settings.clear_clipboard_seconds);
+        let before = self.loaded.map(|s| s.clear_clipboard_seconds);
+        let (seconds, at) = stops(&CLIPBOARD, settings.clear_clipboard_seconds, before);
         let clear = ui::slider(
             "clear",
             "Clear the clipboard after",
-            seconds
-                .iter()
-                .map(|&s| Stop {
-                    label: short_seconds(s).into(),
-                    spoken: long_seconds(s).into(),
-                })
-                .collect(),
+            marks(&seconds, short_seconds, long_seconds, window),
             at,
             {
                 let this = cx.weak_entity();
@@ -201,20 +258,12 @@ impl SettingsScreen {
                 "clear-now",
                 "A copied password is cleared after",
                 long_seconds(settings.clear_clipboard_seconds),
-                ".",
+                window,
             ),
             "Clipboard history tools may keep their own copy of what you copy.",
             clear,
         );
-        vec![
-            toggle,
-            idle,
-            div()
-                .border_t_1()
-                .border_color(color(theme::HAIRLINE))
-                .pt(theme::at(24.))
-                .child(clear),
-        ]
+        vec![toggle, idle, ruled().pt(theme::at(24.)).child(clear)]
     }
 
     fn password_page(&self, window: &Window, cx: &mut Context<Self>) -> Vec<Div> {
@@ -232,6 +281,22 @@ impl SettingsScreen {
         .on_click(cx.listener(|this, _, window, cx| {
             this.open(window, cx, recovery::RecoveryDialog::replace)
         }));
+        let file = match lost {
+            // The one thing to do on this page until it is done.
+            true => row_with(
+                "Recovery file",
+                Some(warning(ui::RECOVERY_LOST).into_any_element()),
+                replace.primary(),
+                window,
+            ),
+            false => row(
+                "Recovery file",
+                "It opens your vault if you forget your password. Replace it if someone else \
+                 may have seen it.",
+                replace,
+                window,
+            ),
+        };
         vec![
             row(
                 "Master password",
@@ -241,14 +306,7 @@ impl SettingsScreen {
                 )),
                 window,
             ),
-            row(
-                "Recovery file",
-                "It opens your vault if you forget your password. Replace it if someone else \
-                 may have seen it.",
-                if lost { replace.primary() } else { replace },
-                window,
-            )
-            .when(lost, |d| d.child(warning(ui::RECOVERY_LOST))),
+            file,
             row(
                 "Take back control",
                 "For when somebody else has changed your vault. It needs your recovery file.",
@@ -271,9 +329,11 @@ impl SettingsScreen {
                 div()
                     .flex()
                     .gap_2()
+                    .max_w_full()
                     .child(
                         div()
                             .w(theme::at(220.))
+                            .min_w_0()
                             .child(ui::input(&self.name).aria_label("Name")),
                     )
                     .child(
@@ -312,26 +372,74 @@ impl SettingsScreen {
         ]
     }
 
-    pub(super) fn syncing(&self, sync: &SyncStatus, cx: &mut Context<Self>) -> Div {
-        let part = section("Sync");
-        let part = match self.settings {
-            Some(settings) => part.child(ui::switch(
-                "nearby",
-                "Sync with my computers on the same network",
-                settings.sync_nearby,
-                cx.listener(|this, _, _, cx| this.change(|s| s.sync_nearby = !s.sync_nearby, cx)),
-            )),
-            None => part,
+    /// The local network first, then the mailbox in Drive or Dropbox.
+    fn sync_page(&self, cx: &mut Context<Self>) -> Vec<Div> {
+        let session = daemon::session(cx);
+        let Some(sync) = session.read(cx).status.as_ref().map(|s| s.sync.clone()) else {
+            return Vec::new();
         };
+        let mut rows = Vec::new();
+        if let Some(settings) = self.settings {
+            let mut about =
+                String::from("Changes go straight from one to the other while both are on.");
+            if settings.sync_nearby && sync.nearby > 0 {
+                about.push_str(&match sync.nearby {
+                    1 => " 1 is connected now.".into(),
+                    n => format!(" {n} are connected now."),
+                });
+            }
+            rows.push(toggle_row(
+                "Sync with my computers on the same network",
+                about,
+                ui::switch(
+                    "nearby",
+                    "Sync with my computers on the same network",
+                    settings.sync_nearby,
+                    cx.listener(|this, _, _, cx| {
+                        this.change(|s| s.sync_nearby = !s.sync_nearby, cx)
+                    }),
+                ),
+            ));
+        }
+        match sync.mailbox {
+            Some(_) => {
+                rows.push(self.connected(&sync, cx));
+                // Signing in again: how far the browser is.
+                if self.mailbox.read(cx).waiting(cx) {
+                    rows.push(div().child(self.mailbox.clone()));
+                }
+                rows.push(
+                    ruled()
+                        .pt_3()
+                        .child(muted("It only ever holds encrypted data.").text_size(theme::SMALL)),
+                );
+            }
+            None => {
+                rows.push(
+                    ruled().child(
+                        section("Drive or Dropbox").child(
+                            muted(
+                                "Connect your own Drive or Dropbox to back up your vault and sync \
+                                 computers that are not on together. It only ever holds encrypted \
+                                 data.",
+                            )
+                            .max_w(theme::at(560.)),
+                        ),
+                    ),
+                );
+                rows.push(div().child(self.mailbox.clone()));
+            }
+        }
+        rows
+    }
+
+    /// The account in use: how it is doing and what can be done with it.
+    fn connected(&self, sync: &SyncStatus, cx: &mut Context<Self>) -> Div {
         let Some(provider) = sync.mailbox else {
-            return part
-                .child(muted(
-                    "Connect your own Drive or Dropbox to back up your vault and sync \
-                     computers that are not on together. It only ever holds encrypted data.",
-                ))
-                .child(self.mailbox.clone());
+            return div();
         };
         let name = provider_name(provider);
+        // Re-read on every frame, and the shell draws one now and then.
         let state = match sync.state {
             SyncState::Syncing => "Syncing…".into(),
             SyncState::Waiting => "Trying again by itself.".into(),
@@ -342,125 +450,126 @@ impl SettingsScreen {
             },
         };
         let expired = sync.state == SyncState::SignInNeeded;
-        let part = part
-            .child(ui::text(format!("Connected to {name}")))
-            .child(match expired {
-                true => warning(state).into_any_element(),
-                false => muted(state).into_any_element(),
-            });
+        let state = match expired {
+            true => warning(state),
+            false => div().child(muted(state)),
+        }
+        .text_size(theme::SMALL);
+        let title = ui::text(format!("Connected to {name}")).font_weight(FontWeight::MEDIUM);
+        // While the browser is being waited for, the row below has the buttons.
         if self.mailbox.read(cx).waiting(cx) {
-            return part.child(self.mailbox.clone());
+            return entry("cloud", title, state, div());
         }
         let mailbox = self.mailbox.clone();
-        part.child(
-            actions()
-                .child(match expired {
-                    true => ui::button("again", "Sign in again").primary().on_click(
-                        move |_, window, cx| {
+        let buttons = actions()
+            .child(match expired {
+                true => {
+                    ui::button("again", "Sign in again")
+                        .primary()
+                        .on_click(move |_, window, cx| {
                             mailbox.update(cx, |m, cx| m.connect(provider, window, cx))
-                        },
-                    ),
-                    false => ui::button("sync", "Sync now").on_click(
+                        })
+                }
+                false => ui::button("sync", "Sync now")
+                    // Stays focusable while it runs.
+                    .busy(sync.state == SyncState::Syncing)
+                    .on_click(
                         cx.listener(|this, _, _, cx| this.send(Request::SyncNow, cx, |_, _| {})),
                     ),
-                })
-                .child(ui::button("disconnect", "Disconnect").on_click(cx.listener(
-                    move |this, _, window, cx| {
+            })
+            .child(
+                ui::button("disconnect", "Disconnect")
+                    .careful()
+                    .on_click(cx.listener(move |this, _, window, cx| {
                         this.ask(
                             format!("Disconnect {name}?"),
-                            "This computer stops syncing through it, and changes made here \
-                                 are no longer backed up.",
+                            "This computer stops syncing through it, and changes made here are \
+                             no longer backed up.",
                             "Disconnect",
                             Request::DisconnectMailbox,
                             window,
                             cx,
                         )
-                    },
-                ))),
-        )
+                    })),
+            );
+        entry("cloud", title, state, buttons)
     }
 
     /// Only once there is one: the browser's "Never for this site" makes them.
-    pub(super) fn never_list(&self, cx: &mut Context<Self>) -> Option<Div> {
+    fn never_list(&self, cx: &mut Context<Self>) -> Vec<Div> {
         if self.never.is_empty() {
-            return None;
+            return Vec::new();
         }
-        let part = section("Never for this site")
+        let head = section("Never for this site")
             .child(muted("Voult does not offer to save logins on these sites."));
-        Some(
-            part.children(self.never.iter().enumerate().map(|(i, origin)| {
-                let shown = ui::shown(origin.clone());
-                let origin = origin.clone();
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap_3()
-                    .min_h(theme::CONTROL_HEIGHT)
-                    .child(ui::text(shown.clone()).flex_1().min_w_0().truncate())
-                    .child(
-                        ui::button(("forget-never", i), "Remove")
-                            .name(format!("Remove {shown}"))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                let origin = origin.clone();
-                                this.send(Request::ForgetNeverSite { origin }, cx, |this, cx| {
-                                    this.load_never(cx)
-                                });
-                            })),
-                    )
-            })),
-        )
-    }
-
-    pub(super) fn browser_list(&self, cx: &mut Context<Self>) -> Div {
-        let part = section("Browsers").children(crate::sandboxed::warning().map(warning));
-        let Some(browsers) = &self.browsers else {
-            return part.child(muted("Loading…"));
-        };
-        if browsers.is_empty() {
-            return part.child(muted(
-                "No browser can use Voult yet. Add the Voult extension; it asks here the \
-                 first time.",
-            ));
-        }
-        part.children(browsers.iter().enumerate().map(|(i, b)| {
-            let name = ui::short_name(&b.name);
-            let (id, title) = (b.id.clone(), format!("Remove {name}?"));
-            // An id of its own: two browsers may read the same.
-            div()
-                .id(("browser", i))
+        let sites = self.never.iter().enumerate().map(|(i, origin)| {
+            let shown = ui::shown(origin.clone());
+            let origin = origin.clone();
+            ruled()
                 .flex()
                 .items_center()
                 .gap_3()
-                .h(theme::ROW)
+                .py_2()
+                .child(ui::text(shown.clone()).flex_1().min_w_0().truncate())
                 .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w_0()
-                        .child(ui::text(name.clone()).truncate())
-                        .child(
-                            muted(format!("Allowed {}", ui::date(b.approved_ms)))
-                                .text_size(theme::SMALL),
-                        ),
-                )
-                .child(
-                    ui::button(("remove-browser", i), "Remove")
-                        .name(format!("Remove {name}"))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.ask(
-                                title.clone(),
-                                "It can no longer fill or save logins. It has to ask again.",
-                                "Remove",
-                                Request::RemoveBrowser {
-                                    browser: id.clone(),
-                                },
-                                window,
-                                cx,
-                            )
+                    ui::button(("forget-never", i), "Remove")
+                        .name(format!("Remove {shown}"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let origin = origin.clone();
+                            this.send(Request::ForgetNeverSite { origin }, cx, |this, cx| {
+                                this.load_never(cx)
+                            });
                         })),
                 )
-        }))
+        });
+        // Not one part: each row is a part the keyboard can scroll to.
+        std::iter::once(head).chain(sites).collect()
+    }
+
+    fn browser_list(&self, cx: &mut Context<Self>) -> Vec<Div> {
+        let mut rows: Vec<Div> = crate::sandboxed::warning()
+            .map(|text| warning(text).pb_4())
+            .into_iter()
+            .collect();
+        let Some(browsers) = &self.browsers else {
+            rows.push(div().child(muted("Loading…")));
+            return rows;
+        };
+        if browsers.is_empty() {
+            rows.push(ruled().flex().py(theme::at(40.)).child(ui::empty_with(
+                "globe",
+                "No browser can use Voult yet",
+                "Add the Voult extension; it asks here the first time.",
+            )));
+            return rows;
+        }
+        rows.extend(browsers.iter().enumerate().map(|(i, b)| {
+            let name = ui::short_name(&b.name);
+            let (id, title) = (b.id.clone(), format!("Remove {name}?"));
+            let remove = ui::button(("remove-browser", i), "Remove…")
+                .name(format!("Remove {name}"))
+                .careful()
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.ask(
+                        title.clone(),
+                        "It can no longer fill or save logins. It has to ask again.",
+                        "Remove",
+                        Request::RemoveBrowser {
+                            browser: id.clone(),
+                        },
+                        window,
+                        cx,
+                    )
+                }));
+            entry(
+                "globe",
+                ui::text(name.clone())
+                    .truncate()
+                    .font_weight(FontWeight::MEDIUM),
+                muted(format!("Allowed {}", ui::date(b.approved_ms))).text_size(theme::SMALL),
+                div().child(remove),
+            )
+        }));
+        rows
     }
 }

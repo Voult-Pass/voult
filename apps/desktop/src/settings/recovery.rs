@@ -12,8 +12,25 @@ use voult_proto::{Bytes, Code, Error, Text};
 use super::common::{Closed, Follow, actions, muted, warning};
 use super::files::{just_asked, pick_file, read_recovery, save_recovery};
 use crate::daemon;
-use crate::theme;
+use crate::theme::{self, color};
 use crate::ui::{self, DialogFocus, SecretEvent, SecretField, keys};
+
+/// Where a chosen file can be dropped too: the whole dialog takes it, and this
+/// shows that.
+#[track_caller]
+fn drop_place(text: &'static str) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap_2()
+        .px_4()
+        .py_6()
+        .rounded(theme::SHEET_RADIUS)
+        .bg(color(theme::WELL))
+        .child(ui::icon("file", color(theme::MUTED)).size(theme::at(28.)))
+        .child(muted(text).text_center())
+}
 
 enum Step {
     /// Is the old file at hand?
@@ -497,7 +514,9 @@ impl Render for RecoveryDialog {
                         ),
                 ),
             Step::ChooseOld => dialog
-                .child(muted("Choose your current recovery file, or drop it here."))
+                .child(drop_place(
+                    "Choose your current recovery file, or drop it here.",
+                ))
                 .action(cancel("Cancel", cx))
                 .action(choose(cx, &self.first)),
             Step::Save { .. } => dialog
@@ -543,7 +562,7 @@ impl Render for RecoveryDialog {
                     "Use this if a computer you no longer control is changing your vault. It \
                      removes every computer you don't keep.",
                 ))
-                .child(muted("Choose your recovery file, or drop it here."))
+                .child(drop_place("Choose your recovery file, or drop it here."))
                 .action(cancel("Cancel", cx))
                 .action(choose(cx, &self.first)),
             Step::Choose { .. } => {

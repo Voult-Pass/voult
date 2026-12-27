@@ -8,6 +8,7 @@ use voult_proto::app::VaultState;
 use crate::daemon::{self, Link};
 use crate::prompts::{Answered, Prompt, PromptView};
 use crate::scene;
+use crate::theme::{self, color};
 use crate::ui::{self, keys::Back};
 use crate::unlock::UnlockForm;
 
@@ -110,11 +111,24 @@ impl Render for SmallWindow {
         // Unlocking is the door, so the storm stands behind it. A question is
         // asked in a plain room.
         let door = matches!(self.content, Content::Unlock(_));
+        let asking = matches!(self.content, Content::Prompt(_));
+        let room = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .when(asking, |d| {
+                d.mx(theme::GAP)
+                    .mb(theme::GAP)
+                    .rounded(theme::PANE_RADIUS)
+                    .bg(color(theme::PANE))
+            })
+            .children(body);
         frame
             .when(door, |d| d.child(scene::backdrop(window, cx)))
             .key_context("Dialog")
             .on_action(|_: &Back, window, cx| finish(false, window, cx))
             .child(ui::title_bar().close_only().child(div().flex_1()))
-            .child(div().flex().flex_col().flex_1().min_h_0().children(body))
+            .child(room)
     }
 }
