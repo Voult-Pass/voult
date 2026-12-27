@@ -21,11 +21,15 @@ use crate::ui;
 const HIDE_AFTER: Duration = Duration::from_secs(30);
 
 pub enum DetailEvent {
+    /// Back to the list.
+    Close,
     Edit,
     Trash,
     Restore,
     Purge,
-    Merge { from: ItemId },
+    Merge {
+        from: ItemId,
+    },
 }
 
 pub struct Detail {
@@ -154,7 +158,7 @@ impl Detail {
     pub fn copy_username(&mut self, cx: &mut Context<Self>) {
         let name = self.view.as_ref().map(|v| v.row.username.clone());
         if let Some(name) = name.filter(|n| !n.is_empty()) {
-            copy_plain(cx, name);
+            common::copy_plain(cx, name);
         }
     }
 
@@ -253,6 +257,7 @@ impl Detail {
                     .child(ui::item_tile(
                         &row.title,
                         daemon::session(cx).read(cx).icon(row),
+                        52.,
                     ))
                     .child(
                         ui::text(model::one_line(&title_of(&row.title)))
@@ -281,7 +286,7 @@ impl Detail {
                 let copy = ui::button("copy-username", "Copy")
                     .ghost()
                     .name("Copy username")
-                    .on_click(move |_, _, cx| copy_plain(cx, name.clone()));
+                    .on_click(move |_, _, cx| common::copy_plain(cx, name.clone()));
                 parts.push(field(
                     "Username",
                     ui::text(model::one_line(&row.username)).truncate(),
@@ -317,7 +322,7 @@ impl Detail {
                     ui::button(("copy-sso", i), "Copy")
                         .ghost()
                         .name(format!("Copy {} account", model::provider(sso.provider)))
-                        .on_click(move |_, _, cx| copy_plain(cx, account.clone()))
+                        .on_click(move |_, _, cx| common::copy_plain(cx, account.clone()))
                         .into_any_element()
                 });
                 let account = if account.is_empty() {
@@ -467,10 +472,4 @@ fn field(
         )
         .children(buttons.into_iter().flatten())
         .into_any_element()
-}
-
-/// For what is not a secret: the daemon is not asked to clear it.
-fn copy_plain(cx: &mut App, text: String) {
-    cx.write_to_clipboard(ClipboardItem::new_string(text));
-    ui::toast(cx, "Copied.");
 }

@@ -33,11 +33,11 @@ pub fn frame(window: &mut Window, cx: &mut App) -> Div {
         .text_color(color(theme::TEXT))
         .font_family(theme::FONT)
         .text_size(theme::BODY)
-        .line_height(relative(1.45))
+        .line_height(relative(1.42))
         .capture_any_mouse_down(|_, _, cx| daemon::activity(cx))
         .on_mouse_move(|_, _, cx| daemon::activity(cx))
         .on_scroll(|_, _, cx| daemon::activity(cx))
-        .children(toast::layer(cx))
+        .children(toast::layer(window, cx))
 }
 
 #[derive(IntoElement)]
@@ -109,15 +109,13 @@ impl RenderOnce for TitleBar {
             .flex()
             .flex_none()
             .items_center()
+            .relative()
             .gap_3()
             .h(theme::TITLE_BAR)
-            .pl_4()
-            .pr_2()
+            .pl(theme::at(18.))
+            .pr(theme::GAP)
             .rounded_tl(radii.top_left)
             .rounded_tr(radii.top_right)
-            .bg(color(theme::PANEL))
-            .border_b_1()
-            .border_color(color(theme::HAIRLINE))
             .on_mouse_down(MouseButton::Left, move |event, window, cx| {
                 if event.click_count == 2 {
                     window.zoom_window();

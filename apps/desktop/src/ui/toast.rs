@@ -5,7 +5,8 @@ use std::time::Duration;
 
 use gpui::*;
 
-use crate::theme::{self, color};
+use super::motion::{SETTLE, glide};
+use crate::theme::{self, at, color};
 
 #[derive(Default)]
 struct Toast {
@@ -38,28 +39,30 @@ pub fn toast(cx: &mut App, text: impl Into<SharedString>) {
 }
 
 /// The overlay, drawn by [`super::frame`] above everything else.
-pub(super) fn layer(cx: &App) -> Option<impl IntoElement> {
+pub(super) fn layer(window: &mut Window, cx: &mut App) -> Option<impl IntoElement> {
     let toast = cx.try_global::<Toast>()?;
-    let text = toast.text.clone()?;
+    let (text, serial) = (toast.text.clone()?, toast.serial);
+    let risen = glide(("toast-rise", serial), 1., Some(0.), SETTLE, window, cx);
     Some(deferred(
         div()
             .absolute()
-            .bottom_4()
+            .bottom(at(16. + 8. * risen))
+            .opacity(risen)
             .w_full()
             .flex()
             .justify_center()
             .child(Announced {
                 // A new node for each message, so that the same words are
                 // spoken again.
-                serial: toast.serial,
+                serial,
                 text: text.clone(),
                 child: div()
                     .px_4()
-                    .py_2()
-                    .rounded(theme::RADIUS)
-                    .bg(color(theme::SURFACE))
-                    .border_1()
-                    .border_color(color(theme::BORDER))
+                    .py(at(10.))
+                    .rounded(theme::SHEET_RADIUS)
+                    .bg(color(theme::CONTROL))
+                    .shadow(theme::shadow())
+                    .font_weight(FontWeight::MEDIUM)
                     .child(text)
                     .into_any_element(),
             }),

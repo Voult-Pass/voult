@@ -85,7 +85,7 @@ impl ChangePassword {
                     }
                     Err(e) if e.code == Code::WrongPassword => {
                         this.error = Some("That is not your current password.".into());
-                        this.current.update(cx, |f, cx| f.select_all(cx));
+                        this.current.update(cx, |f, cx| f.refuse(cx));
                         this.current.focus_handle(cx).focus(window, cx);
                     }
                     Err(e) => {

@@ -139,7 +139,7 @@ impl ExportDialog {
                     Err(e) => {
                         this.offer_csv = e.code == Code::RecoveryFile;
                         this.error = Some(e.message.into());
-                        this.password.update(cx, |f, cx| f.select_all(cx));
+                        this.password.update(cx, |f, cx| f.refuse(cx));
                         this.password.focus_handle(cx).focus(window, cx);
                     }
                 }

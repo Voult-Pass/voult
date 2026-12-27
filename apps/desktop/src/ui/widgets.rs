@@ -85,6 +85,16 @@ fn text_id(at: &std::panic::Location, text: &str) -> ElementId {
     ElementId::NamedInteger(format!("{at}#{nth}").into(), hash)
 }
 
+/// The large title of a page at the door, on the open sky. It may take two
+/// lines.
+#[track_caller]
+pub fn door_title(title: impl Into<SharedString>) -> Stateful<Div> {
+    text(title)
+        .text_size(theme::DOOR_TITLE)
+        .line_height(relative(1.15))
+        .font_weight(FontWeight::SEMIBOLD)
+}
+
 /// Six digits to compare between two computers: "482 913" on screen, one digit
 /// at a time for screen readers.
 pub fn number(number: &str) -> Stateful<Div> {
@@ -99,7 +109,7 @@ pub fn number(number: &str) -> Stateful<Div> {
         .aria_value(format!("{}, {}", spelled(a), spelled(b)))
         .py_3()
         .text_center()
-        .text_size(theme::at(40.))
+        .text_size(theme::at(44.))
         .font_weight(FontWeight::SEMIBOLD)
         .font_features(FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
         .child(format!("{a} {b}"))
@@ -140,6 +150,7 @@ pub fn text(text: impl Into<SharedString>) -> Stateful<Div> {
 
 /// Nothing to show: a title, a sentence and perhaps one action (`.child`).
 pub fn empty(title: impl Into<SharedString>, body: impl Into<SharedString>) -> Div {
+    let body = body.into();
     div()
         .flex()
         .flex_col()
@@ -154,14 +165,42 @@ pub fn empty(title: impl Into<SharedString>, body: impl Into<SharedString>) -> D
                 .text_size(theme::SECTION)
                 .font_weight(FontWeight::SEMIBOLD),
         )
-        .child(
-            text(body)
-                .max_w(theme::at(320.))
-                .text_color(color(theme::MUTED)),
-        )
+        .when(!body.is_empty(), |d| {
+            d.child(
+                text(body)
+                    .max_w(theme::at(380.))
+                    .text_color(color(theme::MUTED)),
+            )
+        })
 }
 
-/// A bar across the window for something to be told once. Add buttons with `.child`.
+/// [`empty`] with a picture of what would be here.
+pub fn empty_with(
+    picture: &str,
+    title: impl Into<SharedString>,
+    body: impl Into<SharedString>,
+) -> Div {
+    let picture = div()
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(theme::at(72.))
+        .mb_2()
+        .rounded(theme::at(36.))
+        .bg(color(theme::WELL))
+        .child(icon(picture, color(theme::TEXT_OFF)).size(theme::at(30.)));
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .items_center()
+        .justify_center()
+        .child(picture)
+        .child(empty(title, body).flex_none().p_0().px_6())
+}
+
+/// Something to be told once, on the ground above the pane. Add buttons with
+/// `.child`.
 pub fn notice(text: impl Into<SharedString>) -> Div {
     let text = shown(text);
     div()
@@ -169,11 +208,13 @@ pub fn notice(text: impl Into<SharedString>) -> Div {
         .flex_none()
         .items_center()
         .gap_3()
-        .px_3()
-        .py_1()
-        .bg(color(theme::SURFACE))
-        .border_b_1()
-        .border_color(color(theme::HAIRLINE))
+        .mr(theme::GAP)
+        .mb(theme::GAP)
+        .pl_4()
+        .pr_2()
+        .py_2()
+        .rounded(theme::SHEET_RADIUS)
+        .bg(color(theme::SHEET))
         .child(icon("info", color(theme::WARN)))
         .child(
             div()
@@ -186,59 +227,74 @@ pub fn notice(text: impl Into<SharedString>) -> Div {
         )
 }
 
-/// A sidebar entry. Add `.on_click`.
+/// A sidebar entry. Add `.on_click`. Where the user is, is lifted, not violet:
+/// that is for what they have selected.
 pub fn nav_row(
     id: impl Into<ElementId>,
     icon_name: &'static str,
     label: impl Into<SharedString>,
     count: Option<usize>,
-    selected: bool,
+    here: bool,
 ) -> Stateful<Div> {
     let label = shown(label);
     let name = match count {
         Some(n) => format!("{label}, {n}").into(),
         None => label.clone(),
     };
-    // Muted text fails contrast on the selected fill and on hover.
-    let quiet = color(if selected { theme::TEXT } else { theme::MUTED });
     div()
         .id(id)
-        .group("nav")
         .role(Role::Button)
         .aria_label(name)
-        .aria_selected(selected)
+        .aria_selected(here)
         .tab_index(0)
         .flex()
         .flex_none()
         .items_center()
-        .gap_2()
-        .h(theme::CONTROL)
-        .px_2()
+        .gap(theme::at(10.))
+        .h(theme::CONTROL_HEIGHT)
+        .px(theme::at(10.))
         .rounded(theme::RADIUS)
-        .border_l_2()
-        .border_color(transparent_black())
         .cursor_pointer()
-        .when(selected, |d| {
-            d.bg(color(theme::ACCENT))
-                .border_color(color(theme::ACCENT_TEXT))
+        .map(|d| match here {
+            // GPUI only notices the pointer leaving where there is a hover
+            // style: without one, the row stays lit when it is left later.
+            true => d
+                .bg(color(theme::LIFT))
+                .font_weight(FontWeight::MEDIUM)
+                .hover(|s| s.bg(color(theme::LIFT))),
+            false => d
+                .text_color(color(theme::MUTED))
+                .hover(|s| s.bg(color(theme::PANE)).text_color(color(theme::TEXT))),
         })
-        .when(!selected, |d| d.hover(|s| s.bg(color(theme::HOVER))))
         .focus_visible(focus_ring)
-        .child(icon(icon_name, color(theme::TEXT)))
+        .child(icon(
+            icon_name,
+            color(if here { theme::RING } else { theme::MUTED }),
+        ))
         .child(div().flex_1().min_w_0().truncate().child(label))
         .children(count.map(|n| {
             div()
                 .text_size(theme::SMALL)
-                .text_color(quiet)
-                .when(!selected, |d| {
-                    d.group_hover("nav", |s| s.text_color(color(theme::TEXT)))
-                })
+                .text_color(color(theme::MUTED))
                 .child(n.to_string())
         }))
 }
 
-/// The letter tile of an item without a site icon; colour derived from the title.
-pub fn letter_tile(title: &str) -> Div {
+/// An item's site icon on a quiet plate, or a letter while there is none, in a
+/// tone derived from the title. `size` in pixels at 100%.
+pub fn item_tile(title: &str, icon: Option<Arc<RenderImage>>, size: f32) -> Div {
+    let plate = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(theme::at(size))
+        .rounded(px((size * 0.26).min(12.)));
+    if let Some(icon) = icon {
+        return plate
+            .bg(color(theme::CONTROL))
+            .child(img(icon).size(theme::at(size * 0.6)));
+    }
     let letter = title
         .chars()
         .find(|c| c.is_alphanumeric())
@@ -247,86 +303,11 @@ pub fn letter_tile(title: &str) -> Div {
     let hash = title
         .bytes()
         .fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(b.into()));
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(theme::at(24.))
-        .rounded(theme::RADIUS)
+    plate
         .bg(color(theme::TILES[hash as usize % theme::TILES.len()]))
-        .text_size(theme::SMALL)
+        .text_size(theme::at(size * 0.42))
         .font_weight(FontWeight::SEMIBOLD)
         .child(letter)
-}
-
-/// An item's site icon, or its letter tile while there is none.
-pub fn item_tile(title: &str, icon: Option<Arc<RenderImage>>) -> Div {
-    let Some(icon) = icon else {
-        return letter_tile(title);
-    };
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(theme::at(24.))
-        .child(img(icon).size(theme::at(20.)))
-}
-
-/// A two-line list row: tile, title, subtitle. The list adds the role, name,
-/// click and `aria_active_descendant` (see docs/notes/gpui.md, Accessibility).
-pub fn item_row(
-    id: impl Into<ElementId>,
-    title: impl Into<SharedString>,
-    subtitle: impl Into<SharedString>,
-    icon: Option<Arc<RenderImage>>,
-    selected: bool,
-) -> Stateful<Div> {
-    let (title, subtitle) = (shown(title), shown(subtitle));
-    let quiet = color(if selected { theme::TEXT } else { theme::MUTED });
-    div()
-        .id(id)
-        .group("row")
-        .flex()
-        .items_center()
-        .gap_3()
-        .w_full()
-        .h(theme::TALL_ROW)
-        .px_3()
-        .rounded(theme::RADIUS)
-        .border_l_2()
-        .border_color(transparent_black())
-        .cursor_pointer()
-        .when(selected, |d| {
-            d.bg(color(theme::ACCENT))
-                .border_color(color(theme::ACCENT_TEXT))
-        })
-        .when(!selected, |d| d.hover(|s| s.bg(color(theme::HOVER))))
-        .child(item_tile(&title, icon))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w_0()
-                .child(
-                    div()
-                        .truncate()
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(title),
-                )
-                .child(
-                    div()
-                        .truncate()
-                        .text_size(theme::SMALL)
-                        .text_color(quiet)
-                        .when(!selected, |d| {
-                            d.group_hover("row", |s| s.text_color(color(theme::TEXT)))
-                        })
-                        .child(subtitle),
-                ),
-        )
 }
 
 /// Puts a secret on the clipboard and tells the daemon, which clears it later.

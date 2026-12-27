@@ -10,6 +10,7 @@ mod items;
 mod prompts;
 mod removed;
 mod sandboxed;
+mod scene;
 mod settings;
 mod setup;
 mod shell;
@@ -80,6 +81,8 @@ fn main() {
         .run(move |cx| {
             gpui_component::init(cx);
             theme::load(cx);
+            // A prompt may have to unlock first, which is a door too.
+            scene::prepare(cx);
             cx.set_global(mode);
             cx.on_text_scale_factor_change(rescale).detach();
             ui::bind_keys(cx);
@@ -140,9 +143,9 @@ fn bring_forward(cx: &mut App) {
 /// room. It includes the client-side shadow around the window.
 fn window_size(mode: Mode, cx: &App) -> Size<Pixels> {
     let (width, height) = match mode {
-        Mode::Main => (1100., 720.),
-        Mode::Unlock => (360., 420.),
-        Mode::Prompt => (400., 360.),
+        Mode::Main => (1180., 760.),
+        Mode::Unlock => (400., 480.),
+        Mode::Prompt => (440., 420.),
     };
     let scale = cx.text_scale_factor();
     let margin = 40.;

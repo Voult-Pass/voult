@@ -7,9 +7,10 @@ use voult_core::FolderId;
 use voult_proto::app::{Reply, Request};
 
 use crate::daemon::{self, Listing};
+use crate::settings::Section;
 use crate::settings::common::Follow;
 use crate::shell::{Nav, Place};
-use crate::theme::{self, color};
+use crate::theme;
 use crate::ui::{self, DialogFocus, DropdownMenu as _, PopupMenuItem};
 
 enum Ask {
@@ -324,7 +325,7 @@ impl Render for Sidebar {
         if unfiled > 0 && !list.folders.is_empty() {
             let row = self.entry(
                 "unfiled",
-                "folder",
+                "unfiled",
                 "Unfiled",
                 Some(unfiled),
                 Place::Unfiled,
@@ -346,18 +347,12 @@ impl Render for Sidebar {
             .flex()
             .flex_col()
             .flex_none()
-            .w(if theme::narrow(window) {
-                theme::at(150.)
-            } else {
-                theme::SIDEBAR
-            })
+            .w(theme::sidebar_width(window))
             .h_full()
-            .p_2()
-            .gap_1()
-            .rounded_bl(ui::corners(window, cx).bottom_left)
-            .bg(color(theme::PANEL))
-            .border_r_1()
-            .border_color(color(theme::HAIRLINE))
+            .px(theme::at(10.))
+            .pt_1()
+            .pb_2()
+            .gap(theme::at(2.))
             .child(self.entry(
                 "all",
                 "items",
@@ -389,13 +384,12 @@ impl Render for Sidebar {
                 Place::Trash,
                 cx,
             ))
-            .child(self.entry("devices", "devices", "Devices", None, Place::Devices, cx))
             .child(self.entry(
                 "settings",
                 "settings",
                 "Settings",
                 None,
-                Place::Settings,
+                Place::Settings(Section::Locking),
                 cx,
             ))
     }

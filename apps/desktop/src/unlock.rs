@@ -10,6 +10,7 @@ use voult_proto::{Code, Error};
 use zeroize::Zeroizing;
 
 use crate::daemon;
+use crate::scene;
 use crate::settings::common::{Opened, PairEvent, PasswordPair};
 use crate::settings::files::{just_asked, pick_file};
 use crate::settings::remove::RemoveHere;
@@ -48,7 +49,7 @@ pub struct UnlockForm {
 
 impl UnlockForm {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let password = cx.new(|cx| SecretField::new("Master password", cx));
+        let password = cx.new(|cx| SecretField::new("Master password", cx).tall());
         let new = cx
             .new(|cx| PasswordPair::new("New master password", "Repeat new password", window, cx));
         let subs = vec![
@@ -108,7 +109,7 @@ impl UnlockForm {
                     Ok(_) => this.password.update(cx, |f, cx| f.clear(cx)),
                     Err(e) => {
                         this.fail(e, cx);
-                        this.password.update(cx, |f, cx| f.select_all(cx));
+                        this.password.update(cx, |f, cx| f.refuse(cx));
                     }
                 }
             });
@@ -272,71 +273,49 @@ impl Render for UnlockForm {
             Stage::ChooseFile => "Use your recovery file",
             Stage::NewPassword => "Choose a new password",
         };
-        let column = ui::column("unlock-column", theme::at(280.))
-            .child(
-                div().flex().justify_center().child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .size(theme::at(44.))
-                        .rounded(theme::WINDOW_RADIUS)
-                        .bg(color(theme::ACCENT))
-                        .border_1()
-                        .border_color(color(theme::ACCENT_LINE))
-                        .text_size(theme::TITLE)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(color(theme::ACCENT_TEXT))
-                        .child("V"),
-                ),
-            )
-            .child(
-                ui::text(title)
-                    .text_center()
-                    .text_size(theme::SECTION)
-                    .font_weight(FontWeight::SEMIBOLD),
-            );
+        let column = ui::column("unlock-column", theme::at(340.))
+            .child(scene::mark(theme::at(56.)))
+            .child(ui::door_title(title));
         let session = daemon::session(cx);
         let locked_by = session.read(cx).status.as_ref().and_then(|s| s.locked_by);
         let column = match self.stage {
-            Stage::Password => column
-                .children(locked_by.map(|why| {
-                    ui::text(why_locked(why))
-                        .text_center()
-                        .text_color(color(theme::MUTED))
-                }))
-                .child(self.password.clone())
-                .children(error)
-                .child(
-                    ui::button("unlock", if busy { "Unlocking…" } else { "Unlock" })
-                        .primary()
-                        .full()
-                        .disabled(self.password.read(cx).is_empty())
-                        .busy(busy)
-                        .on_click(cx.listener(|this, _, _, cx| this.unlock(cx))),
-                )
-                .child(
-                    div().flex().justify_center().child(
-                        ui::button("forgot", "Forgot password?")
-                            .link()
-                            .disabled(busy)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.show(Stage::Forgot, window, cx)
-                            })),
-                    ),
-                ),
+            Stage::Password => {
+                column
+                    .children(locked_by.map(|why| {
+                        ui::text(why_locked(why)).text_color(color(theme::MUTED_ON_SKY))
+                    }))
+                    .child(self.password.clone())
+                    .children(error)
+                    .child(
+                        ui::button("unlock", if busy { "Unlocking…" } else { "Unlock" })
+                            .door()
+                            .full()
+                            .disabled(self.password.read(cx).is_empty())
+                            .busy(busy)
+                            .on_click(cx.listener(|this, _, _, cx| this.unlock(cx))),
+                    )
+                    .child(
+                        div().flex().child(
+                            ui::button("forgot", "Forgot password?")
+                                .link()
+                                .disabled(busy)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.show(Stage::Forgot, window, cx)
+                                })),
+                        ),
+                    )
+            }
             Stage::Forgot => column
                 .child(
                     ui::text(
                         "Your recovery file opens the vault and lets you choose a new password. \
                          Without it, the vault on this computer cannot be opened.",
                     )
-                    .text_center()
-                    .text_color(color(theme::MUTED)),
+                    .text_color(color(theme::MUTED_ON_SKY)),
                 )
                 .child(
                     ui::button("recover", "Use recovery file")
-                        .primary()
+                        .door()
                         .full()
                         .focus(&self.choose)
                         .on_click(cx.listener(|this, _, window, cx| {
@@ -344,7 +323,7 @@ impl Render for UnlockForm {
                         })),
                 )
                 .child(
-                    div().flex().justify_center().child(
+                    div().flex().child(
                         ui::button("remove-vault", "Remove from this computer\u{2026}")
                             .link()
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -358,22 +337,21 @@ impl Render for UnlockForm {
                             })),
                     ),
                 )
-                .child(div().flex().justify_center().child(back)),
+                .child(div().flex().child(back)),
             Stage::ChooseFile => column
                 .child(
                     ui::text("Choose your newest recovery file, or drop it on this window.")
-                        .text_center()
-                        .text_color(color(theme::MUTED)),
+                        .text_color(color(theme::MUTED_ON_SKY)),
                 )
                 .children(error)
                 .child(
                     ui::button("choose", "Choose file…")
-                        .primary()
+                        .door()
                         .full()
                         .focus(&self.choose)
                         .on_click(cx.listener(|this, _, window, cx| this.choose_file(window, cx))),
                 )
-                .child(div().flex().justify_center().child(back)),
+                .child(div().flex().child(back)),
             Stage::NewPassword => column
                 .child(self.new.clone())
                 .children(error)
@@ -386,13 +364,13 @@ impl Render for UnlockForm {
                             "Change password"
                         },
                     )
-                    .primary()
+                    .door()
                     .full()
                     .disabled(self.new.read(cx).is_empty(cx))
                     .busy(busy)
                     .on_click(cx.listener(|this, _, window, cx| this.reset(window, cx))),
                 )
-                .child(div().flex().justify_center().child(back)),
+                .child(div().flex().child(back)),
         };
         div()
             .id("unlock")

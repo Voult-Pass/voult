@@ -3,7 +3,7 @@
 //!
 //! - [`frame`] + [`title_bar`]: the root element of a window. `corners` for
 //!   anything with its own background that touches a window corner.
-//! - Buttons: [`button`] (`.primary()`, `.danger()`, `.link()`, `.ghost()`,
+//! - Buttons: [`button`] (`.primary()`, `.door()` at the door, `.danger()`, `.link()`, `.ghost()`,
 //!   `.icon(..)`, `.disabled(..)`, `.full()`, `.focus(&handle)`) and
 //!   [`icon_button`] (the name is tooltip and screen-reader name). [`menu_button`]
 //!   opens a menu: `menu_button(id, name).dropdown_menu(|m, _, _| m.item(..))`.
@@ -14,9 +14,12 @@
 //!   traps focus, returns it, `Esc`. `dialog_open` covers the title bar too.
 //! - Static text a screen reader must find goes through [`text`] (plain GPUI
 //!   text is not in the accessibility tree).
-//! - [`toast`], [`notice`], [`empty`], [`error_line`], [`heading`], [`number`],
-//!   [`nav_row`], [`item_row`], [`letter_tile`], [`item_tile`], [`icon`], [`ago`], [`date`].
-//! - [`column`]: a centred column that scrolls and follows the keyboard.
+//! - [`switch`] for what takes effect at once, [`checkbox`] for what waits for a
+//!   button, [`slider`] for a few ordered values.
+//! - [`toast`], [`notice`], [`empty`], [`empty_with`], [`error_line`],
+//!   [`heading`], [`number`], [`nav_row`], [`item_tile`], [`icon`], [`ago`], [`date`].
+//! - [`glide`]: every motion goes through it (DESIGN 3, Motion).
+//! - [`column`]: the column at the door; it scrolls and follows the keyboard.
 //! - [`copy_secret`]: the only way to put a secret on the clipboard.
 //! - Names from other computers or browsers go through [`short_name`].
 //! - Text from a vault, a file or another computer is shown through [`shown`]
@@ -38,9 +41,12 @@ mod dialog;
 mod frame;
 mod icons;
 pub mod keys;
+mod motion;
 mod scroll;
 mod secret;
 mod secret_buf;
+mod slider;
+mod switch;
 mod text;
 mod toast;
 mod widgets;
@@ -50,8 +56,11 @@ pub use dialog::{Dialog, DialogFocus, SCRIM, dialog, dialog_open};
 pub use frame::{corners, frame, title_bar};
 pub use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 pub use icons::{Assets, icon};
+pub use motion::{SETTLE, glide};
 pub use scroll::column;
 pub use secret::{SecretEvent, SecretField};
+pub use slider::{Stop, slider};
+pub use switch::{checkbox, switch};
 pub use text::{input, input_state, labelled, text_area, text_field, textarea_state};
 pub use toast::toast;
 pub use widgets::*;

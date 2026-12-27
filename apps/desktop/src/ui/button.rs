@@ -21,16 +21,22 @@ pub fn focus_ring(style: StyleRefinement) -> StyleRefinement {
         spread_radius: px(spread),
         inset: false,
     };
-    style.shadow(vec![ring(theme::ACCENT_TEXT, 4.), ring(theme::GROUND, 2.)])
+    style.shadow(vec![ring(theme::RING, 4.), ring(theme::GROUND, 2.)])
 }
 
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
     Normal,
+    /// The main action of a view inside the vault.
     Primary,
+    /// The main action at the door: the only control in the storm's colours.
+    Door,
+    /// Takes something away. Filled, as it is only used where that is confirmed.
     Danger,
+    /// Leads to a question about taking something away.
+    Careful,
     Link,
-    /// No outline: icons and quiet actions.
+    /// No fill: icons and quiet actions.
     Ghost,
 }
 
@@ -44,6 +50,7 @@ pub struct Button {
     disabled: bool,
     busy: bool,
     full: bool,
+    tall: bool,
     name: Option<SharedString>,
     focus: Option<FocusHandle>,
     on_click: Option<Handler>,
@@ -60,6 +67,7 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Butto
         disabled: false,
         busy: false,
         full: false,
+        tall: false,
         name: None,
         focus: None,
         on_click: None,
@@ -83,6 +91,22 @@ impl Button {
     /// The one main action of a view.
     pub fn primary(mut self) -> Self {
         self.kind = Kind::Primary;
+        self
+    }
+    /// The one main action of a step at the door: unlock, first run.
+    pub fn door(mut self) -> Self {
+        self.kind = Kind::Door;
+        self.tall = true;
+        self
+    }
+    /// As high as the fields at the door.
+    pub fn tall(mut self) -> Self {
+        self.tall = true;
+        self
+    }
+    /// Opens the question that [`Button::danger`] answers.
+    pub fn careful(mut self) -> Self {
+        self.kind = Kind::Careful;
         self
     }
     pub fn danger(mut self) -> Self {
@@ -134,29 +158,45 @@ impl Button {
 
 impl RenderOnce for Button {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let (bg, hover, border, fg) = match self.kind {
+        // Fill, under the pointer, pressed, text.
+        let (bg, hover, down, fg) = match self.kind {
             Kind::Normal => (
-                Some(theme::SURFACE),
-                theme::HOVER,
-                theme::BORDER,
+                Some(theme::CONTROL),
+                theme::CONTROL_HOVER,
+                theme::CONTROL_DOWN,
                 theme::TEXT,
             ),
-            Kind::Primary => (
-                Some(theme::ACCENT),
-                theme::ACCENT_HOVER,
-                theme::ACCENT_LINE,
+            Kind::Primary | Kind::Door => (
+                Some(theme::PLUM),
+                theme::PLUM_HOVER,
+                theme::PLUM,
                 theme::TEXT,
             ),
             Kind::Danger => (
-                Some(theme::SURFACE),
-                theme::HOVER,
-                theme::BORDER,
+                Some(theme::DANGER_FILL),
+                theme::DANGER_FILL_HOVER,
+                theme::DANGER_FILL,
+                theme::TEXT,
+            ),
+            Kind::Careful => (
+                Some(theme::CONTROL),
+                theme::CONTROL_HOVER,
+                theme::CONTROL_DOWN,
                 theme::DANGER,
             ),
-            Kind::Link => (None, theme::HOVER, 0, theme::ACCENT_TEXT),
-            Kind::Ghost => (None, theme::HOVER, 0, theme::TEXT),
+            Kind::Link => (None, theme::LIFT, theme::CONTROL_DOWN, theme::RING),
+            Kind::Ghost => (None, theme::CONTROL, theme::CONTROL_DOWN, theme::TEXT),
         };
-        let outlined = bg.is_some();
+        let off = self.disabled || self.busy;
+        // Off is a state to read, not a faded button.
+        let (bg, fg) = match off {
+            true => (
+                bg.map(|_| theme::CONTROL_OFF),
+                if self.busy { fg } else { theme::TEXT_OFF },
+            ),
+            false => (bg, fg),
+        };
+        let storm = self.kind == Kind::Door && !off;
         let label = self.label.clone();
         let tooltip = self.icon_only.then(|| label.clone());
         div()
@@ -168,26 +208,34 @@ impl RenderOnce for Button {
             .items_center()
             .justify_center()
             .gap_2()
-            .h(theme::CONTROL)
+            .h(if self.tall {
+                theme::DOOR_CONTROL
+            } else {
+                theme::CONTROL_HEIGHT
+            })
             .map(|d| match self.icon_only {
-                true => d.w(theme::CONTROL),
-                false => d.px_3(),
+                true => d.w(theme::CONTROL_HEIGHT),
+                // A link's words line up with the text around it.
+                false if self.kind == Kind::Link => d.px(theme::at(6.)).mx(theme::at(-6.)),
+                false => d.px(theme::at(14.)),
             })
             .when(self.full, |d| d.w_full())
             .rounded(theme::RADIUS)
-            .border_1()
             .when_some(bg, |d, bg| d.bg(color(bg)))
-            .border_color(if outlined {
-                color(border)
-            } else {
-                transparent_black()
-            })
+            .when(storm, |d| d.bg(theme::storm(false)))
             .text_color(color(fg))
             .font_weight(FontWeight::MEDIUM)
             .whitespace_nowrap()
-            .when(self.disabled || self.busy, |d| d.opacity(0.45))
-            .when(!self.disabled && !self.busy, |d| {
-                d.cursor_pointer().hover(move |s| s.bg(color(hover)))
+            .when(!off, |d| {
+                d.cursor_pointer()
+                    .map(|d| match storm {
+                        true => d.hover(|s| s.bg(theme::storm(true))),
+                        false => d.hover(move |s| s.bg(color(hover))),
+                    })
+                    .active(move |s| match storm {
+                        true => s.opacity(0.88),
+                        false => s.bg(color(down)),
+                    })
             })
             .when(!self.disabled || self.busy, |d| {
                 d.map(|d| match &self.focus {
@@ -203,9 +251,8 @@ impl RenderOnce for Button {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .when_some(self.icon, |d, name| d.child(icon(name, color(fg))))
             .when(!self.icon_only, |d| d.child(label))
-            .when_some(
-                self.on_click.filter(|_| !self.disabled && !self.busy),
-                |d, f| d.on_click(move |event, window, cx| f(event, window, cx)),
-            )
+            .when_some(self.on_click.filter(|_| !off), |d, f| {
+                d.on_click(move |event, window, cx| f(event, window, cx))
+            })
     }
 }

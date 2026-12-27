@@ -89,6 +89,12 @@ pub struct SecretField {
     revealed: bool,
     /// While set, keys are ignored (an unlock is running).
     read_only: bool,
+    /// As high as the controls at the door.
+    tall: bool,
+    /// Refused until something else is typed, and how often: each time the
+    /// field shakes its head once.
+    wrong: bool,
+    refusals: usize,
     _hide: Option<Task<()>>,
 }
 
@@ -110,8 +116,17 @@ impl SecretField {
             buf: SecretBuf::default(),
             revealed: false,
             read_only: false,
+            tall: false,
+            wrong: false,
+            refusals: 0,
             _hide: None,
         }
+    }
+
+    /// For the door.
+    pub fn tall(mut self) -> Self {
+        self.tall = true;
+        self
     }
 
     /// A copy to send to the daemon; wiped when dropped.
@@ -140,11 +155,18 @@ impl SecretField {
 
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         self.buf.clear();
+        self.wrong = false;
         self.reveal(false, cx);
     }
 
-    /// After a wrong password the text stays, selected, so typing replaces it.
-    pub fn select_all(&mut self, cx: &mut Context<Self>) {
+    /// A wrong password: the text stays, selected, so typing replaces it.
+    pub fn refuse(&mut self, cx: &mut Context<Self>) {
+        self.wrong = true;
+        self.refusals += 1;
+        self.select_all(cx);
+    }
+
+    fn select_all(&mut self, cx: &mut Context<Self>) {
         self.buf.select_all();
         cx.notify();
     }
@@ -169,6 +191,7 @@ impl SecretField {
     fn edit(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut SecretBuf, bool)) {
         if !self.read_only {
             change(&mut self.buf, self.revealed);
+            self.wrong = false;
             cx.emit(SecretEvent::Changed);
             cx.notify();
         }
@@ -414,12 +437,8 @@ impl Render for SecretField {
                             .child(self.label.clone()),
                     )
                 } else {
-                    let selected = (!selected.is_empty()).then(|| {
-                        div()
-                            .flex_none()
-                            .bg(color(theme::ACCENT_LINE))
-                            .child(selected)
-                    });
+                    let selected = (!selected.is_empty())
+                        .then(|| div().flex_none().bg(color(theme::PLUM)).child(selected));
                     let (left, right) = match backwards {
                         true => (None, selected),
                         false => (selected, None),
@@ -459,20 +478,27 @@ impl Render for SecretField {
                 .size_full(),
             );
 
-        div()
+        let rim = match (self.wrong, focused) {
+            (true, _) => theme::DANGER,
+            (_, true) => theme::RING,
+            _ => theme::EDGE,
+        };
+        let field = div()
+            .relative()
             .flex()
             .items_center()
             .w_full()
-            .h(theme::CONTROL)
-            .pl_3()
-            .rounded(theme::RADIUS)
-            .bg(color(theme::SURFACE))
-            .border_1()
-            .border_color(color(if focused {
-                theme::ACCENT_TEXT
+            .h(if self.tall {
+                theme::DOOR_CONTROL
             } else {
-                theme::BORDER
-            }))
+                theme::CONTROL_HEIGHT
+            })
+            .pl_3()
+            .pr(theme::at(if self.tall { 5. } else { 0. }))
+            .rounded(theme::RADIUS)
+            .bg(color(theme::WELL))
+            .border_1()
+            .border_color(color(rim))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| this.focus.clone().focus(window, cx)),
@@ -485,6 +511,20 @@ impl Render for SecretField {
                     format!("{name} {}", self.label.to_lowercase()),
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.reveal(!this.revealed, cx))),
+            );
+        if self.refusals == 0 {
+            return field.into_any_element();
+        }
+        // A new id for each refusal, so that each one is seen.
+        field
+            .with_animation(
+                ("refused", self.refusals),
+                Animation::new(Duration::from_millis(170)),
+                |field, t| {
+                    let swing = (t * std::f32::consts::TAU * 1.5).sin() * (1. - t);
+                    field.left(theme::at(5. * swing))
+                },
             )
+            .into_any_element()
     }
 }

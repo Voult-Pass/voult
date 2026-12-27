@@ -1,12 +1,14 @@
 //! Pieces shared by Settings, Devices and first run: a dialog with a view of its
-//! own, a checkbox and a choice chip, and the password pair.
+//! own, the page and its rows, and the password pair.
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
+use gpui_component::scroll::ScrollableElement as _;
 use voult_proto::Text;
 use voult_proto::app::{MIN_PASSWORD, Provider, Reply, Request};
 
 use crate::daemon;
+use crate::settings::Section;
 use crate::theme::{self, color};
 use crate::ui::{self, SecretEvent, SecretField};
 
@@ -73,7 +75,87 @@ pub fn warning(text: impl Into<SharedString>) -> Div {
         .child(ui::text(text).flex_1().min_w_0())
 }
 
-/// The title of a part of a screen, with a hairline above it.
+/// The top of a page of Settings.
+pub fn page_title(section: Section) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .pb_6()
+        .child(ui::heading(section.title()))
+        .child(muted(section.about()))
+}
+
+/// A page of Settings: it scrolls, follows the keyboard, and is as wide as its
+/// rows can use.
+pub fn page(
+    id: &'static str,
+    parts: Vec<Div>,
+    follow: &mut Follow,
+    window: &Window,
+    cx: &App,
+) -> Div {
+    let tight = theme::tight(window);
+    let parts = follow.parts(parts, window, cx);
+    div().size_full().child(
+        div()
+            .size_full()
+            .child(
+                div()
+                    .id(id)
+                    .flex()
+                    .flex_col()
+                    .size_full()
+                    .map(|d| match tight {
+                        true => d.p(theme::at(20.)),
+                        false => d.px(theme::at(40.)).py(theme::at(32.)),
+                    })
+                    .overflow_y_scroll()
+                    .track_scroll(&follow.scroll)
+                    .children(
+                        parts
+                            .into_iter()
+                            .map(|p| p.flex_none().w_full().max_w(theme::at(880.))),
+                    ),
+            )
+            .vertical_scrollbar(&follow.scroll),
+    )
+}
+
+/// One setting: its name and what it does on the left, its control on the
+/// right. In a small window the control goes below. Rows are told apart by the
+/// line above each.
+#[track_caller]
+pub fn row(
+    title: impl Into<SharedString>,
+    about: impl Into<SharedString>,
+    control: impl IntoElement,
+    window: &Window,
+) -> Div {
+    let tight = theme::tight(window);
+    let about = about.into();
+    div()
+        .flex()
+        .map(|d| match tight {
+            true => d.flex_col().gap_3(),
+            false => d.items_center().gap(theme::at(40.)),
+        })
+        .py(theme::at(20.))
+        .border_t_1()
+        .border_color(color(theme::HAIRLINE))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(theme::at(2.))
+                .when(!tight, |d| d.flex_1().min_w_0())
+                .child(ui::text(title).font_weight(FontWeight::MEDIUM))
+                .when(!about.is_empty(), |d| d.child(muted(about))),
+        )
+        .child(div().flex_none().max_w_full().child(control))
+}
+
+/// The title of a group of rows further down a page.
 #[track_caller]
 pub fn section(title: &'static str) -> Div {
     div()
@@ -81,9 +163,8 @@ pub fn section(title: &'static str) -> Div {
         .flex_col()
         .flex_none()
         .gap_3()
-        .py_4()
-        .border_t_1()
-        .border_color(color(theme::HAIRLINE))
+        .pt_6()
+        .pb_3()
         .child(
             ui::text(title)
                 .text_size(theme::SECTION)
@@ -96,57 +177,7 @@ pub fn actions() -> Div {
     div().flex().flex_wrap().items_center().gap_2()
 }
 
-pub fn checkbox(
-    id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
-    checked: bool,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    let label = ui::shown(label);
-    div()
-        .id(id)
-        .role(Role::CheckBox)
-        .aria_label(label.clone())
-        .aria_toggled(if checked {
-            Toggled::True
-        } else {
-            Toggled::False
-        })
-        .tab_index(0)
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap_2()
-        .min_h(theme::CONTROL)
-        .px_1()
-        .rounded(theme::RADIUS)
-        .cursor_pointer()
-        .hover(|s| s.bg(color(theme::HOVER)))
-        .focus_visible(ui::focus_ring)
-        .on_click(on_click)
-        .child(
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .size(theme::at(20.))
-                .rounded_sm()
-                .border_1()
-                .border_color(color(if checked {
-                    theme::ACCENT_TEXT
-                } else {
-                    theme::MUTED
-                }))
-                .when(checked, |d| {
-                    d.bg(color(theme::ACCENT))
-                        .child(ui::icon("check", color(theme::TEXT)))
-                }),
-        )
-        .child(div().flex_1().min_w_0().child(label))
-}
-
-/// One of a few values side by side.
+/// One of a few kinds side by side, as in the export.
 pub fn choice(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -167,22 +198,16 @@ pub fn choice(
         .flex()
         .flex_none()
         .items_center()
-        .h(theme::CONTROL)
-        .px_3()
+        .h(theme::CONTROL_HEIGHT)
+        .px_4()
         .rounded(theme::RADIUS)
-        .border_1()
-        .border_color(color(if selected {
-            theme::ACCENT_TEXT
-        } else {
-            theme::BORDER
-        }))
-        .bg(color(if selected {
-            theme::ACCENT
-        } else {
-            theme::SURFACE
-        }))
         .cursor_pointer()
-        .when(!selected, |d| d.hover(|s| s.bg(color(theme::HOVER))))
+        .map(|d| match selected {
+            true => d.bg(color(theme::PLUM)).font_weight(FontWeight::MEDIUM),
+            false => d
+                .bg(color(theme::CONTROL))
+                .hover(|s| s.bg(color(theme::CONTROL_HOVER))),
+        })
         .focus_visible(ui::focus_ring)
         .on_click(on_click)
         .child(ui::shown(label))
@@ -360,8 +385,8 @@ impl Render for PasswordPair {
             None => (0, "A few unrelated words make a strong one.", theme::MUTED),
             Some(0 | 1) => (1, "Too easy to guess", theme::DANGER),
             Some(2) => (2, "Could be stronger", theme::WARN),
-            Some(3) => (3, "Good", theme::ACCENT_TEXT),
-            Some(_) => (4, "Strong", theme::ACCENT_TEXT),
+            Some(3) => (3, "Good", theme::RING),
+            Some(_) => (4, "Strong", theme::RING),
         };
         // Said before anything about its strength.
         let (filled, words, tone) = match chars {

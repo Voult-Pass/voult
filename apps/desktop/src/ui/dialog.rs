@@ -10,6 +10,7 @@ use gpui_component::FocusTrapElement as _;
 use gpui_component::scroll::ScrollableElement as _;
 
 use super::keys::Back;
+use super::motion::{SETTLE, glide};
 use crate::settings::common::Follow;
 use crate::theme::{self, color};
 
@@ -57,7 +58,7 @@ type Dismiss = Rc<dyn Fn(&mut Window, &mut App)>;
 type Dropped = Box<dyn Fn(&ExternalPaths, &mut Window, &mut App)>;
 
 /// The dimming behind a dialog.
-pub const SCRIM: u32 = 0x0000_00A0;
+pub const SCRIM: u32 = 0x0808_0AC4;
 
 #[derive(IntoElement)]
 pub struct Dialog {
@@ -120,6 +121,8 @@ impl RenderOnce for Dialog {
         // The body scrolls when the window is too low, following the keyboard;
         // the title and the buttons stay.
         let id = ElementId::Name(format!("dialog-{}", self.title).into());
+        let rise = ElementId::Name(format!("rise-{}", self.title).into());
+        let risen = glide(rise, 1., Some(0.), SETTLE, window, cx);
         let follow = window.use_keyed_state(id, cx, |_, _| Follow::default());
         let parts = self
             .body
@@ -159,15 +162,17 @@ impl RenderOnce for Dialog {
             })
             .flex()
             .flex_col()
-            .gap_3()
-            .w(theme::at(400.))
+            .gap_4()
+            .w(theme::at(456.))
             .max_w_full()
             .max_h_full()
             .p_6()
-            .rounded(theme::WINDOW_RADIUS)
-            .bg(color(theme::PANEL))
-            .border_1()
-            .border_color(color(theme::BORDER))
+            .rounded(theme::PANE_RADIUS)
+            .bg(color(theme::SHEET))
+            .shadow(theme::shadow())
+            // It rises into place; it can be used from the first frame.
+            .top(theme::at(10. * (1. - risen)))
+            .opacity(0.4 + 0.6 * risen)
             .child(
                 div()
                     .flex_none()
@@ -185,7 +190,7 @@ impl RenderOnce for Dialog {
                     .flex_wrap()
                     .justify_end()
                     .gap_2()
-                    .pt_2()
+                    .pt_1()
                     .children(self.actions),
             )
             .focus_trap("dialog", &self.focus);

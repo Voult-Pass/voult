@@ -9,7 +9,7 @@ use voult_core::PrincipalId;
 use voult_proto::app::{Device, Reply, Request, VaultState};
 use voult_proto::{Bytes, Code, Error, Text};
 
-use super::common::{Closed, Follow, actions, checkbox, muted, warning};
+use super::common::{Closed, Follow, actions, muted, warning};
 use super::files::{just_asked, pick_file, read_recovery, save_recovery};
 use crate::daemon;
 use crate::theme;
@@ -105,7 +105,7 @@ impl RecoveryDialog {
                     Ok(_) => {}
                     Err(e) if this.removed => {
                         this.error = Some(e.message.into());
-                        this.password.update(cx, |f, cx| f.select_all(cx));
+                        this.password.update(cx, |f, cx| f.refuse(cx));
                         this.password.focus_handle(cx).focus(window, cx);
                     }
                     Err(e) => this.choices_error = Some(e.message.into()),
@@ -337,7 +337,7 @@ impl RecoveryDialog {
                     Ok(_) => cx.emit(Closed),
                     Err(e) => {
                         this.error = Some(e.message.into());
-                        this.password.update(cx, |f, cx| f.select_all(cx));
+                        this.password.update(cx, |f, cx| f.refuse(cx));
                         this.password.focus_handle(cx).focus(window, cx);
                         // Another file may do; unticking may do as well.
                         this.bad_file = e.code == Code::RecoveryFile;
@@ -376,7 +376,7 @@ impl RecoveryDialog {
         let mut parts = Vec::new();
         let choices = self.choices.iter();
         for (i, (d, keep)) in choices.flat_map(|c| c.members.iter()).enumerate() {
-            parts.push(div().child(checkbox(
+            parts.push(div().child(ui::checkbox(
                 ("keep", i),
                 format!("Keep {}", ui::short_name(&d.name)),
                 *keep,
@@ -400,7 +400,7 @@ impl RecoveryDialog {
                 Some(ms) => format!("last synced {}", ui::ago(ms)),
                 None => "never synced".into(),
             };
-            parts.push(div().child(checkbox(
+            parts.push(div().child(ui::checkbox(
                 ("count", i),
                 format!("Count {}, {seen}", ui::short_name(&d.name)),
                 *on,

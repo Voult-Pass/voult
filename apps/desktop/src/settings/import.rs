@@ -10,7 +10,7 @@ use voult_core::import::{SkipReason, Source, Unsupported};
 use voult_proto::Bytes;
 use voult_proto::app::{ImportPreview, Reply, Request};
 
-use super::common::{Closed, checkbox, muted, warning};
+use super::common::{Closed, muted, warning};
 use super::files::{just_asked, pick_file, read_recovery};
 use crate::daemon;
 use crate::theme;
@@ -341,7 +341,7 @@ impl Render for ImportDialog {
                 let total = self.total(preview);
                 let mut dialog = dialog.children(preview_list);
                 if preview.duplicates > 0 {
-                    dialog = dialog.child(checkbox(
+                    dialog = dialog.child(ui::checkbox(
                         "duplicates",
                         "Import duplicates too",
                         self.include_duplicates,

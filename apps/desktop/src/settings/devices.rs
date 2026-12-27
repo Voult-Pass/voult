@@ -7,14 +7,14 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
 use gpui_component::input::{InputEvent, InputState};
-use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::tooltip::Tooltip;
 use voult_core::{ItemId, PrincipalId};
 use voult_proto::Event;
 use voult_proto::app::{Device, Reply, Request};
 
-use super::common::{Follow, Opened, actions, muted, section, warning};
+use super::common::{Follow, Opened, actions, muted, page, page_title, section, warning};
 use crate::daemon;
+use crate::settings::Section;
 use crate::theme::{self, color};
 use crate::ui::{self, DialogFocus};
 
@@ -232,7 +232,7 @@ impl DevicesScreen {
             .flex_none()
             .items_center()
             .gap_3()
-            .h(theme::TALL_ROW)
+            .h(theme::ROW)
             .child(ui::icon("devices", color(theme::TEXT)))
             .child(
                 div()
@@ -369,13 +369,13 @@ impl EventEmitter<DevicesEvent> for DevicesScreen {}
 
 impl Render for DevicesScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let root = div().size_full().bg(color(theme::GROUND));
+        let root = div().size_full();
         if let Some((name, added_ms)) = self.removed.clone() {
             return root
                 .child(self.after_removal(&name, added_ms, window, cx))
                 .children(self.replace.as_ref().map(Opened::view));
         }
-        let mut parts = vec![div().pb_4().child(ui::heading("Devices"))];
+        let mut parts = vec![page_title(Section::Devices)];
         match (&self.devices, &self.error) {
             (None, None) => parts.push(div().child(muted("Loading…"))),
             (None, Some(why)) => parts.push(
@@ -400,27 +400,7 @@ impl Render for DevicesScreen {
                 parts.push(div().pt_4().child(self.add_computer(cx)));
             }
         }
-        let parts = self.follow.parts(parts, window, cx);
-        root.child(
-            div()
-                .size_full()
-                .child(
-                    div()
-                        .id("devices")
-                        .flex()
-                        .flex_col()
-                        .size_full()
-                        .p_6()
-                        .overflow_y_scroll()
-                        .track_scroll(&self.follow.scroll)
-                        .children(
-                            parts
-                                .into_iter()
-                                .map(|p| p.flex_none().max_w(theme::at(592.))),
-                        ),
-                )
-                .vertical_scrollbar(&self.follow.scroll),
-        )
-        .children(self.dialog_view(cx))
+        root.child(page("devices", parts, &mut self.follow, window, cx))
+            .children(self.dialog_view(cx))
     }
 }

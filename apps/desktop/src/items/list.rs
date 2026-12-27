@@ -1,5 +1,5 @@
-//! The middle column: which rows are shown, which are selected, and the keys
-//! that move between them.
+//! The list: which rows are shown, which are selected, and the keys that move
+//! between them.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -7,11 +7,13 @@ use std::time::Instant;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
+use gpui_component::scroll::ScrollableElement as _;
 use voult_core::ItemId;
-use voult_proto::app::ItemRow;
+use voult_core::items::PASSWORD;
+use voult_proto::app::{ItemRow, Reply, Request};
 
 use super::model::{self, Index};
-use super::{ItemsScreen, Then};
+use super::{ItemsScreen, Then, common};
 use crate::daemon::{self, Listing};
 use crate::shell::Place;
 use crate::theme::{self, color};
@@ -86,7 +88,7 @@ impl ItemsScreen {
         let narrowed = moved || query != self.shown.query;
         // Going somewhere else shows its list, unless an item is on its way.
         if moved && self.coming.is_none() {
-            self.pane_open = false;
+            self.open = false;
         }
         self.shown.place = Some(place);
         self.shown.query = query;
@@ -210,14 +212,64 @@ impl ItemsScreen {
         cx.notify();
     }
 
+    /// What can be done with a row without opening it. On the row under the
+    /// pointer and on the one the keyboard is on.
+    fn row_actions(&self, row: &ItemRow, cx: &mut Context<Self>) -> Div {
+        let item = row.id;
+        let title = ui::short_name(&row.title);
+        let id = |what: &str| SharedString::from(format!("row-{what}"));
+        let name = row.username.clone();
+        div()
+            .flex()
+            .flex_none()
+            .gap(theme::at(2.))
+            .when(!name.is_empty(), |d| {
+                d.child(
+                    ui::icon_button(id("username"), "user", "Copy username")
+                        .name(format!("Copy username of {title}"))
+                        .on_click(move |_, _, cx| common::copy_plain(cx, name.clone())),
+                )
+            })
+            .when(row.has_password, |d| {
+                d.child(
+                    ui::icon_button(id("password"), "key", "Copy password")
+                        .name(format!("Copy password of {title}"))
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            let request = Request::Reveal {
+                                item,
+                                field: PASSWORD.into(),
+                                version: 0,
+                            };
+                            common::act(cx, request, |reply, cx| {
+                                if let Reply::Secret(secret) = reply {
+                                    ui::copy_secret(cx, secret);
+                                }
+                            });
+                        })),
+                )
+            })
+            .children(
+                row.urls
+                    .first()
+                    .and_then(|u| model::web_address(u))
+                    .map(|url| {
+                        ui::icon_button(id("open"), "external-link", "Open website")
+                            .name(format!("Open website of {title}"))
+                            .on_click(move |_, _, cx| cx.open_url(&url))
+                    }),
+            )
+    }
+
     /// `focused`: the list has focus. `keyboard`: and keys are what is in use.
+    /// `wide`: there is room for the folder and the date.
     fn row(
         &self,
         ix: usize,
         focused: bool,
         keyboard: bool,
+        wide: bool,
         cx: &mut Context<Self>,
-    ) -> Option<Stateful<Div>> {
+    ) -> Option<Div> {
         let rows: &[ItemRow] = match self.trash_place() {
             true => &self.shown.list.trash,
             false => &self.shown.list.items,
@@ -233,18 +285,100 @@ impl ItemsScreen {
         }
         let cursor = self.cursor == Some(item);
         let icon = daemon::session(cx).read(cx).icon(row);
-        let element = ui::item_row(("row", ix), title, subtitle, icon, selected)
+        let quiet = color(match selected {
+            true => theme::MUTED_ON_VIOLET,
+            false => theme::MUTED,
+        });
+        // Several selected rows are acted on together, from the bar below.
+        let acts = !self.trash_place()
+            && self.selected.len() < 2
+            && (self.hovered == Some(item) || (focused && cursor && keyboard));
+        let in_folder = matches!(self.shown.place, Some(Place::Folder(_) | Place::Unfiled));
+        let cell = |width: f32| {
+            div()
+                .flex_none()
+                .w(theme::at(width))
+                .truncate()
+                .text_size(theme::SMALL)
+                .text_color(quiet)
+        };
+        let element = div()
+            .id(("row", ix))
             .relative()
-            // Drawn over the row, so that other selected rows keep only their
-            // marker and the keyboard's place among them stays visible.
+            .flex()
+            .items_center()
+            .gap(theme::at(14.))
+            .w_full()
+            .h_full()
+            .px(theme::at(12.))
+            .rounded(theme::at(10.))
+            .cursor_pointer()
+            .map(|d| match selected {
+                // A hover style in both cases, see `ui::nav_row`.
+                true => d
+                    .bg(color(theme::VIOLET))
+                    .hover(|s| s.bg(color(theme::VIOLET))),
+                false => d.hover(|s| s.bg(color(theme::LIFT))),
+            })
+            .child(ui::item_tile(&title, icon, 38.))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(title),
+                            )
+                            .when(row.two_versions, |d| {
+                                d.child(
+                                    ui::icon("triangle-alert", color(theme::WARN))
+                                        .size(theme::at(15.)),
+                                )
+                            }),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(theme::SMALL)
+                            .text_color(quiet)
+                            .child(subtitle),
+                    ),
+            )
+            .when(wide && !in_folder, |d| {
+                d.child(cell(190.).child(model::one_line(&common::folder_name(cx, row.folder))))
+            })
+            // The actions take the date's place, so nothing moves.
+            .when(wide || acts, |d| {
+                d.child(match acts {
+                    true => div()
+                        .flex()
+                        .flex_none()
+                        .justify_end()
+                        .when(wide, |d| d.w(theme::at(120.)))
+                        .child(self.row_actions(row, cx)),
+                    false => cell(120.).text_right().child(ui::ago(row.modified_ms)),
+                })
+            })
+            // Drawn over the row, so that the keyboard's place among several
+            // selected rows stays visible.
             .when(focused && cursor && keyboard, |d| {
                 d.child(
                     div()
                         .absolute()
                         .inset_0()
-                        .rounded(theme::RADIUS)
+                        .rounded(theme::at(10.))
                         .border_2()
-                        .border_color(color(theme::ACCENT_TEXT)),
+                        .border_color(color(theme::RING)),
                 )
             })
             .role(Role::ListBoxOption)
@@ -252,9 +386,16 @@ impl ItemsScreen {
             .aria_selected(selected)
             .aria_position_in_set(ix)
             .when(focused && cursor, |d| d.aria_active_descendant())
-            .when(row.two_versions, |d| {
-                d.child(ui::icon("triangle-alert", color(theme::WARN)))
-            })
+            .on_hover(cx.listener(move |this, over, _, cx| {
+                let now = match over {
+                    true => Some(item),
+                    false => this.hovered.filter(|h| *h != item),
+                };
+                if this.hovered != now {
+                    this.hovered = now;
+                    cx.notify();
+                }
+            }))
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 this.list.focus(window, cx);
                 if event.modifiers().shift {
@@ -263,13 +404,22 @@ impl ItemsScreen {
                     this.toggle(item, window, cx);
                 } else {
                     this.select(item, window, cx);
-                    if theme::narrow(window) && this.selected == [item] {
-                        this.pane_open = true;
-                        this.pane.focus(window, cx);
+                    if this.selected == [item] {
+                        this.open = true;
+                        if theme::narrow(window) {
+                            this.pane.focus(window, cx);
+                        }
+                        cx.notify();
                     }
                 }
             }));
-        Some(element)
+        Some(
+            div()
+                .w_full()
+                .h(theme::ROW)
+                .py(theme::at(1.))
+                .child(element),
+        )
     }
 
     fn rows(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
@@ -288,14 +438,45 @@ impl ItemsScreen {
         }
         let count = self.shown.ids.len();
         if count == 0 {
-            let (title, body) = match self.shown.place {
-                _ if !self.shown.query.trim().is_empty() => ("No matches", "Try another word."),
-                Some(Place::Trash) => ("Trash is empty", ""),
-                Some(Place::Folder(_)) => ("No items", "This folder is empty."),
-                _ => ("No items", "Press Ctrl+N to add your first one."),
+            let searched = !self.shown.query.trim().is_empty();
+            let (picture, title, body) = match self.shown.place {
+                _ if searched => (
+                    "search",
+                    "No matches",
+                    "Search looks at names, usernames and addresses.",
+                ),
+                Some(Place::Trash) => (
+                    "trash",
+                    "Trash is empty",
+                    "What you move here can be restored until you delete it for good.",
+                ),
+                Some(Place::Folder(_)) => (
+                    "folder",
+                    "This folder is empty",
+                    "New items made here start in it.",
+                ),
+                _ => (
+                    "key",
+                    "Your vault is ready for its first login",
+                    "Add one here, or bring what you have from your browser: Settings, Vault, \
+                     Import.",
+                ),
             };
-            return ui::empty(title, body).into_any_element();
+            let nothing = ui::empty_with(picture, title, body);
+            let add = !searched && !self.trash_place();
+            return nothing
+                .when(add, |d| {
+                    d.child(
+                        div().pt_4().child(
+                            ui::button("first-item", "New item").icon("plus").on_click(
+                                cx.listener(|this, _, window, cx| this.new_item(window, cx)),
+                            ),
+                        ),
+                    )
+                })
+                .into_any_element();
         }
+        let wide = !theme::narrow(window) && !self.sheet_open();
         let focused = self.list.is_focused(window);
         uniform_list(
             "rows",
@@ -303,7 +484,7 @@ impl ItemsScreen {
             cx.processor(move |this, range: std::ops::Range<usize>, window, cx| {
                 let keyboard = window.last_input_was_keyboard();
                 range
-                    .filter_map(|ix| this.row(ix, focused, keyboard, cx))
+                    .filter_map(|ix| this.row(ix, focused, keyboard, wide, cx))
                     .collect()
             }),
         )
@@ -312,33 +493,68 @@ impl ItemsScreen {
         .into_any_element()
     }
 
-    pub fn column(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// Where the user is, the search, and what they can add. It stays above an
+    /// open item, so the next search is always one click away.
+    pub fn header(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let tight = theme::tight(window);
         let name: SharedString = match self.shown.place {
             Some(Place::Trash) => "Trash".into(),
             Some(Place::Unfiled) => "Unfiled".into(),
-            Some(Place::Folder(id)) => super::common::folder_name(cx, Some(id)).into(),
+            Some(Place::Folder(id)) => common::folder_name(cx, Some(id)).into(),
             _ => "All items".into(),
         };
-        let header = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap_2()
-            .h(theme::CONTROL)
-            .pl_3()
+        let search = div()
+            .when(tight, |d| d.w_full())
+            .when(!tight, |d| d.w(theme::at(300.)).flex_none())
+            // Down moves into the results.
+            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "down" {
+                    cx.stop_propagation();
+                    this.focus_list(window, cx);
+                }
+            }))
             .child(
-                ui::text(name)
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .font_weight(FontWeight::SEMIBOLD),
-            )
-            .when(!self.trash_place(), |d| {
-                d.child(
-                    ui::icon_button("new-item", "plus", "New item")
-                        .on_click(cx.listener(|this, _, window, cx| this.new_item(window, cx))),
+                ui::input(&self.search)
+                    .aria_label("Search")
+                    .prefix(ui::icon("search", color(theme::MUTED)))
+                    .cleanable(true),
+            );
+        let new = (!self.trash_place()).then(|| {
+            match tight {
+                true => ui::icon_button("new-item", "plus", "New item"),
+                false => ui::button("new-item", "New item").icon("plus"),
+            }
+            .on_click(cx.listener(|this, _, window, cx| this.new_item(window, cx)))
+        });
+        let title = ui::heading(name).flex_1().min_w_0();
+        let bar = div().flex_none().px(theme::at(20.));
+        match tight {
+            true => bar
+                .px(theme::at(12.))
+                .py(theme::at(10.))
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .child(title.text_size(theme::SECTION))
+                        .children(new),
                 )
-            });
+                .child(search),
+            false => bar
+                .flex()
+                .items_center()
+                .gap_3()
+                .h(theme::HEADER)
+                .child(title)
+                .child(search)
+                .children(new),
+        }
+    }
+
+    pub fn column(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         macro_rules! on {
             ($el:ident, $action:ident, $f:expr) => {
                 $el = $el.on_action(
@@ -357,12 +573,13 @@ impl ItemsScreen {
             .flex_col()
             .flex_1()
             .min_h_0()
-            .rounded(theme::RADIUS)
-            .border_1()
+            .px(theme::at(8.))
+            .rounded(theme::PANE_RADIUS)
+            .border_2()
             .border_color(transparent_black())
             // With no row to mark, the list itself shows where focus is.
             .when(self.cursor.is_none(), |d| {
-                d.focus_visible(|s| s.border_color(color(theme::ACCENT_TEXT)))
+                d.focus_visible(|s| s.border_color(color(theme::RING)))
             });
         on!(rows, SelectPrevious, |t: &mut Self, w, cx| t
             .step(-1, false, w, cx));
@@ -402,17 +619,13 @@ impl ItemsScreen {
         );
         let rows = rows.child(self.rows(window, cx));
         div()
+            .relative()
             .flex()
             .flex_col()
-            .when(theme::narrow(window), |d| d.w_full().flex_1().min_h_0())
-            .when(!theme::narrow(window), |d| {
-                d.flex_none().w(theme::LIST).h_full()
-            })
-            .p_1()
-            .gap_1()
-            .border_r_1()
-            .border_color(color(theme::HAIRLINE))
-            .child(header)
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
             .child(rows)
+            .vertical_scrollbar(&self.scroll)
     }
 }

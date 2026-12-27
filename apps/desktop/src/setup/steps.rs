@@ -47,11 +47,7 @@ impl Setup {
                 div()
                     .flex()
                     .gap_2()
-                    .child(
-                        div()
-                            .pt_0p5()
-                            .child(ui::icon("check", color(theme::ACCENT_TEXT))),
-                    )
+                    .child(div().pt_0p5().child(ui::icon("check", color(theme::RING))))
                     .child(
                         ui::text(format!("Saved and checked: {}", path.display()))
                             .flex_1()

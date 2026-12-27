@@ -66,7 +66,7 @@ pub fn choose<T: Clone + 'static>(
         .accessibility_label(ui::shown(name))
         .outline()
         .dropdown_caret(true)
-        .h(theme::CONTROL)
+        .h(theme::CONTROL_HEIGHT)
         .max_w_full()
         .dropdown_menu(move |mut menu, _, _| {
             for (value, label) in choices.clone() {
@@ -87,6 +87,12 @@ pub fn folder_choices(cx: &App) -> Vec<(Option<FolderId>, String)> {
     std::iter::once((None, "Unfiled".into()))
         .chain(folders)
         .collect()
+}
+
+/// For what is not a secret: the daemon is not asked to clear it.
+pub fn copy_plain(cx: &mut App, text: String) {
+    cx.write_to_clipboard(ClipboardItem::new_string(text));
+    ui::toast(cx, "Copied.");
 }
 
 /// A text field holding `value`, with the caret at its end.

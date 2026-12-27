@@ -60,7 +60,7 @@ impl JoinView {
     pub fn new(device: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let device_name = ui::input_state(window, cx, "Computer name", &device);
         let mailbox = cx.new(MailboxConnect::new);
-        let password = cx.new(|cx| SecretField::new("Master password", cx));
+        let password = cx.new(|cx| SecretField::new("Master password", cx).tall());
         let session = daemon::session(cx);
         let subs = vec![
             cx.observe_in(&session, window, |this, _, window, cx| {
@@ -171,7 +171,7 @@ impl JoinView {
                             }
                             _ => e.message.into(),
                         });
-                        this.password.update(cx, |f, cx| f.select_all(cx));
+                        this.password.update(cx, |f, cx| f.refuse(cx));
                         this.password.focus_handle(cx).focus(window, cx);
                     }
                 }

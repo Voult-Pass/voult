@@ -82,13 +82,14 @@ impl DevicesScreen {
                         .items_center()
                         .gap_3()
                         .w_full()
-                        .h(theme::TALL_ROW)
+                        .h(theme::ROW)
                         .px_2()
                         .rounded(theme::RADIUS)
-                        .when(marked && ix == selected, |d| d.bg(color(theme::ACCENT)))
+                        .when(marked && ix == selected, |d| d.bg(color(theme::VIOLET)))
                         .child(ui::item_tile(
                             &row.title,
                             daemon::session(cx).read(cx).icon(row),
+                            36.,
                         ))
                         .child(
                             div()

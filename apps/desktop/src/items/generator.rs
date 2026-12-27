@@ -3,7 +3,6 @@
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
-use gpui_component::checkbox::Checkbox;
 use voult_core::generator::Options;
 use voult_proto::Text;
 use voult_proto::app::{Reply, Request};
@@ -11,6 +10,11 @@ use voult_proto::app::{Reply, Request};
 use super::common::{act, caption};
 use crate::theme::{self, color};
 use crate::ui;
+
+/// In characters. The daemon takes 8 to 128.
+const LENGTHS: [u8; 14] = [8, 10, 12, 14, 16, 18, 20, 24, 28, 32, 40, 48, 64, 128];
+/// The ones that carry a number; the others are marks between them.
+const NUMBERED: [u8; 7] = [8, 12, 16, 20, 32, 64, 128];
 
 pub enum GeneratorEvent {
     Made(Text),
@@ -73,26 +77,38 @@ impl Generator {
 
     fn panel(&self, cx: &mut Context<Self>) -> Div {
         let o = self.options;
-        let step = |id: &'static str, label: &'static str, name: &'static str, by: i16| {
-            ui::button(id, label)
-                .name(name)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.set(cx, |o| {
-                        o.length = (i16::from(o.length) + by).clamp(8, 128) as u8
-                    })
-                }))
-        };
+        // The lengths people choose; the arrow keys and a click reach each.
+        let mut lengths = LENGTHS.to_vec();
+        let at = lengths.binary_search(&o.length).unwrap_or_else(|at| {
+            lengths.insert(at, o.length);
+            at
+        });
+        let stops = lengths
+            .iter()
+            .map(|n| ui::Stop {
+                label: match NUMBERED.contains(n) {
+                    true => n.to_string().into(),
+                    false => "".into(),
+                },
+                spoken: format!("{n} characters").into(),
+            })
+            .collect();
+        let this = cx.weak_entity();
         let length = div()
             .flex()
-            .items_center()
+            .flex_col()
             .gap_2()
-            .child(
-                div()
-                    .flex_1()
-                    .child(ui::text(format!("{} characters", o.length))),
-            )
-            .child(step("shorter", "\u{2212}", "Shorter", -4))
-            .child(step("longer", "+", "Longer", 4));
+            .child(ui::text(format!("{} characters", o.length)))
+            .child(ui::slider(
+                "length",
+                "Password length",
+                stops,
+                at,
+                move |stop, _, cx| {
+                    let length = lengths[stop];
+                    let _ = this.update(cx, |this, cx| this.set(cx, |o| o.length = length));
+                },
+            ));
         type Flip = fn(&mut Options, bool);
         let sets: [(&str, bool, Flip); 5] = [
             ("Lower case", o.lowercase, |o, on| o.lowercase = on),
@@ -103,18 +119,14 @@ impl Generator {
                 o.avoid_ambiguous = on
             }),
         ];
-        let boxes =
-            sets.map(|(label, on, flip)| {
-                let this = cx.weak_entity();
-                div().w(theme::at(136.)).child(
-                    Checkbox::new(label)
-                        .label(label)
-                        .checked(on)
-                        .on_click(move |&on, _, cx| {
-                            let _ = this.update(cx, |this, cx| this.set(cx, |o| flip(o, on)));
-                        }),
-                )
-            });
+        let boxes = sets.map(|(label, on, flip)| {
+            let this = cx.weak_entity();
+            div()
+                .w(theme::at(150.))
+                .child(ui::checkbox(label, label, on, move |_, _, cx| {
+                    let _ = this.update(cx, |this, cx| this.set(cx, |o| flip(o, !on)));
+                }))
+        });
         div()
             .flex()
             .flex_col()
@@ -139,7 +151,7 @@ impl Render for Generator {
                     .w(theme::at(24.))
                     .h(theme::at(4.))
                     .rounded(px(2.))
-                    .bg(color(if i < score { tone } else { theme::BORDER }))
+                    .bg(color(if i < score { tone } else { theme::EDGE }))
             });
             div()
                 .flex()

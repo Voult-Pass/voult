@@ -1,11 +1,13 @@
 //! The content of the `--unlock` and `--prompt` windows. Each is a process of
 //! its own that ends when its job is done: exit 0 done, 1 dismissed.
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::*;
 use voult_proto::app::VaultState;
 
 use crate::daemon::{self, Link};
 use crate::prompts::{Answered, Prompt, PromptView};
+use crate::scene;
 use crate::ui::{self, keys::Back};
 use crate::unlock::UnlockForm;
 
@@ -105,7 +107,11 @@ impl Render for SmallWindow {
             Content::Unlock(form) => Some(form.clone().into_any_element()),
             Content::Prompt(prompt) => Some(prompt.clone().into_any_element()),
         };
+        // Unlocking is the door, so the storm stands behind it. A question is
+        // asked in a plain room.
+        let door = matches!(self.content, Content::Unlock(_));
         frame
+            .when(door, |d| d.child(scene::backdrop(window, cx)))
             .key_context("Dialog")
             .on_action(|_: &Back, window, cx| finish(false, window, cx))
             .child(ui::title_bar().close_only().child(div().flex_1()))
