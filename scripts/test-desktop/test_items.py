@@ -540,6 +540,37 @@ def test_lock(d, run):
     wait_node(d, "Nothing selected")
 
 
+def test_icons(d, run):
+    """Kept site icons show in the list and the details, and go with a lock."""
+    import gi
+    gi.require_version("GdkPixbuf", "2.0")
+    from gi.repository import GdkPixbuf
+
+    def red(name):
+        """How many pixels have the colour of the fake's icon for "GitHub"."""
+        image = GdkPixbuf.Pixbuf.new_from_file(d.screenshot(OUT + "/" + name))
+        data, step = image.get_pixels(), image.get_n_channels()
+        line, width = image.get_rowstride(), image.get_width() * step
+        rows = (data[y * line:y * line + width] for y in range(image.get_height()))
+        return sum(row[i:i + 3] == bytes((230, 70, 60)) for row in rows for i in range(0, width, step))
+
+    start(d, run)
+    open_item(d, "github", "GitHub")
+    time.sleep(0.5)
+    shown = red("icons.png")
+    # A disc of 19 px in the row and one in the details, less their soft edges.
+    assert shown > 300, shown
+    d.key("ctrl+l")
+    wait_node(d, "Master password")
+    time.sleep(0.5)
+    assert red("icons-locked.png") == 0
+    d.type("correct horse battery")
+    d.key("Return")
+    open_item(d, "github", "GitHub")
+    time.sleep(0.5)
+    assert red("icons-again.png") == shown
+
+
 def test_long(d, run):
     """Long titles and names at 640x480."""
     start(d, run, small=True)

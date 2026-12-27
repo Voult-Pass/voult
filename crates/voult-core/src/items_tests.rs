@@ -265,33 +265,6 @@ fn find_for_account_skips_trash_and_notes() {
 }
 
 #[test]
-fn sanitize_favicon_keeps_only_remote_http_urls() {
-    for ok in [
-        "https://a.com/favicon.ico",
-        " HTTP://a.com ",
-        "https://a.com:8/i?v=1",
-    ] {
-        assert_eq!(sanitize_favicon(ok).as_deref(), Some(ok.trim()));
-    }
-    let long = format!("https://a.com/{}", "x".repeat(2048));
-    for bad in [
-        "",
-        "javascript:alert(1)",
-        "data:image/png;base64,AA",
-        "chrome://favicon/x",
-        "/favicon.ico",
-        "//a.com/i",
-        "https:///i",
-        "https://",
-        "https://a.com/i con",
-        "https://a.com/\u{1}",
-        &long,
-    ] {
-        assert_eq!(sanitize_favicon(bad), None, "{bad}");
-    }
-}
-
-#[test]
 fn typed_reads_default_when_a_field_is_absent_or_of_another_kind() {
     let empty = item(vec![]);
     assert_eq!(empty.text(TITLE), "");

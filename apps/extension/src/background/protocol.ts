@@ -18,7 +18,8 @@ export interface Login {
   address: string;
   has_password: boolean;
   sso: SsoSignIn[];
-  favicon: string | null;
+  /** The origin to ask `icons` for; null when no icon is kept. */
+  icon: string | null;
   folder: string | null;
 }
 
@@ -45,7 +46,6 @@ export type Request =
       password: string;
       title: string | null;
       folder: string | null;
-      favicon: string | null;
     }
   | { do: "update"; item: ItemId; origin: string; password: string }
   | { do: "check_sso"; origin: string; provider: SsoProvider }
@@ -55,9 +55,11 @@ export type Request =
       provider: SsoProvider;
       account: string;
       folder: string | null;
-      favicon: string | null;
     }
   | { do: "never"; origin: string }
+  | { do: "missing_icons" }
+  | { do: "save_icons"; icons: Record<string, string> }
+  | { do: "icons"; origins: string[] }
   | { do: "folders" }
   | { do: "generate"; options: Record<string, never> }
   | { do: "copied"; text: string }
@@ -82,6 +84,9 @@ export interface Replies {
   sso_offer: { offer: boolean; accounts: string[] };
   folders: { folders: FolderRow[]; default: string | null };
   id: ItemId;
+  origins: string[];
+  /** PNGs in base64, by origin. */
+  icons: Record<string, string>;
 }
 
 export type Reply = { is: "done" } | { [K in keyof Replies]: { is: K; with: Replies[K] } }[keyof Replies];

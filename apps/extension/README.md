@@ -13,6 +13,7 @@ popup       <->
 |---|---|
 | `src/background/protocol.ts` | The wire types, mirroring `crates/voult-proto` |
 | `src/background/host.ts` | The native port: ids, timeouts, reconnect |
+| `src/background/icons.ts` | Site icons from Chrome's own store |
 | `src/background/memory.ts` | What is remembered per tab, in memory only |
 | `src/background/sw.ts` | The service worker: routing, filling, saving |
 | `src/content/` | Suggestions and the save card in closed shadow roots |
@@ -69,6 +70,12 @@ the unlock and approval windows. Only "This computer was removed" uses
   Nothing else: no titles, usernames, addresses or folder names.
 - Captured passwords live in worker memory: dropped after 30 minutes, gone with
   the tab, offered after unlock if Voult was locked.
+- Site icons are read from `_favicon/` only, which answers from Chrome's store and
+  never asks the network (`icons` in `test_extension.py` watches the server).
+  Chrome files icons by exact page address and answers a blank globe for a page
+  it does not know, which is told apart by comparing with the answer for an
+  address that cannot exist. So a site's icon is found when its front or `/login`
+  page was visited in this profile, or when a saved login is next used there.
 - `content.js` is one file with no imports (`scripts/check-content-iife.mjs`).
 - A username, password or account longer than the daemon takes (1000, 10,000
   and 320 characters) is not sent, never cut. The content script and the worker

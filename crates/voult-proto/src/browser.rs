@@ -1,5 +1,7 @@
 //! Messages for the browser extension (plan 10.2). The host passes them through.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use voult_core::ItemId;
 use voult_core::generator::Options;
@@ -59,7 +61,6 @@ pub enum Request {
         password: Text,
         title: Option<String>,
         folder: Option<String>,
-        favicon: Option<String>,
     },
     Update {
         item: ItemId,
@@ -76,11 +77,22 @@ pub enum Request {
         provider: SsoProvider,
         account: String,
         folder: Option<String>,
-        favicon: Option<String>,
     },
     /// Never offer to save on this site.
     Never {
         origin: String,
+    },
+    /// Sites of saved logins that have no icon yet.
+    MissingIcons,
+    /// Icons from the browser's own cache, by origin: 32 x 32 PNGs in base64
+    /// (`voult_core::icon`), at most `PAGE`. Ones that are not needed or not
+    /// usable are left out silently.
+    SaveIcons {
+        icons: BTreeMap<String, String>,
+    },
+    /// The icons of at most `PAGE` origins.
+    Icons {
+        origins: Vec<String>,
     },
     Folders,
     Generate {
@@ -122,6 +134,9 @@ pub enum Reply {
         default: Option<String>,
     },
     Id(ItemId),
+    Origins(Vec<String>),
+    /// By origin; those without one are left out.
+    Icons(BTreeMap<String, String>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -146,7 +161,8 @@ pub struct Login {
     pub address: String,
     pub has_password: bool,
     pub sso: Vec<SsoSignIn>,
-    pub favicon: Option<String>,
+    /// The origin to ask `Icons` for; `None` when no icon is kept.
+    pub icon: Option<String>,
     pub folder: Option<String>,
 }
 

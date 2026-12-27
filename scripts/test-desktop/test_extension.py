@@ -36,6 +36,7 @@ sys.dont_write_bytecode = True
 
 from chrome import Chrome, CdpError  # noqa: E402
 from desktop import Desktop  # noqa: E402
+from fake_voultd import icon  # noqa: E402
 from test_host import App  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -127,8 +128,20 @@ def page(path, frame):
 
 
 class Site(BaseHTTPRequestHandler):
+    asked = []  # (host, path) of every request
+
     def reply(self):
         path, _, query = self.path.partition("?")
+        host = self.headers["host"].split(":")[0]
+        self.asked.append((host, path))
+        if path == "/icon.png":
+            data = base64.b64decode(icon((230, 70, 60)))
+            self.send_response(200)
+            self.send_header("content-type", "image/png")
+            self.send_header("content-length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
         length = int(self.headers.get("content-length") or 0)
         self.rfile.read(length)
         dark = "dark" in query
@@ -144,6 +157,8 @@ class Site(BaseHTTPRequestHandler):
                 "<h2>Example site</h2>%s") % (
                     path, "#111" if dark else "#fff", "#eee" if dark else "#111",
                     page(path, "https://other.example.org:%d/login" % self.server.server_port))
+        if host.startswith("icons"):  # Chrome looks for it in the head only
+            body = body.replace("<title>", '<link rel="icon" href="/icon.png"><title>', 1)
         data = body.encode()
         self.send_response(200)
         self.send_header("content-type", "text/html")
@@ -1069,6 +1084,39 @@ def test_popup(w):
     popup = w.action_popup()
     popup.press_dom("Lock Voult")
     popup.shows("Voult is locked")
+
+
+def test_icons(w):
+    """Icons come from Chrome's own store, then from the vault. Nothing is fetched."""
+    used, known, never = "icons.localhost", "icons-known.localhost", "icons-never.localhost"
+    kept = lambda host: w.origin(host) in w.ask("icons")
+    w.seed(w.login(host=used, title="Used"), w.login(host=never, title="Unseen"))
+    # Two sites the browser has been to. Only one of them is saved.
+    for host, path in ((known, "/"), (used, "/signup")):
+        w.tab.go(w.url(path, host))
+        wait(lambda: (host, "/icon.png") in Site.asked, what="the browser's own request for the icon")
+    time.sleep(1)  # Chrome files it a moment later
+    assert w.ask("icons") == {}
+    before = len(Site.asked)
+
+    # On the page of a saved login, at the first click into a field.
+    w.tab.click("#p")
+    wait(lambda: kept(used), what="the icon of the page in use")
+    # Added in the app: the browser remembers the site, so no visit is needed.
+    w.save("new@example.com", "pw-icons-1", w.url("/", known), title="Known")
+    wait(lambda: kept(known), what="the icon of a site visited earlier")
+
+    popup = w.popup_tab()
+    popup.shows("Unseen")
+    icons = "[...document.querySelectorAll('.row .tile img')].filter(i => i.naturalWidth === 32).length"
+    wait(lambda: popup.js(icons) == 2, what="two icons in the popup")
+    popup.shot("popup-icons")
+    w.close(popup)
+    time.sleep(1)
+    assert Site.asked[before:] == [], Site.asked[before:]
+    assert not kept(never) and all(host != never for host, _ in Site.asked)
+    # Sealed like everything else.
+    assert not scan(w.data, [used, known, w.ask("icons")[w.origin(used)][:80]])
 
 
 def test_copy_clears(w):

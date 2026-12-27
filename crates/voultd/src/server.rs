@@ -430,6 +430,7 @@ fn is_user_activity(request: &app::Request) -> bool {
             | R::Lock
             | R::Quit
             | R::List
+            | R::Icons
             | R::Devices
             | R::Settings
             | R::Browsers

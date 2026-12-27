@@ -4,9 +4,7 @@
 use std::collections::BTreeSet;
 
 use super::{Draft, Parsed, SkipReason, Unsupported, join_wiped};
-use crate::items::{
-    ItemType, MAX_ADDRESS, SsoSignIn, address_runs_code, sanitize_favicon, upsert_sso,
-};
+use crate::items::{ItemType, MAX_ADDRESS, SsoSignIn, address_runs_code, upsert_sso};
 use crate::matching::canonical_origin;
 use crate::ops::Secret;
 
@@ -33,7 +31,6 @@ pub(super) struct Entry<'a> {
     pub tags: Vec<&'a str>,
     pub folder: Option<&'a str>,
     pub sso: &'a [SsoSignIn],
-    pub favicon: &'a str,
     /// From Voult's own export, whose addresses are kept as they were saved.
     pub own: bool,
     /// Data Voult cannot hold, counted only if the entry is imported.
@@ -52,7 +49,6 @@ impl Default for Entry<'_> {
             tags: Vec::new(),
             folder: None,
             sso: &[],
-            favicon: "",
             own: false,
             unsupported: Vec::new(),
         }
@@ -149,7 +145,6 @@ impl Parsed {
                 .sso
                 .iter()
                 .fold(Vec::new(), |all, method| upsert_sso(&all, method.clone())),
-            favicon: sanitize_favicon(entry.favicon).unwrap_or_default(),
         });
     }
 }

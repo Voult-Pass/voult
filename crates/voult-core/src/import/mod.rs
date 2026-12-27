@@ -41,9 +41,8 @@ pub struct Draft {
     pub urls: Vec<String>,
     pub notes: Secret,
     pub folder: Option<String>,
-    /// Only Voult's own export carries these two.
+    /// Only Voult's own export carries this.
     pub sso: Vec<SsoSignIn>,
-    pub favicon: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

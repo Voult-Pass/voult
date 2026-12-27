@@ -17,7 +17,6 @@ pub const URLS: &str = "urls";
 pub const SSO: &str = "sso";
 pub const NOTES: &str = "notes";
 pub const FOLDER: &str = "folder";
-pub const FAVICON: &str = "favicon";
 
 pub const MAX_NAME: usize = 48;
 pub const DEFAULT_VAULT_NAME: &str = "My Vault";
@@ -202,20 +201,6 @@ pub fn find_for_account<'a>(
                 && rank(item.urls(), &origin) == Some(Rank::Exact)
         })
         .map(|(id, _)| *id)
-}
-
-/// An `http(s)` icon URL that is safe to store, or `None`.
-pub fn sanitize_favicon(raw: &str) -> Option<String> {
-    let url = raw.trim();
-    // Only remote icons: no `javascript:`, `data:`, or relative addresses.
-    let (scheme, rest) = url.split_once("://")?;
-    let remote = scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https");
-    let safe = remote
-        && url.len() <= 2048
-        && !rest.is_empty()
-        && !rest.starts_with('/')
-        && !url.contains(|c: char| c.is_whitespace() || c.is_control());
-    safe.then(|| url.to_owned())
 }
 
 impl SsoProvider {

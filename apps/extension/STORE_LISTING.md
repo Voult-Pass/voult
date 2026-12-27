@@ -26,6 +26,7 @@ The extension keeps no copy of your vault.
 | `nativeMessaging` | Talk to the Voult app on this computer. |
 | `storage` | A random id for this browser profile, so the app can approve it, and the popup's folder filter for the session. |
 | `activeTab` | When you open the popup or press the shortcut, see which site the tab is on. |
+| `favicon` | Read the icons Chrome already keeps for sites you visited, to show them next to your saved logins. Nothing is downloaded for this. |
 | `scripting` | At that moment, identify the tab's current document so a login is filled only there. |
 | Content scripts on `https://*/*` and local `http` addresses | Find sign-in fields, show suggestions and the save card. Top frame only. |
 

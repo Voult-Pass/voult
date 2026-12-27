@@ -250,7 +250,10 @@ impl Detail {
                     .flex()
                     .items_center()
                     .gap_3()
-                    .child(ui::letter_tile(&row.title))
+                    .child(ui::item_tile(
+                        &row.title,
+                        daemon::session(cx).read(cx).icon(row),
+                    ))
                     .child(
                         ui::text(model::one_line(&title_of(&row.title)))
                             .flex_1()

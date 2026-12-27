@@ -12,8 +12,8 @@ use voult_core::crypto::RecoveryPubs;
 use voult_core::fold::{COPY_MARK, State};
 use voult_core::import::{self, Draft, Exported, ExportedItem, MAX_FILE, Parsed, Source};
 use voult_core::items::{
-    FAVICON, FOLDER, ItemType, MAX_NAME, NOTES, PASSWORD, SSO, SsoSignIn, TITLE, TYPE, URLS,
-    USERNAME, normalize_account, normalize_name,
+    FOLDER, ItemType, MAX_NAME, NOTES, PASSWORD, SSO, SsoSignIn, TITLE, TYPE, URLS, USERNAME,
+    normalize_account, normalize_name,
 };
 use voult_core::ops::{Op, Secret, Value};
 use voult_core::{FolderId, VaultId};
@@ -184,7 +184,6 @@ fn collect(state: &State, salvaged: bool) -> Exported {
             } else {
                 state.folder_of(item)
             },
-            favicon: item.text(FAVICON).to_owned(),
             created_ms: item.created_ms,
             modified_ms: item.modified_ms,
         };
@@ -208,7 +207,6 @@ fn collect(state: &State, salvaged: bool) -> Exported {
                 urls: row.urls.clone(),
                 sso: row.sso.clone(),
                 notes: row.notes.clone(),
-                favicon: row.favicon.clone(),
                 ..row
             });
         }
@@ -420,7 +418,6 @@ impl Engine {
                     (PASSWORD, secret(&draft.password, Value::Secret)),
                     (URLS, urls),
                     (SSO, sso),
-                    (FAVICON, text(&draft.favicon)),
                     (NOTES, secret(&draft.notes, Value::Note)),
                     (
                         FOLDER,

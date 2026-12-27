@@ -19,9 +19,12 @@ use std::time::{Duration, Instant};
 
 use futures::StreamExt as _;
 use futures::channel::{mpsc as async_mpsc, oneshot};
-use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, SharedString, Task};
+use gpui::{
+    App, AppContext as _, Context, Entity, EventEmitter, Global, Image, ImageFormat, RenderImage,
+    SharedString, SvgRenderer, Task,
+};
 use logger::Metadata;
-use voult_proto::app::{List, Notice, Reply, Request, Status, VaultState};
+use voult_proto::app::{ItemRow, List, Notice, Reply, Request, Status, VaultState};
 use voult_proto::{Code, Envelope, Error, Event, FrameError, MAX_APP, Role, ServerMessage, client};
 
 use crate::LOG;
@@ -62,6 +65,9 @@ pub struct Session {
     /// Empty unless unlocked.
     pub list: Arc<List>,
     pub listing: Listing,
+    /// Decoded site icons, by origin. Kept here and not in GPUI's asset cache, so
+    /// that locking drops them with the list.
+    icons: HashMap<String, Arc<RenderImage>>,
     /// Replies may come out of order: only the last `List` asked for counts.
     list_asked: u64,
     epoch: u64,
@@ -106,6 +112,7 @@ pub fn start(cx: &mut App, autostart: bool) {
         status: None,
         list: Arc::default(),
         listing: Listing::Loading,
+        icons: HashMap::new(),
         list_asked: 0,
         epoch: 0,
         out: None,
@@ -227,6 +234,10 @@ impl Session {
         }
         self.list = Arc::default();
         self.listing = Listing::Loading;
+        for (_, icon) in self.icons.drain() {
+            // Out of the windows' textures too, which would outlive the lock.
+            cx.drop_image(icon, None);
+        }
         if unlocked {
             self.epoch += 1;
             LOG.log("vault locked, views cleared", Metadata::new());
@@ -371,6 +382,7 @@ impl Session {
                     Ok(Reply::List(list)) => {
                         this.list = Arc::new(list);
                         this.listing = Listing::Ready;
+                        this.load_icons(cx);
                     }
                     Ok(_) => return,
                     Err(error) => {
@@ -386,6 +398,57 @@ impl Session {
         })
         .detach();
     }
+
+    pub fn icon(&self, row: &ItemRow) -> Option<Arc<RenderImage>> {
+        self.icons.get(row.icon.as_ref()?).cloned()
+    }
+
+    /// Fetches the icons if the list names one that is not here yet. A kept icon
+    /// is not replaced later, so the ones already decoded stay.
+    fn load_icons(&mut self, cx: &mut Context<Self>) {
+        let list = self.list.clone();
+        let mut named = list
+            .items
+            .iter()
+            .chain(&list.trash)
+            .filter_map(|r| r.icon.as_ref());
+        if named.all(|origin| self.icons.contains_key(origin)) {
+            return;
+        }
+        let epoch = self.epoch;
+        self.call(Request::Icons, cx, move |this, reply, cx| {
+            let Reply::Icons(mut icons) = reply else {
+                return;
+            };
+            icons.retain(|origin, _| !this.icons.contains_key(origin));
+            let renderer = cx.svg_renderer();
+            let decoded = cx.background_spawn(async move {
+                let icons = icons.into_iter();
+                icons
+                    .filter_map(|(origin, icon)| Some((origin, decode_icon(&icon, &renderer)?)))
+                    .collect::<Vec<_>>()
+            });
+            cx.spawn(async move |this, cx| {
+                let decoded = decoded.await;
+                let _ = this.update(cx, |this, cx| {
+                    // Locked while decoding: they must not come back.
+                    if this.epoch == epoch && this.unlocked() {
+                        this.icons.extend(decoded);
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        });
+    }
+}
+
+/// `None` for an icon that is not what the daemon should have let through, or is
+/// damaged: the item then keeps its letter.
+fn decode_icon(icon: &str, renderer: &SvgRenderer) -> Option<Arc<RenderImage>> {
+    let png = voult_core::icon::decode(icon)?;
+    let image = Image::from_bytes(ImageFormat::Png, png);
+    image.to_image_data(renderer.clone()).ok()
 }
 
 /// The connection thread: connect, read until it breaks, try again.

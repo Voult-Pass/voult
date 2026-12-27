@@ -237,7 +237,7 @@ pub fn nav_row(
         }))
 }
 
-/// The letter tile standing in for a site icon; colour derived from the title.
+/// The letter tile of an item without a site icon; colour derived from the title.
 pub fn letter_tile(title: &str) -> Div {
     let letter = title
         .chars()
@@ -260,12 +260,27 @@ pub fn letter_tile(title: &str) -> Div {
         .child(letter)
 }
 
+/// An item's site icon, or its letter tile while there is none.
+pub fn item_tile(title: &str, icon: Option<Arc<RenderImage>>) -> Div {
+    let Some(icon) = icon else {
+        return letter_tile(title);
+    };
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(theme::at(24.))
+        .child(img(icon).size(theme::at(20.)))
+}
+
 /// A two-line list row: tile, title, subtitle. The list adds the role, name,
 /// click and `aria_active_descendant` (see docs/notes/gpui.md, Accessibility).
 pub fn item_row(
     id: impl Into<ElementId>,
     title: impl Into<SharedString>,
     subtitle: impl Into<SharedString>,
+    icon: Option<Arc<RenderImage>>,
     selected: bool,
 ) -> Stateful<Div> {
     let (title, subtitle) = (shown(title), shown(subtitle));
@@ -288,7 +303,7 @@ pub fn item_row(
                 .border_color(color(theme::ACCENT_TEXT))
         })
         .when(!selected, |d| d.hover(|s| s.bg(color(theme::HOVER))))
-        .child(letter_tile(&title))
+        .child(item_tile(&title, icon))
         .child(
             div()
                 .flex()

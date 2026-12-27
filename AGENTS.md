@@ -85,7 +85,7 @@ No `.env` files are read.
 - A page's origin is Chrome's `sender.origin`. The daemon re-checks the match before filling. Related addresses need "Use here?". Never fill on load, never submit.
 - Adding a computer needs the number compared on both screens and **Allow**. No password-only restore.
 - The app and `voult-cli` set `RLIMIT_CORE=1` (not 0, which apport ignores) and must stay dumpable; the daemon and the browser host are not dumpable.
-- No telemetry and no requests for site icons.
+- No telemetry and no requests for site icons. Icons come only from what the browser already has (`chrome-extension://…/_favicon/`, which reads Chrome's own store), are kept encrypted in the vault, and are checked by `voult_core::icon` on the way in and out.
 - **Never log** passwords, plaintext, keys, tokens, OAuth codes, item titles, usernames, addresses or origins. Frame hashes, device tags, counts and error codes are fine.
 
 ## Gotchas

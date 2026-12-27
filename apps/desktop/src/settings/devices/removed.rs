@@ -71,7 +71,7 @@ impl DevicesScreen {
         // Enter goes where the password is changed, else to the login here.
         let chosen = logins.get(selected).map(|row| (row.id, address(row)));
         let this = cx.weak_entity();
-        let rows = uniform_list("readable", count, move |range, _, _| {
+        let rows = uniform_list("readable", count, move |range, _, cx| {
             range
                 .map(|ix| {
                     let row = &logins[ix];
@@ -86,7 +86,10 @@ impl DevicesScreen {
                         .px_2()
                         .rounded(theme::RADIUS)
                         .when(marked && ix == selected, |d| d.bg(color(theme::ACCENT)))
-                        .child(ui::letter_tile(&row.title))
+                        .child(ui::item_tile(
+                            &row.title,
+                            daemon::session(cx).read(cx).icon(row),
+                        ))
                         .child(
                             div()
                                 .flex()

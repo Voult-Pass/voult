@@ -355,7 +355,7 @@ Each operation is `{ type: u16, bytes }`. Unknown types are preserved and ignore
 
 ### 6.2 Items
 
-An item has a `type` (`login` or `note`) and named, typed fields: `text`, `secret`, `url_list`, `note`, `sso_list`. Login fields are `title`, `username`, `password`, `urls`, `sso`, `notes`, `folder`, `favicon`. The "one item = one account" and SSO rules in `packages/vault-core/src/schema.ts` carry over unchanged.
+An item has a `type` (`login` or `note`) and named, typed fields: `text`, `secret`, `url_list`, `note`, `sso_list`. Login fields are `title`, `username`, `password`, `urls`, `sso`, `notes`, `folder`. The "one item = one account" and SSO rules in `packages/vault-core/src/schema.ts` carry over unchanged.
 
 Created and modified times come from `created_ms` of real frames and replace today's invented values.
 
@@ -664,7 +664,9 @@ Import: Chrome CSV, Bitwarden JSON, 1Password `.1pux` and CSV. A preview shows c
 
 Export: an encrypted `.voult` file, which Voult imports again with the recovery file it was made for, and a plain CSV behind a password prompt and a warning. Neither keeps history, times, trash or empty folders; the CSV also leaves out "Continue with" sign-ins, and says so.
 
-Not carried over from the old apps, on purpose: site icons (fetching them tells others which sites the user has; letter tiles instead) and the vault name in the extension (there is one vault).
+Not carried over from the old apps, on purpose: the vault name in the extension (there is one vault).
+
+**Site icons** (changed 2026-12-27; they were left out because fetching them tells others which sites the user has). They are never fetched. The extension reads the icons Chrome already keeps for visited pages and gives them to the daemon, which stores them encrypted in the vault, so they show offline and on every computer. A site without one keeps its letter tile. Rejected: fetching from the site or an icon service (reveals the logins), a set of icons shipped with the app (covers few sites, goes stale, trademarks), and a cache on each computer only (the app has no icons without that computer's browser). Details: `crates/voultd/DESIGN.md` 7.
 
 ---
 
@@ -719,7 +721,7 @@ Not carried over from the old apps, on purpose: site icons (fetching them tells 
 
 **Dropped on purpose, found by that check (2026-12-25).** The old code is in git history before the commit that removes it.
 
-- Site icons. Fetching one tells the site, or an icon service, which logins you have. Items show a letter tile.
+- Fetching site icons, which tells the site, or an icon service, which logins you have. Since 2026-12-27 they come from the browser's own store instead (11.6).
 - An item needs only a name; it used to need a password or a sign-in method.
 - A folder renamed on one computer while another deletes it comes back, like an edited item in 6.3. It used to stay deleted.
 - The popup no longer names the vault: there is only one (D10).

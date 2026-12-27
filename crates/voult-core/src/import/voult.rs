@@ -36,7 +36,6 @@ pub struct ExportedItem {
     #[serde(serialize_with = "expose", deserialize_with = "hide")]
     pub notes: Secret,
     pub folder: Option<FolderId>,
-    pub favicon: String,
     pub created_ms: u64,
     pub modified_ms: u64,
 }
@@ -139,7 +138,6 @@ pub fn parse_export(file: &[u8], recovery_file: &[u8]) -> Result<Parsed, ImportE
             urls: item.urls.iter().map(String::as_str).collect(),
             notes: item.notes.expose(),
             sso: &item.sso,
-            favicon: &item.favicon,
             folder: item.folder.and_then(|id| folders.get(&id).copied()),
             own: true,
             ..Entry::default()

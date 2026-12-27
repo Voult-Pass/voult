@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
+import * as icons from "../src/background/icons.ts";
 import * as content from "../src/content/fields.ts";
 import * as worker from "../src/lib/limits.ts";
 
@@ -20,6 +21,7 @@ test("the content script and the worker hold the daemon's limits", () => {
     assert.ok(!limits.fits("a".repeat(11), 10));
     assert.ok(!limits.fits(undefined, 10));
   }
+  assert.equal(icons.MAX_ICON, rust("voult-core/src/icon.rs", "MAX_ICON"));
   assert.equal(worker.MAX_ACCOUNT, rust("voult-core/src/items.rs", "MAX_ACCOUNT"));
 });
 
@@ -30,7 +32,25 @@ test("the largest login a page can send fits in one host message", () => {
     origin: "\u0001".repeat(worker.MAX_ORIGIN),
     username: "\u0001".repeat(worker.MAX_USERNAME),
     password: "\u0001".repeat(worker.MAX_PASSWORD),
-    favicon: "\u0001".repeat(2048),
   };
   assert.ok(Buffer.byteLength(JSON.stringify(body)) < rust("voult-proto/src/frame.rs", "MAX_BROWSER"));
+});
+
+test("a full batch of the largest icons fits in one host message", () => {
+  const icon = "A".repeat(Math.ceil(icons.MAX_ICON / 3) * 4);
+  const page = rust("voult-proto/src/browser.rs", "PAGE");
+  // Real origins are far shorter than this; it leaves room all the same.
+  const batch = Object.fromEntries(Array.from({ length: page }, (_, i) => [`https://${i}${"a".repeat(253)}`, icon]));
+  const body = JSON.stringify({ do: "save_icons", icons: batch });
+  assert.ok(Buffer.byteLength(body) < rust("voult-proto/src/frame.rs", "MAX_BROWSER"));
+});
+
+test("only a dark, see-through icon gets a light plate", () => {
+  const icon = (pixel: number[], filled: number) =>
+    Array.from({ length: 1024 }, (_, i) => (i < filled ? pixel : [0, 0, 0, 0])).flat();
+  assert.ok(icons.needsPlate(icon([20, 20, 25, 255], 400)));
+  assert.ok(!icons.needsPlate(icon([20, 20, 25, 255], 1024))); // has its own ground
+  assert.ok(!icons.needsPlate(icon([255, 255, 255, 255], 400)));
+  assert.ok(!icons.needsPlate(icon([230, 60, 40, 255], 400)));
+  assert.ok(!icons.needsPlate(icon([0, 0, 0, 0], 0)));
 });

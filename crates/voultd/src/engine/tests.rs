@@ -911,6 +911,82 @@ fn browser_approval() {
     assert_eq!(t.status().browser, None);
 }
 
+/// 32 x 32 pixels of one red.
+const ICON: &str = "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAMElEQVR42u3OIQEAAAgDMIKh6Z+CGhDj\
+    ZmJ+tdOXVAICAgICAgICAgICAgICAunAA9hznIhhyr1WAAAAAElFTkSuQmCC";
+
+#[test]
+fn site_icons() {
+    let (t, _) = T::created();
+    // Not before the user has allowed this browser.
+    let early = t.browser(b::Request::MissingIcons).unwrap_err();
+    assert_eq!(early.code, Code::NeedsApproval);
+    t.approve();
+    let missing = || match t.browser(b::Request::MissingIcons) {
+        Ok(b::Reply::Origins(origins)) => origins,
+        other => panic!("{other:?}"),
+    };
+
+    let (shop, other) = ("https://shop.example", "https://other.example");
+    let id = t.login("Shop", "sam", "pw", shop);
+    let second = t.login("Shop again", "kim", "pw", shop);
+    t.login("Other", "sam", "pw", other);
+    let trashed = t.login("Gone", "sam", "pw", "https://gone.example");
+    t.done(R::Trash {
+        items: vec![trashed],
+    });
+    assert_eq!(missing(), [other, shop]);
+
+    let save = |icons: &[(&str, &str)]| {
+        let icons = icons.iter();
+        t.browser(b::Request::SaveIcons {
+            icons: icons.map(|(o, i)| ((*o).into(), (*i).into())).collect(),
+        })
+    };
+    let modified = t.view(id).row.modified_ms;
+    save(&[
+        (shop, ICON),
+        (other, "PHN2Zy8+"),
+        ("https://gone.example", ICON),
+        ("https://unknown.example", ICON),
+    ])
+    .unwrap();
+    // Only the usable one, for a site that is saved. The item was not edited.
+    assert_eq!(missing(), [other]);
+    let icons = || match t.app(R::Icons) {
+        Ok(Reply::Icons(icons)) => icons,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(icons(), [(shop.to_owned(), ICON.to_owned())].into());
+    for item in [id, second] {
+        let row = t.view(item).row;
+        assert_eq!(row.icon.as_deref(), Some(shop));
+    }
+    assert_eq!(t.view(id).row.modified_ms, modified);
+    assert_eq!(t.view(trashed).row.icon, None);
+
+    // The browser sees the same, and only icons it asks for by name.
+    match t.browser(b::Request::LoginsFor {
+        origin: shop.into(),
+    }) {
+        Ok(b::Reply::Logins(l)) => assert_eq!(l[0].icon.as_deref(), Some(shop)),
+        other => panic!("{other:?}"),
+    }
+    match t.browser(b::Request::Icons {
+        origins: vec![shop.into(), other.into()],
+    }) {
+        Ok(b::Reply::Icons(got)) => assert_eq!(got, icons()),
+        other => panic!("{other:?}"),
+    }
+
+    // Offline and after a restart they come from the vault alone.
+    t.lock();
+    assert_eq!(t.app(R::Icons).unwrap_err().code, Code::Locked);
+    assert_eq!(save(&[(other, ICON)]).unwrap_err().code, Code::Locked);
+    t.unlock(PASSWORD).unwrap();
+    assert_eq!(icons().len(), 1);
+}
+
 #[test]
 fn browser_requests() {
     let (mut t, _) = T::created();
@@ -1024,7 +1100,6 @@ fn browser_requests() {
             password: Text::new("s"),
             title: None,
             folder: None,
-            favicon: Some("javascript:x".into()),
         })
     };
     let saved = |reply| match reply {
@@ -1059,7 +1134,6 @@ fn browser_requests() {
             provider: SsoProvider::Google,
             account: "kim@gmail.com".into(),
             folder: Some(String::new()),
-            favicon: None,
         })
     };
     let method = saved(save_sso());

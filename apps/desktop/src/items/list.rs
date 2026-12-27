@@ -232,7 +232,8 @@ impl ItemsScreen {
             name.push_str(", two versions");
         }
         let cursor = self.cursor == Some(item);
-        let element = ui::item_row(("row", ix), title, subtitle, selected)
+        let icon = daemon::session(cx).read(cx).icon(row);
+        let element = ui::item_row(("row", ix), title, subtitle, icon, selected)
             .relative()
             // Drawn over the row, so that other selected rows keep only their
             // marker and the keyboard's place among them stays visible.

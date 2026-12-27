@@ -142,6 +142,7 @@ mod tests {
             has_password: true,
             two_versions: false,
             modified_ms: 0,
+            icon: None,
         }
     }
 

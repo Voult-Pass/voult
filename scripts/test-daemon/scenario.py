@@ -245,7 +245,7 @@ def run(world, found):
     user, password = found.new("browser username", "Usr5"), found.new("browser password", "Pwd5")
     ask("browser", "check_login", origin=shop, username=user, password=password)
     saved = ask("browser", "save", origin=shop, username=user, password=password,
-                title=found.new("browser title", "Ttl5"), folder=None, favicon=None)
+                title=found.new("browser title", "Ttl5"), folder=None)
     ask("browser", "update", item=saved, origin=shop,
         password=found.new("updated password", "Pwd6"))
     ask("browser", "folders")

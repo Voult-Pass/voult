@@ -10,6 +10,7 @@ pub mod fold;
 pub mod frame;
 pub mod generator;
 pub mod graph;
+pub mod icon;
 pub mod ids;
 pub mod import;
 pub mod items;

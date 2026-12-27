@@ -81,6 +81,8 @@ export type PopupMessage =
   | { popup: "open_app" }
   | { popup: "lock" }
   | { popup: "list"; text: string }
+  /** The kept icons of these origins. */
+  | { popup: "icons"; origins: string[] }
   | { popup: "folder"; folder: string | null }
   | { popup: "reveal"; item: ItemId }
   | { popup: "copied"; text: string }

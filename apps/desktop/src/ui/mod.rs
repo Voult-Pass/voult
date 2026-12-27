@@ -15,7 +15,7 @@
 //! - Static text a screen reader must find goes through [`text`] (plain GPUI
 //!   text is not in the accessibility tree).
 //! - [`toast`], [`notice`], [`empty`], [`error_line`], [`heading`], [`number`],
-//!   [`nav_row`], [`item_row`], [`letter_tile`], [`icon`], [`ago`], [`date`].
+//!   [`nav_row`], [`item_row`], [`letter_tile`], [`item_tile`], [`icon`], [`ago`], [`date`].
 //! - [`column`]: a centred column that scrolls and follows the keyboard.
 //! - [`copy_secret`]: the only way to put a secret on the clipboard.
 //! - Names from other computers or browsers go through [`short_name`].

@@ -82,7 +82,7 @@ class Daemon:
         return {"item": item["item"], "title": item["title"], "username": item["username"],
                 "rank": rank(item, origin) if origin else None, "address": item["urls"][0],
                 "has_password": bool(item["password"]), "sso": item["sso"],
-                "favicon": None, "folder": item["folder"]}
+                "icon": None, "folder": item["folder"]}
 
     def get(self, item_id):
         for item in self.items:
@@ -204,6 +204,12 @@ class Daemon:
             return reply("id", self.add(url=origin, folder=destination(b["folder"]), sso=sso)["item"])
         if do == "never":
             self.never.add(origin)
+            return done
+        if do == "missing_icons":
+            return reply("origins", [])
+        if do == "icons":
+            return reply("icons", {})
+        if do == "save_icons":
             return done
         if do == "folders":
             rows = [{**f, "count": sum(i["folder"] == f["id"] for i in self.items)} for f in FOLDERS]

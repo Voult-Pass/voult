@@ -89,6 +89,7 @@ impl Engine {
             R::ResetPassword { file, new } => self.reset_password(file.expose(), new.expose())?,
 
             R::List => return Ok(Reply::List(self.list()?)),
+            R::Icons => return Ok(Reply::Icons(self.icons()?)),
             R::Item { item } => return Ok(Reply::Item(Box::new(self.item(item)?))),
             R::Reveal {
                 item,

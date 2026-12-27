@@ -74,6 +74,8 @@ pub enum Request {
 
     // -- items
     List,
+    /// Every icon the rows of `List` name.
+    Icons,
     Item {
         item: ItemId,
     },
@@ -267,6 +269,8 @@ pub enum Reply {
         name: String,
     },
     List(List),
+    /// By origin: 32 x 32 PNGs in base64 (`voult_core::icon`).
+    Icons(BTreeMap<String, String>),
     Item(Box<ItemView>),
     Secret(Text),
     Id(ItemId),
@@ -481,6 +485,8 @@ pub struct ItemRow {
     pub has_password: bool,
     pub two_versions: bool,
     pub modified_ms: u64,
+    /// The origin whose icon stands for the item, if one is kept.
+    pub icon: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -4,9 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use voult_core::fold::{Item, State};
 use voult_core::items::{
-    DEFAULT_VAULT_NAME, FAVICON, FOLDER, ItemType, MAX_ADDRESS, NOTES, PASSWORD, SSO, SsoSignIn,
-    TITLE, TYPE, URLS, USERNAME, address_runs_code, normalize_account, normalize_name,
-    sanitize_favicon, upsert_sso,
+    DEFAULT_VAULT_NAME, FOLDER, ItemType, MAX_ADDRESS, NOTES, PASSWORD, SSO, SsoSignIn, TITLE,
+    TYPE, URLS, USERNAME, address_runs_code, normalize_account, normalize_name, upsert_sso,
 };
 use voult_core::matching::canonical_origin;
 use voult_core::ops::{Op, Secret, Value};
@@ -65,11 +64,26 @@ fn row(state: &State, id: ItemId, item: &Item) -> ItemRow {
         has_password: item.has_password(),
         two_versions: item.two_versions,
         modified_ms: item.modified_ms,
+        icon: state.icon_origin(item),
     }
 }
 
 pub(super) fn origins(urls: &[String]) -> impl Iterator<Item = String> + '_ {
     urls.iter().filter_map(|u| canonical_origin(u))
+}
+
+/// By origin, in base64; origins without an icon are left out.
+pub(super) fn icons_of(
+    state: &State,
+    origins: impl IntoIterator<Item = String>,
+) -> BTreeMap<String, String> {
+    origins
+        .into_iter()
+        .filter_map(|origin| {
+            let icon = state.icon(&origin)?.to_owned();
+            Some((origin, icon))
+        })
+        .collect()
 }
 
 /// Another live item for the same account on the same site.
@@ -150,9 +164,7 @@ fn field_value(state: &State, field: &str, input: Input) -> Result<Value, Error>
     let note = |t: &str| Value::Note(Secret::new(t));
     let value = match (field, input) {
         (TYPE, Input::Text(t)) if matches!(t.expose(), "login" | "note") => plain(t.expose()),
-        (TITLE | USERNAME | PASSWORD | URLS | SSO | NOTES | FOLDER | FAVICON, Input::Clear) => {
-            Value::Empty
-        }
+        (TITLE | USERNAME | PASSWORD | URLS | SSO | NOTES | FOLDER, Input::Clear) => Value::Empty,
         (TITLE | USERNAME, Input::Text(t)) => {
             line(t.expose(), MAX_LINE, field)?;
             text_value(t.expose(), plain)
@@ -184,12 +196,6 @@ fn field_value(state: &State, field: &str, input: Input) -> Result<Value, Error>
             }
             Value::Text(folder.to_string())
         }
-        (FAVICON, Input::Text(t)) => match t.expose() {
-            "" => Value::Empty,
-            url => Value::Text(
-                sanitize_favicon(url).ok_or_else(|| invalid("That icon address is not usable."))?,
-            ),
-        },
         _ => return Err(invalid("That field is not understood.")),
     };
     Ok(value)
@@ -293,6 +299,13 @@ impl Engine {
             rows.sort_by_cached_key(|r| (r.title.to_lowercase(), r.id));
         }
         Ok(list)
+    }
+
+    /// The icons the rows of the list name.
+    pub(super) fn icons(&mut self) -> Result<BTreeMap<String, String>, Error> {
+        let state = self.state()?;
+        let origins = state.items.values().filter_map(|i| state.icon_origin(i));
+        Ok(icons_of(state, origins))
     }
 
     pub(super) fn item(&mut self, id: ItemId) -> Result<ItemView, Error> {
@@ -449,7 +462,7 @@ impl Engine {
             changes.push((SSO, Value::SsoList(sso)));
         }
         // What `into` lacks is taken over.
-        for field in [TITLE, USERNAME, PASSWORD, FAVICON, FOLDER] {
+        for field in [TITLE, USERNAME, PASSWORD, FOLDER] {
             if a.text(field).is_empty()
                 && !b.text(field).is_empty()
                 && let Some(value) = b.fields.get(field)

@@ -31,6 +31,7 @@ line, answered with one line:
 """
 
 import argparse
+import base64
 import copy
 import hashlib
 import json
@@ -43,6 +44,7 @@ import struct
 import sys
 import threading
 import time
+import zlib
 
 PASSWORD = "correct horse battery"
 MIN_PASSWORD = 8
@@ -105,11 +107,25 @@ SITES = [
 NOTES = [("Library card", 0), ("Passport numbers", 2), ("Spare key code", None), ("Door alarm", 2)]
 
 
+def icon(colour):
+    """A disc of one colour as `voult_core::icon` wants it: a 32 x 32 PNG in base64."""
+    rows = b"".join(b"\0" + b"".join(
+        bytes((*colour, 255 if (x - 15.5) ** 2 + (y - 15.5) ** 2 < 240 else 0))
+        for x in range(32)) for y in range(32))
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    return base64.b64encode(
+        b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 32, 32, 8, 6, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(rows, 9)) + chunk(b"IEND", b"")).decode()
+
+
 class Vault:
     def __init__(self, count=None):
         self.name = "Sam's vault"
         self.folders = [{"id": hex_id("folder" + n), "name": n} for n in FOLDERS]
         self.items = {}
+        self.icons = {}
         for i, (title, user, host, folder) in enumerate(SITES):
             sso = [{"provider": "google", "account": "sam@gmail.example"}] if title in ("Figma", "News") else []
             self.add("login", title, user, ["https://%s/login" % host], folder, sso=sso,
@@ -123,6 +139,9 @@ class Vault:
         github["rivals"] = [1]
         github["notes"] = "Recovery codes are in the safe."
         shop, second = self.find("Shop"), self.find("Second shop")
+        for item, colour in ((github, (230, 70, 60)), (shop, (240, 240, 245))):
+            item["icon"] = item["urls"][0].removesuffix("/login")
+            self.icons[item["icon"]] = icon(colour)
         second["duplicate_of"] = shop["id"]
         for title in ("Old mail", "Closed account"):
             self.add("login", title, "sam@example.com", ["https://old.example"], None,
@@ -158,7 +177,7 @@ class Vault:
             "id": i["id"], "kind": i["kind"], "title": i["title"], "username": i["username"],
             "urls": i["urls"], "folder": i["folder"], "sso": i["sso"],
             "has_password": bool(i["password"]), "two_versions": bool(i["rivals"]),
-            "modified_ms": i["modified"],
+            "modified_ms": i["modified"], "icon": i.get("icon"),
         }
 
     def list(self):
@@ -461,6 +480,8 @@ class Daemon:
                 del self.prepared["setup"]
         elif do == "list":
             return reply("list", v.list()), after
+        elif do == "icons":
+            return reply("icons", v.icons), after
         elif do == "item":
             return reply("item", v.view(v.item(r["item"]))), after
         elif do == "reveal":

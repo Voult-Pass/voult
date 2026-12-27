@@ -1,16 +1,16 @@
 //! The browser role (DESIGN section 7). Matching, approval and the lock are
 //! checked here on every request: the extension is not trusted to have done it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use logger::{Logger, Metadata, VoultContext, VoultLogger};
 use sha2::{Digest, Sha256};
 use tokio::time::Instant;
 use voult_core::fold::{Item, State as Folded};
+use voult_core::icon;
 use voult_core::items::{
-    DEFAULT_FOLDER_NAME, FAVICON, FOLDER, PASSWORD, SSO, SsoProvider, SsoSignIn, TITLE, TYPE, URLS,
-    USERNAME, find_for_account, normalize_account, normalize_name, sanitize_favicon, sso_accounts,
-    upsert_sso,
+    DEFAULT_FOLDER_NAME, FOLDER, PASSWORD, SSO, SsoProvider, SsoSignIn, TITLE, TYPE, URLS,
+    USERNAME, find_for_account, normalize_account, normalize_name, sso_accounts, upsert_sso,
 };
 use voult_core::matching::{Rank, canonical_origin, rank};
 use voult_core::ops::{Op, Secret, Value};
@@ -20,7 +20,9 @@ use voult_proto::browser::{Login, PAGE, Reply, Request, SaveOffer, State};
 use voult_proto::{Code, Error, Event, Text};
 use voult_store::ApprovedBrowser;
 
-use super::items::{MAX_LINE, MAX_PASSWORD, MAX_URLS, folders, is_login, new_item};
+use super::items::{
+    MAX_LINE, MAX_PASSWORD, MAX_URLS, folders, icons_of, is_login, new_item, origins,
+};
 use super::{
     BrowserReply, ConnId, Effect, Engine, LockReason, Window, fail, invalid, no_vault, not_found,
     now_ms, removed, storage,
@@ -34,6 +36,9 @@ const REFUSALS: usize = 3;
 const REFUSAL_WINDOW: std::time::Duration = std::time::Duration::from_secs(600);
 /// Accounts offered for "Continue with X": a picker, not a roster.
 const ACCOUNT_CHOICES: usize = 8;
+
+/// Sites named in one `MissingIcons` answer, which keeps it far below 1 MB.
+const MAX_ORIGINS: usize = 1_000;
 
 /// A connection that said `Connect`.
 pub(super) struct Client {
@@ -85,7 +90,6 @@ fn is_never(state: &Folded, origin: &str) -> bool {
 }
 
 fn login(state: &Folded, id: ItemId, item: &Item, rank: Option<Rank>, address: &str) -> Login {
-    let text = |field| Some(item.text(field).to_owned()).filter(|t| !t.is_empty());
     Login {
         item: id,
         title: item.text(TITLE).to_owned(),
@@ -94,7 +98,7 @@ fn login(state: &Folded, id: ItemId, item: &Item, rank: Option<Rank>, address: &
         address: address.to_owned(),
         has_password: item.has_password(),
         sso: item.sso().to_vec(),
-        favicon: text(FAVICON),
+        icon: state.icon_origin(item),
         folder: state.folder_of(item).map(|f| f.to_string()),
     }
 }
@@ -126,9 +130,13 @@ fn default_folder(state: &Folded) -> Option<FolderId> {
     personal.or_else(|| rows.first()).map(|f| f.id)
 }
 
-fn icon(hint: Option<&str>, origin: &str) -> String {
-    hint.and_then(sanitize_favicon)
-        .unwrap_or_else(|| format!("{origin}/favicon.ico"))
+/// The sites of the saved logins that have no icon yet.
+fn without_icon(state: &Folded) -> BTreeSet<String> {
+    let logins = state.items.values().filter(|item| is_login(item));
+    logins
+        .flat_map(|item| origins(item.urls()))
+        .filter(|origin| state.icon(origin).is_none())
+        .collect()
 }
 
 fn site_label(origin: &str) -> &str {
@@ -149,8 +157,7 @@ fn captured(
     origin: &str,
     title: Option<&str>,
     folder: Option<&str>,
-    favicon: Option<&str>,
-) -> [(&'static str, Value); 5] {
+) -> [(&'static str, Value); 4] {
     let title = title
         .map(str::trim)
         .filter(|t| !t.is_empty())
@@ -165,7 +172,6 @@ fn captured(
             FOLDER,
             folder.map_or(Value::Empty, |f| Value::Text(f.to_string())),
         ),
-        (FAVICON, Value::Text(icon(favicon, origin))),
     ]
 }
 
@@ -233,7 +239,6 @@ impl Engine {
                 password,
                 title,
                 folder,
-                favicon,
             } => {
                 let origin = page(&origin)?;
                 let password = password.expose();
@@ -249,8 +254,7 @@ impl Engine {
                     return Ok(Reply::Id(id));
                 }
                 let title = title.as_deref();
-                let mut fields =
-                    captured(state, &origin, title, folder.as_deref(), favicon.as_deref()).to_vec();
+                let mut fields = captured(state, &origin, title, folder.as_deref()).to_vec();
                 fields.push((USERNAME, Value::Text(username).or_empty()));
                 fields.push((PASSWORD, Value::Secret(Secret::new(password))));
                 let (id, ops) = new_item(fields);
@@ -268,19 +272,23 @@ impl Engine {
                 provider,
                 account,
                 folder,
-                favicon,
             } => {
-                return self.save_sso(
-                    &origin,
-                    provider,
-                    &account,
-                    folder.as_deref(),
-                    favicon.as_deref(),
-                );
+                return self.save_sso(&origin, provider, &account, folder.as_deref());
             }
             R::Never { origin } => {
                 let origin = page(&origin)?;
                 self.set_value(never_key(&origin), "1".to_owned())?;
+            }
+            R::MissingIcons => {
+                let missing = without_icon(self.state()?);
+                return Ok(Reply::Origins(
+                    missing.into_iter().take(MAX_ORIGINS).collect(),
+                ));
+            }
+            R::SaveIcons { icons } => self.save_icons(icons)?,
+            R::Icons { origins } => {
+                let origins = origins.into_iter().take(PAGE);
+                return Ok(Reply::Icons(icons_of(self.state()?, origins)));
             }
             R::Folders => {
                 let state = self.state()?;
@@ -319,6 +327,31 @@ impl Engine {
             key: never_key(origin),
             value: Value::Empty,
         }])
+    }
+
+    /// Keeps icons the browser had, only for sites of saved logins that have none.
+    /// Never replaces one: two computers whose browsers show different icons for
+    /// a site would otherwise overwrite each other for ever.
+    fn save_icons(&mut self, icons: BTreeMap<String, String>) -> Result<(), Error> {
+        if icons.len() > PAGE {
+            return Err(invalid("Those are too many icons at once."));
+        }
+        let missing = without_icon(self.state()?);
+        let given = icons.len();
+        let ops: Vec<Op> = icons
+            .into_iter()
+            .filter(|(origin, _)| missing.contains(origin))
+            .filter_map(|(origin, png)| icon::set(&origin, png))
+            .collect();
+        // Nothing new is no change, and must not write an empty one.
+        if ops.is_empty() {
+            return Ok(());
+        }
+        LOG.debug(
+            format!("keeping {} of {given} site icons", ops.len()),
+            Metadata::new(),
+        );
+        self.apply(ops)
     }
 
     fn is_approved(&self, hash: &[u8; 32]) -> Result<bool, Error> {
@@ -629,7 +662,6 @@ impl Engine {
         provider: SsoProvider,
         account: &str,
         folder: Option<&str>,
-        favicon: Option<&str>,
     ) -> Result<Reply, Error> {
         let origin = page(origin)?;
         let account = account.trim();
@@ -669,7 +701,7 @@ impl Engine {
                 (id, vec![set])
             }
             None => {
-                let mut fields = captured(state, &origin, None, folder, favicon).to_vec();
+                let mut fields = captured(state, &origin, None, folder).to_vec();
                 fields.push((USERNAME, Value::Text(account.to_owned()).or_empty()));
                 fields.push((SSO, Value::SsoList(vec![method])));
                 new_item(fields)

@@ -9,3 +9,4 @@ voult.db
 plans
 __pycache__/
 Cargo.lock
+/.dev

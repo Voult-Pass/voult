@@ -95,7 +95,7 @@ test("display helpers", () => {
 
 test("the manifest asks for no more than it needs", () => {
   const manifest = JSON.parse(readFileSync(new URL("../src/manifest.json", import.meta.url), "utf8"));
-  assert.deepEqual(manifest.permissions, ["nativeMessaging", "storage", "activeTab", "scripting"]);
+  assert.deepEqual(manifest.permissions, ["nativeMessaging", "storage", "activeTab", "favicon", "scripting"]);
   assert.equal(manifest.host_permissions, undefined);
   assert.equal(manifest.web_accessible_resources, undefined);
   assert.equal(manifest.externally_connectable, undefined);

@@ -34,7 +34,7 @@ Dark, quiet, dense enough to scan. The palette from plan 11.3, unchanged. One ac
 - **Corners** 6 px on controls, 10 px on windows and dialogs.
 - **Focus** is always visible: 2 px ring in accent text, 2 px offset, keyboard only.
 - **Motion:** at most 150 ms, opacity and position only, none when reduced motion is on.
-- **Item icons:** a letter tile in a colour derived from the title, muted, 24 px. No network requests for icons.
+- **Item icons:** the site icon kept in the vault, 20 px in a 24 px space; without one, a letter tile in a colour derived from the title, muted, 24 px. No network requests for icons. Decoded icons live in the `Session` and leave it, and the windows' textures, with a lock.
 
 ## 4. Words
 

@@ -4,6 +4,7 @@
 // document (`documentId`) that was there when the user clicked.
 
 import { Host, HostError, type PortLike } from "./host.ts";
+import { cachedIcons, type Site } from "./icons.ts";
 import { TabMemory } from "./memory.ts";
 import type { DaemonEvent, HostControl, ItemId, Login } from "./protocol.ts";
 import { browserName, inFolder } from "../lib/display.ts";
@@ -25,11 +26,15 @@ const HOST = "app.voult.host";
 const START_WAIT = 8_000;
 /** 100 000 logins: only there so a faulty `more` cannot loop for ever. */
 const MAX_PAGES = 1_000;
+/** Origins or icons in one message; the daemon takes 100. */
+const ICONS = 100;
 
 let status: Status = "connecting";
 /** The daemon was greeted before it had a vault, so it could not ask to allow us. */
 let askedTooEarly = false;
 let clearSeconds = 30;
+/** Sites already looked for among Chrome's icons. Forgotten on lock. */
+const tried = new Set<string>();
 const tabs = new TabMemory();
 /** Settles once the current port's daemon connection has been greeted. */
 let greeting: Promise<void> = Promise.resolve();
@@ -61,6 +66,8 @@ function setStatus(next: Status): void {
   if (status === next) return;
   status = next;
   console.info(`[voult] ${next}`);
+  if (next === "unlocked") void findIcons();
+  else tried.clear();
   changed();
 }
 
@@ -174,8 +181,45 @@ function onEvent(event: DaemonEvent): void {
     offerWaiting();
   } else if (event === "browser_approved") {
     void readState().then(offerWaiting);
+  } else if (event === "vault_changed" && status === "unlocked") {
+    // Logins may have been added by hand, by an import or by another computer.
+    void findIcons();
   }
   changed();
+}
+
+/** Gives the daemon the icons Chrome already has for `sites`. Never worth an error. */
+async function keepIcons(sites: Site[]): Promise<void> {
+  try {
+    for (let i = 0; i < sites.length; i += ICONS) {
+      const icons = await cachedIcons(sites.slice(i, i + ICONS));
+      if (status !== "unlocked") return;
+      if (Object.keys(icons).length) await host.request({ do: "save_icons", icons }, "done");
+    }
+  } catch (e) {
+    note(e);
+  }
+}
+
+/**
+ * Looks once for every saved site without an icon. Only the address of the site
+ * is known here, so this finds those whose front or `/login` page Chrome
+ * remembers; the others get theirs from `learnIcon` when they are next used.
+ */
+async function findIcons(): Promise<void> {
+  try {
+    const missing = (await host.request({ do: "missing_icons" }, "origins")).filter((o) => !tried.has(o));
+    // Before the first wait: every icon kept brings another `vault_changed`.
+    for (const origin of missing) tried.add(origin);
+    await keepIcons(missing.map((origin) => ({ origin, pages: [`${origin}/`, `${origin}/login`] })));
+  } catch (e) {
+    note(e);
+  }
+}
+
+/** The icon of the page the user is on. `sender.url` is Chrome's, not the page's. */
+function learnIcon({ origin }: Target, sender: chrome.runtime.MessageSender): void {
+  void keepIcons([{ origin, pages: [...(sender.url ? [sender.url] : []), `${origin}/`] }]);
 }
 
 /** Takes suggestions and cards, with their usernames, off every page. */
@@ -348,12 +392,6 @@ async function card(target: Target, midChoice: boolean): Promise<Card | null> {
   return null;
 }
 
-/** The tab's own icon, stored with a new login. */
-function favicon(sender: chrome.runtime.MessageSender): string | null {
-  const url = sender.tab?.favIconUrl;
-  return url && /^https?:\/\//.test(url) && url.length <= 2048 ? url : null;
-}
-
 const PROVIDERS = ["google", "github", "apple", "microsoft", "custom"];
 
 /**
@@ -383,8 +421,11 @@ async function answerPage(msg: PageMessage, target: Target, sender: chrome.runti
   const click = tabs.get(tab, "sso");
   if (!acceptable(msg)) return { ok: false, message: "That is too long to save." } satisfies Done;
   switch (msg.page) {
-    case "suggest":
-      return suggest(target);
+    case "suggest": {
+      const found = await suggest(target);
+      if (found.state === "ready" && found.logins.some((l) => l.rank === "exact" && !l.icon)) learnIcon(target, sender);
+      return found;
+    }
     case "unlock":
       return { ok: await unlock() } satisfies Done;
     case "fill":
@@ -417,9 +458,10 @@ async function answerPage(msg: PageMessage, target: Target, sender: chrome.runti
       if (submitted?.origin !== origin) break;
       await host.request(
         // To the daemon `null` is the default folder and "" is Unfiled.
-        { do: "save", ...submitted, title: null, folder: msg.folder ?? "", favicon: favicon(sender) },
+        { do: "save", ...submitted, title: null, folder: msg.folder ?? "" },
         "id",
       );
+      learnIcon(target, sender);
       tabs.delete(tab, "submitted");
       return { ok: true } satisfies Done;
     case "update": {
@@ -443,10 +485,10 @@ async function answerPage(msg: PageMessage, target: Target, sender: chrome.runti
           provider: click.provider,
           account: msg.account,
           folder: msg.folder ?? "",
-          favicon: favicon(sender),
         },
         "id",
       );
+      learnIcon(target, sender);
       tabs.delete(tab, "sso");
       return { ok: true } satisfies Done;
     case "never":
@@ -534,6 +576,14 @@ async function answerPopup(msg: PopupMessage): Promise<unknown> {
         target ? host.request({ do: "logins_for", origin: target.origin }, "logins") : [],
       ]);
       return { items, folders: folders.folders, matches, origin: target?.origin ?? null } satisfies PopupList;
+    }
+    case "icons": {
+      const icons: Record<string, string> = {};
+      for (let i = 0; i < msg.origins.length; i += ICONS) {
+        const origins = msg.origins.slice(i, i + ICONS);
+        Object.assign(icons, await host.request({ do: "icons", origins }, "icons"));
+      }
+      return icons;
     }
     case "reveal":
       return { password: await host.request({ do: "reveal", item: msg.item, field: "password" }, "secret") };

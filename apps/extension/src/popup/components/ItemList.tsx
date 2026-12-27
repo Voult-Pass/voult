@@ -2,10 +2,22 @@ import type { Login } from "../../background/protocol.ts";
 import { accountOf, shown } from "../../lib/display.ts";
 import { Tile } from "./Tile.tsx";
 
-function Row({ login, selected, badge, onSelect }: { login: Login; selected: boolean; badge?: string; onSelect: () => void }) {
+function Row({
+  login,
+  icon,
+  selected,
+  badge,
+  onSelect,
+}: {
+  login: Login;
+  icon: string | undefined;
+  selected: boolean;
+  badge?: string;
+  onSelect: () => void;
+}) {
   return (
     <button type="button" className="row" aria-current={selected} onClick={onSelect}>
-      <Tile title={login.title} />
+      <Tile title={login.title} icon={icon} />
       <span className="row__text">
         <span className="ellipsis">{shown(login.title)}</span>
         <span className="row__sub ellipsis">{accountOf(login)}</span>
@@ -18,12 +30,15 @@ function Row({ login, selected, badge, onSelect }: { login: Login; selected: boo
 export function ItemList({
   matches,
   others,
+  icons,
   selected,
   onSelect,
   empty,
 }: {
   matches: Login[];
   others: Login[];
+  /** By origin. */
+  icons: Record<string, string>;
   selected: string | null;
   onSelect: (item: string) => void;
   empty: string;
@@ -33,6 +48,7 @@ export function ItemList({
       <Row
         key={login.item}
         login={login}
+        icon={login.icon ? icons[login.icon] : undefined}
         selected={login.item === selected}
         badge={here ? (login.rank === "related" ? "Related" : "This site") : undefined}
         onSelect={() => onSelect(login.item)}

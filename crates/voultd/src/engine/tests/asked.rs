@@ -177,7 +177,6 @@ fn one_item_is_one_account() {
         provider: SsoProvider::Google,
         account: "me@x.example".into(),
         folder: None,
-        favicon: None,
     };
     assert!(matches!(t.browser(again), Ok(b::Reply::Id(same)) if same == id));
     assert_eq!(t.list().items.len(), 1);

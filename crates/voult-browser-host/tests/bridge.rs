@@ -38,7 +38,7 @@ fn passes_requests_replies_and_events() {
     let save = request(
         1,
         json!({ "do": "save", "origin": "https://a.test", "username": "u",
-                "password": "hunter2", "title": null, "folder": null, "favicon": null }),
+                "password": "hunter2", "title": null, "folder": null }),
     );
     host.send(&save);
     assert_eq!(peer.read().unwrap(), save);

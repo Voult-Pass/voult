@@ -7,6 +7,7 @@ import { Tile } from "./Tile.tsx";
 
 export function ItemDetails({
   login,
+  icon,
   match,
   origin,
   folder,
@@ -14,6 +15,7 @@ export function ItemDetails({
   onError,
 }: {
   login: Login;
+  icon: string | undefined;
   /** The same login as ranked for the current page, if it applies there. */
   match: Login | undefined;
   origin: string | null;
@@ -32,7 +34,7 @@ export function ItemDetails({
   return (
     <section className="details" aria-label={shown(login.title)}>
       <header className="details__head">
-        <Tile title={login.title} />
+        <Tile title={login.title} icon={icon} />
         <div className="details__title">
           <h1 className="ellipsis">{shown(login.title)}</h1>
           <span className="muted ellipsis">{shown(folder)}</span>

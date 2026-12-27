@@ -153,7 +153,7 @@ def vault_flow(host, runtime):
     where = "https://example.com"
     result, events = host.reply(
         4, "save", origin=where, username="ada", password=SECRET,
-        title=None, folder=None, favicon=None)
+        title=None, folder=None)
     check("save", result["Ok"]["is"] == "id", result)
     item = result["Ok"]["with"]
     result, more = host.reply(5, "logins_for", origin=where)

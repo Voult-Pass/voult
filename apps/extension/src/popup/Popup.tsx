@@ -11,6 +11,7 @@ import { StatusScreen } from "./components/StatusScreen.tsx";
 export function Popup() {
   const [state, setState] = useState<PopupStatus | null>(null);
   const [list, setList] = useState<PopupList | null>(null);
+  const [icons, setIcons] = useState<Record<string, string>>({});
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
   const [menu, setMenu] = useState(false);
@@ -56,6 +57,7 @@ export function Popup() {
     // Nothing from the vault stays on screen once it is locked.
     if (!unlocked) {
       setList(null);
+      setIcons({});
       return;
     }
     let stale = false;
@@ -71,6 +73,23 @@ export function Popup() {
       window.clearTimeout(timer);
     };
   }, [unlocked, query, revision, fail]);
+
+  // Asked for apart from the list, which is read again at every key typed.
+  useEffect(() => {
+    const named = new Set([...(list?.items ?? []), ...(list?.matches ?? [])].flatMap((l) => l.icon ?? []));
+    const origins = [...named].filter((origin) => !(origin in icons));
+    if (!origins.length) return;
+    let stale = false;
+    call<Record<string, string>>({ popup: "icons", origins }).then(
+      (more) => !stale && setIcons((have) => ({ ...have, ...more })),
+      // The letter tiles stay.
+      () => undefined,
+    );
+    return () => {
+      stale = true;
+    };
+    // Not on `icons`: one the daemon did not send would be asked for for ever.
+  }, [list]);
 
   const copy = (value: () => Promise<string>) => {
     setError(null);
@@ -165,6 +184,7 @@ export function Popup() {
         <ItemList
           matches={matches}
           others={others}
+          icons={icons}
           selected={current?.item ?? null}
           onSelect={setSelected}
           empty={
@@ -180,6 +200,7 @@ export function Popup() {
             // A new login starts masked, from its very first frame.
             key={current.item}
             login={current}
+            icon={current.icon ? icons[current.icon] : undefined}
             match={matches.find((m) => m.item === current.item)}
             origin={list?.origin ?? null}
             folder={folderName(current.folder)}

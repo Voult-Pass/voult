@@ -710,7 +710,6 @@ fn exported(sso: usize) -> Exported {
             .collect(),
         notes: Secret::new(",".repeat(MAX_VALUES + 1)),
         folder: Some(folder),
-        favicon: "data:image/png;base64,AA".into(),
         created_ms: 1,
         modified_ms: 2,
     };
@@ -763,10 +762,7 @@ fn an_export_is_held_to_the_same_rules_as_other_files() {
     let draft = parse(&good).drafts.remove(0);
     assert_eq!(draft.urls, ["https://example.com"]);
     assert_eq!(draft.notes.expose(), "a\nb\n\nAddress: javascript:alert(1)");
-    assert_eq!(
-        (draft.title.as_str(), draft.favicon.as_str()),
-        ("example.com", "")
-    );
+    assert_eq!(draft.title, "example.com");
     assert_eq!(
         (draft.sso.len(), draft.folder.as_deref()),
         (2, Some("Work"))
@@ -851,7 +847,7 @@ fn opens_an_export_that_was_built_without_this_code() {
     };
     assert_eq!(item.sso, [sso]);
     assert_eq!(item.notes.expose(), "a note, [with] {marks}");
-    assert_eq!((item.folder, item.favicon.as_str()), (Some(folder), ""));
+    assert_eq!(item.folder, Some(folder));
     assert_eq!(
         (item.created_ms, item.modified_ms),
         (1_700_000_000_000, 1_700_000_000_001)

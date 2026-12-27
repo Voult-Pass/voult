@@ -32,6 +32,7 @@
     "nativeMessaging",
     "storage",
     "activeTab",
+    "favicon",
     "scripting"
   ],
   "commands": {

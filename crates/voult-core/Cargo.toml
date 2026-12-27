@@ -7,6 +7,8 @@ description = "Voult's pure logic: crypto, change log, membership, merging, item
 
 # No I/O crates here: no tokio, rusqlite, iroh, reqwest or gpui (plan 4.1).
 [dependencies]
+# Already built for others in the tree; site icons are kept as text.
+base64 = "0.22"
 argon2 = { version = "0.6", default-features = false, features = ["alloc", "parallel", "zeroize"] }
 chacha20poly1305 = { version = "0.11", features = ["zeroize"] }
 ed25519-dalek = { version = "3", features = ["zeroize"] }
