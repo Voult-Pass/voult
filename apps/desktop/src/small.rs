@@ -117,7 +117,7 @@ impl Render for SmallWindow {
         // Unlocking is the door. A question is asked in a plain room.
         if !matches!(self.content, Content::Prompt(_)) {
             let form = div().flex().flex_col().flex_1().min_h_0().children(body);
-            return frame.child(scene::door(self.art.as_ref(), bar, form, window));
+            return frame.child(scene::door(self.art.as_ref(), bar, form, window, cx));
         }
         let room = div()
             .flex()

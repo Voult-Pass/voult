@@ -2,6 +2,23 @@
 //! pictures softly, so a dot has to be its full size in the file already. BMP
 //! is the one format that costs next to nothing to write.
 
+/// The usual 8 x 8 Bayer order.
+const BAYER: [[u8; 8]; 8] = [
+    [0, 32, 8, 40, 2, 34, 10, 42],
+    [48, 16, 56, 24, 50, 18, 58, 26],
+    [12, 44, 4, 36, 14, 46, 6, 38],
+    [60, 28, 52, 20, 62, 30, 54, 22],
+    [3, 35, 11, 43, 1, 33, 9, 41],
+    [51, 19, 59, 27, 49, 17, 57, 25],
+    [15, 47, 7, 39, 13, 45, 5, 37],
+    [63, 31, 55, 23, 61, 29, 53, 21],
+];
+
+/// When dot `x`, `y` turns on as light grows from 0 to 1.
+pub fn order(x: usize, y: usize) -> f32 {
+    (f32::from(BAYER[y % 8][x % 8]) + 0.5) / 64.
+}
+
 fn header(size: usize, data_at: usize) -> Vec<u8> {
     let mut out = Vec::with_capacity(size);
     out.extend(b"BM");
@@ -38,27 +55,37 @@ pub fn picture(dots: &[u8], columns: usize, cell: usize, palette: &[[u8; 3]]) ->
     out
 }
 
-/// A square of `side` dots in one colour: those for which `on` says so, and
+/// `across` x `down` dots in one colour: those for which `on` says so, and
 /// nothing in between.
 pub fn stencil(
-    side: usize,
+    (across, down): (usize, usize),
     cell: usize,
     [r, g, b]: [u8; 3],
     on: impl Fn(usize, usize) -> bool,
 ) -> Vec<u8> {
-    let width = side * cell;
+    let (width, height) = (across * cell, down * cell);
     let data_at = 14 + 108;
-    let mut out = header(data_at + width * width * 4, data_at);
+    let mut out = header(data_at + width * height * 4, data_at);
     let masks = [0x00FF_0000, 0x0000_FF00, 0x0000_00FF, 0xFF00_0000];
-    let size = width as u32;
-    for v in [108, size, size, 1 | 32 << 16, 3, 0, 0, 0, 0, 0] {
+    for v in [
+        108,
+        width as u32,
+        height as u32,
+        1 | 32 << 16,
+        3,
+        0,
+        0,
+        0,
+        0,
+        0,
+    ] {
         out.extend(u32::to_le_bytes(v));
     }
     out.extend(masks.into_iter().flat_map(u32::to_le_bytes));
     // The colour space, and its numbers, which "sRGB" makes unused.
     out.extend(b"BGRs");
     out.extend([0; 48]);
-    for y in (0..width).rev() {
+    for y in (0..height).rev() {
         for x in 0..width {
             let alpha = if on(x / cell, y / cell) { 255 } else { 0 };
             out.extend([b, g, r, alpha]);

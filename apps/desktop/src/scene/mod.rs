@@ -1,13 +1,12 @@
 //! The door: unlocking, first run and a removed computer. The window has two
-//! halves there, the form on the left and on the right a storm around the logo,
-//! drawn in code. It moves while somebody is there: it follows the pointer,
-//! typing charges it, a wrong password shakes it. Left alone it comes to rest
-//! and costs nothing.
+//! halves there, the form on the left and on the right the logo, drawn in code
+//! in one of three looks. It moves while somebody is there and answers the
+//! pointer, typing and a wrong password. Left alone it comes to rest and costs
+//! nothing.
 
-mod bolt;
 mod logo;
+mod looks;
 mod pixels;
-mod storm;
 mod wave;
 
 use std::sync::Arc;
@@ -19,7 +18,7 @@ use gpui::*;
 pub use self::logo::mark;
 pub use self::wave::Crossing;
 
-use self::storm::{Moment, Storm};
+use self::looks::{Look, Looks, Moment};
 use crate::theme::{self, color};
 use crate::ui;
 
@@ -29,17 +28,18 @@ const FRAME: Duration = Duration::from_millis(50);
 const REST: Duration = Duration::from_millis(200);
 /// Without a key or the pointer for this long, it comes to rest.
 const PATIENCE: Duration = Duration::from_secs(40);
-/// A dot, and how many there are at most: in a huge window they are larger.
-const DOT: f32 = 3.;
-const MOST_DOTS: usize = 80_000;
-
 #[derive(Default)]
 struct Sky {
     /// `None` until they have been computed.
-    storm: Option<Arc<Storm>>,
+    looks: Option<Arc<Looks>>,
     stencils: Option<wave::Stencils>,
 }
 impl Global for Sky {}
+
+/// The look in use. Debug builds can change it at the door.
+#[derive(Default)]
+struct Chosen(Look);
+impl Global for Chosen {}
 
 /// What happened at the form since the last frame.
 #[derive(Default)]
@@ -62,11 +62,12 @@ pub fn shake(cx: &mut App) {
 /// Computes in the background, once, what every frame looks up.
 pub fn prepare(cx: &mut App) {
     cx.set_global(Sky::default());
+    cx.set_global(Chosen::default());
     let renderer = cx.svg_renderer();
     let made = cx.background_spawn(async move {
-        let storm = Some(Arc::new(Storm::new(&logo::BOLT)));
+        let looks = Some(Arc::new(Looks::new(&logo::BOLT)));
         let stencils = wave::stencils(&renderer);
-        Sky { storm, stencils }
+        Sky { looks, stencils }
     });
     cx.spawn(async move |cx| {
         let sky = made.await;
@@ -84,17 +85,22 @@ pub fn split(window: &Window) -> Option<Pixels> {
 /// The art's half. Shown by [`beside`].
 pub struct Art {
     image: Option<Arc<RenderImage>>,
-    /// Columns, rows, and pixels to a dot: wanted, and of `image`.
-    room: (usize, usize, usize),
-    drawn: (usize, usize, usize),
+    look: Look,
+    /// The size of `image`, a little more than the area it is for.
+    size: Size<Pixels>,
+    /// Pixels across and down, and the scale: wanted, and last drawn.
+    room: ((usize, usize), f32),
+    drawn: (((usize, usize), f32), Look),
     now: Moment,
+    /// What `now.charge` moves towards.
+    typed: f32,
     /// 1 while it moves, 0 at rest.
     pace: f32,
-    next_strike: f32,
     last: Instant,
     /// When a key or the pointer was last seen, and where the pointer was.
     stirred: Instant,
-    pointer: Option<((f32, f32), Instant)>,
+    pointer: Option<Instant>,
+    aim: (f32, f32),
     _frames: Task<()>,
 }
 
@@ -106,9 +112,10 @@ impl Art {
                 let rest = if job.is_some() { FRAME } else { REST };
                 let began = Instant::now();
                 if let Some(job) = job
-                    && let Some(image) = cx.background_spawn(job).await
+                    && let Some((image, size, look)) = cx.background_spawn(job).await
                 {
                     let shown = this.update_in(cx, |this, window, cx| {
+                        (this.size, this.look) = (size, look);
                         if let Some(old) = this.image.replace(image) {
                             let _ = window.drop_image(old);
                         }
@@ -125,21 +132,23 @@ impl Art {
         let now = Instant::now();
         Self {
             image: None,
-            room: (0, 0, 0),
-            drawn: (0, 0, 0),
+            look: Look::default(),
+            size: Size::default(),
+            room: ((0, 0), 1.),
+            drawn: (((0, 0), 1.), Look::default()),
             now: Moment {
                 time: 0.,
                 charge: 0.,
-                struck: 9.,
-                bolt: 1,
-                shaken: 0.,
-                light: lamp(0.),
+                refused: 0.,
+                pointer: (0.5, 0.5),
+                near: 0.,
             },
+            typed: 0.,
             pace: 1.,
-            next_strike: 0.7,
             last: now,
             stirred: now,
             pointer: None,
+            aim: (0.5, 0.5),
             _frames: frames,
         }
     }
@@ -149,8 +158,11 @@ impl Art {
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<impl Future<Output = Option<Arc<RenderImage>>> + Send + 'static + use<>> {
-        let storm = cx.global::<Sky>().storm.clone()?;
+    ) -> Option<
+        impl Future<Output = Option<(Arc<RenderImage>, Size<Pixels>, Look)>> + Send + 'static + use<>,
+    > {
+        let looks = cx.global::<Sky>().looks.clone()?;
+        let look = cx.global::<Chosen>().0;
         let weather = std::mem::take(cx.default_global::<Weather>());
         let real = self.last.elapsed().as_secs_f32().min(0.1);
         self.last = Instant::now();
@@ -160,8 +172,8 @@ impl Art {
 
         if cx.reduce_motion() {
             // One still picture.
-            (self.pace, self.now.time, self.now.light) = (0., 20., lamp(20.));
-            (self.now.struck, self.now.charge, self.now.shaken) = (9., 0., 0.);
+            (self.pace, self.now.time) = (0., 20.);
+            (self.now.charge, self.now.refused, self.now.near) = (0., 0., 0.);
         } else {
             let watched = window.is_window_active() && self.stirred.elapsed() < PATIENCE;
             let target = if watched { 1. } else { 0. };
@@ -171,69 +183,58 @@ impl Art {
             }
         }
         let resting = self.pace == 0.;
-        if self.room.0 == 0 || (resting && self.room == self.drawn) {
+        let wanted = (self.room, look);
+        if self.room.0.0 == 0 || (resting && wanted == self.drawn) {
             return None;
         }
         if !resting {
             self.advance(real, &weather);
         }
-        self.drawn = self.room;
+        self.drawn = wanted;
 
-        let ((columns, rows, cell), now) = (self.room, self.now);
+        let ((room, scale), now) = (self.room, self.now);
         let renderer = cx.svg_renderer();
         Some(async move {
-            let dots = storm.dots(columns, rows, now);
-            let file = pixels::picture(&dots, columns, cell, storm::tones());
+            let (file, (w, h)) = looks.picture(look, room, scale, now);
             let image = Image::from_bytes(ImageFormat::Bmp, file);
-            image.to_image_data(renderer).ok()
+            let image = image.to_image_data(renderer).ok()?;
+            Some((
+                image,
+                size(px(w as f32 / scale), px(h as f32 / scale)),
+                look,
+            ))
         })
     }
 
     fn advance(&mut self, real: f32, weather: &Weather) {
-        let step = real * self.pace;
         let now = &mut self.now;
-        now.time += step;
-        now.struck += step;
-        now.charge *= (-real * 1.5).exp();
-        now.shaken *= (-real * 5.).exp();
+        now.time += real * self.pace;
+        now.refused *= (-real * 4.).exp();
+        // Eased, so that nothing jumps with a key.
+        let typed = &mut self.typed;
+        *typed *= (-real * 1.5).exp();
         if weather.typed {
-            now.charge = (now.charge + 0.3).min(1.);
+            *typed = (*typed + 0.3).min(1.);
         }
         if weather.refused {
-            now.shaken = 1.;
+            (now.refused, *typed) = (1., 0.);
         }
-        if now.time > self.next_strike {
-            now.struck = 0.;
-            now.bolt += 1;
-            // Unevenly, but never close together.
-            self.next_strike = now.time + 6. + 4. * (now.bolt as f32 * 2.4).sin().abs();
-        }
-        let wanted = match self.pointer {
-            Some((at, seen)) if seen.elapsed() < Duration::from_secs(4) => at,
-            _ => lamp(now.time),
-        };
-        let part = (real * 3.5).min(1.);
-        now.light.0 += (wanted.0 - now.light.0) * part;
-        now.light.1 += (wanted.1 - now.light.1) * part;
+        now.charge += (*typed - now.charge) * (real * 8.).min(1.);
+        let here = matches!(self.pointer, Some(seen) if seen.elapsed() < Duration::from_secs(4));
+        let part = (real * 4.).min(1.);
+        now.near += (if here { 1. } else { 0. } - now.near) * part;
+        now.pointer.0 += (self.aim.0 - now.pointer.0) * part;
+        now.pointer.1 += (self.aim.1 - now.pointer.1) * part;
     }
 
     fn moved(&mut self, area: Bounds<Pixels>, to: Point<Pixels>) {
-        let at = (
+        self.aim = (
             (to.x - area.left()) / area.size.width,
             (to.y - area.top()) / area.size.height,
         );
-        // Over the form it still lights the bolt, from that side.
-        let at = (at.0.max(-0.35), at.1);
         self.stirred = Instant::now();
-        self.pointer = Some((at, self.stirred));
+        self.pointer = Some(self.stirred);
     }
-}
-
-/// Where the light is when nobody moves it: off to the lower right, clear of
-/// the window's buttons.
-fn lamp(time: f32) -> (f32, f32) {
-    let (a, b) = ((time * 0.21).sin(), (time * 0.13).sin());
-    (1.06 + 0.05 * a, 0.70 + 0.14 * b)
 }
 
 impl Render for Art {
@@ -244,28 +245,28 @@ impl Render for Art {
             bottom_left: px(0.),
             ..corners
         };
-        let image = self.image.clone();
+        let (image, whole) = (self.image.clone(), self.size);
         let this = cx.weak_entity();
         canvas(
             |_, _, _| (),
             move |area, _, window, cx| {
-                let night = rgb(0x0A080C);
+                let night = rgb(0x0A0A0C);
                 window.paint_quad(fill(area, night).corner_radii(radii));
                 if let Some(image) = image {
-                    let _ = window.paint_image(area, area, radii, image, 0, false);
+                    let _ = window.paint_image(
+                        area,
+                        Bounds::new(area.origin, whole),
+                        radii,
+                        image,
+                        0,
+                        false,
+                    );
                 }
                 let scale = window.scale_factor();
                 let room = area.size.scale(scale);
-                let (w, h) = (room.width.as_f32(), room.height.as_f32());
-                let mut cell = (DOT * scale).round().max(2.) as usize;
-                let fit = |cell: usize| {
-                    let along = |v: f32| (v / cell as f32).round().max(1.) as usize;
-                    (along(w), along(h), cell)
-                };
-                while fit(cell).0 * fit(cell).1 > MOST_DOTS {
-                    cell += 1;
-                }
-                let _ = this.update(cx, |this, _| this.room = fit(cell));
+                let pixels = |v: ScaledPixels| v.as_f32().round() as usize;
+                let room = ((pixels(room.width), pixels(room.height)), scale);
+                let _ = this.update(cx, |this, _| this.room = room);
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
                     if phase == DispatchPhase::Capture {
                         let _ = this.update(cx, |this, _| this.moved(area, event.position));
@@ -284,6 +285,7 @@ pub fn door(
     bar: ui::TitleBar,
     form: impl IntoElement,
     window: &Window,
+    cx: &App,
 ) -> Div {
     let left = split(window);
     let name = div()
@@ -320,21 +322,31 @@ pub fn door(
                     None => d.w_full(),
                 })
                 .text_color(color(theme::TEXT))
-                .child(form),
+                .child(div().flex().flex_col().flex_1().min_h_0().child(form))
+                .children(left.and_then(|_| chooser(cx))),
         )
 }
 
-#[cfg(test)]
-mod tests {
-    use super::bolt;
-
-    #[test]
-    fn a_bolt_is_the_same_every_time_and_reaches_the_ground() {
-        let make = || bolt::strike(40, (100., 0.), (90., 200.), 2);
-        let (one, two) = (make(), make());
-        let main = &one[one.len() - 1];
-        assert_eq!(main.points, two[two.len() - 1].points);
-        assert_eq!(*main.points.last().unwrap(), (90., 200.));
-        assert!(one.len() > 4, "no branches");
-    }
+/// The three looks to choose from, in debug builds only.
+fn chooser(cx: &App) -> Option<impl IntoElement + use<>> {
+    let chosen = cx.global::<Chosen>().0;
+    let one = |id: &'static str, name: &'static str, look: Look| {
+        ui::button(id, name)
+            .map(|b| if chosen == look { b } else { b.ghost() })
+            .on_click(move |_, window, cx| {
+                cx.set_global(Chosen(look));
+                window.refresh();
+            })
+    };
+    cfg!(debug_assertions).then(|| {
+        div()
+            .flex()
+            .flex_none()
+            .justify_center()
+            .gap_2()
+            .pb(theme::at(20.))
+            .child(one("look-a", "A  Glass", Look::Glass))
+            .child(one("look-b", "B  Encrypted text", Look::Cipher))
+            .child(one("look-c", "C  Security print", Look::Print))
+    })
 }
