@@ -18,12 +18,13 @@ use gpui::*;
 pub use self::logo::mark;
 pub use self::wave::Crossing;
 
-use self::cipher::{Cipher, Moment, TRAIL};
+use self::cipher::{Cipher, Moment};
 use crate::theme::{self, color};
 use crate::ui;
 
-/// Between two frames. More would cost more and look less like dots.
-const FRAME: Duration = Duration::from_millis(50);
+/// Between two frames, while something answers the user and while nothing does.
+const QUICK: Duration = Duration::from_millis(16);
+const CALM: Duration = Duration::from_millis(50);
 /// How often a resting storm looks whether it has to go on.
 const REST: Duration = Duration::from_millis(200);
 /// Without a key or the pointer for this long, it comes to rest.
@@ -92,8 +93,9 @@ pub struct Art {
     last: Instant,
     /// When a key or the pointer was last seen, and where the pointer was.
     stirred: Instant,
-    /// Where the pointer was over the art, the latest place last.
-    trail: Vec<((f32, f32), Instant)>,
+    /// Where the pointer is over the art, and where the last frame had it.
+    pointer: Option<((f32, f32), Instant)>,
+    drawn_at: Option<(f32, f32)>,
     _frames: Task<()>,
 }
 
@@ -101,8 +103,14 @@ impl Art {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let frames = cx.spawn_in(window, async move |this, cx| {
             // Ends when the door is gone.
-            while let Ok(job) = this.update_in(cx, Self::next) {
-                let rest = if job.is_some() { FRAME } else { REST };
+            while let Ok((job, quick)) =
+                this.update_in(cx, |this, window, cx| (this.next(window, cx), this.quick()))
+            {
+                let rest = match (job.is_some(), quick) {
+                    (true, true) => QUICK,
+                    (true, false) => CALM,
+                    _ => REST,
+                };
                 let began = Instant::now();
                 if let Some(job) = job
                     && let Some((image, size)) = cx.background_spawn(job).await
@@ -132,13 +140,15 @@ impl Art {
                 time: 0.,
                 charge: 0.,
                 refused: 0.,
-                trail: [(0., 0., 0.); TRAIL],
+                pointer: None,
+                passed: 0.,
             },
             typed: 0.,
             pace: 1.,
             last: now,
             stirred: now,
-            trail: Vec::new(),
+            pointer: None,
+            drawn_at: None,
             _frames: frames,
         }
     }
@@ -163,7 +173,7 @@ impl Art {
             // One still picture.
             (self.pace, self.now.time) = (0., 20.);
             (self.now.charge, self.now.refused) = (0., 0.);
-            self.now.trail = [(0., 0., 0.); TRAIL];
+            self.now.pointer = None;
         } else {
             let watched = window.is_window_active() && self.stirred.elapsed() < PATIENCE;
             let target = if watched { 1. } else { 0. };
@@ -177,7 +187,7 @@ impl Art {
             return None;
         }
         if !resting {
-            self.advance(real, &weather);
+            self.advance(real, window.is_window_active(), &weather);
         }
         self.drawn = self.room;
 
@@ -191,7 +201,7 @@ impl Art {
         })
     }
 
-    fn advance(&mut self, real: f32, weather: &Weather) {
+    fn advance(&mut self, real: f32, watched: bool, weather: &Weather) {
         let now = &mut self.now;
         now.time += real * self.pace;
         now.refused *= (-real * 4.).exp();
@@ -206,47 +216,28 @@ impl Art {
         }
         now.charge += (*typed - now.charge) * (real * 8.).min(1.);
 
-        // Text the pointer has left is readable for a moment longer. Where it
-        // stands it stays so, until it has not moved for a while.
-        let last = self.trail.len().saturating_sub(1);
-        let mut nth = 0;
-        now.trail = [(0., 0., 0.); TRAIL];
-        self.trail.retain(|(at, seen)| {
-            let held = if nth == last { 8. } else { 0. };
-            let much = 1. - (seen.elapsed().as_secs_f32() - held).max(0.) / 0.9;
-            if much > 0. {
-                now.trail[nth.min(TRAIL - 1)] = (at.0, at.1, much);
-            }
-            nth += 1;
-            much > 0.
-        });
+        // Text stays readable where the pointer stands, for a while.
+        let at = self
+            .pointer
+            .filter(|(_, seen)| watched && seen.elapsed() < Duration::from_secs(8))
+            .map(|(at, _)| at);
+        now.pointer = at.map(|at| [self.drawn_at.unwrap_or(at), at]);
+        now.passed = real;
+        self.drawn_at = at;
+    }
+
+    /// Whether something is moving that the eye follows.
+    fn quick(&self) -> bool {
+        self.stirred.elapsed() < Duration::from_millis(1500) || self.now.refused > 0.05
     }
 
     fn moved(&mut self, area: Bounds<Pixels>, to: Point<Pixels>) {
-        self.stirred = Instant::now();
-        if !area.contains(&to) {
-            // Off the art: the last place fades like the others.
-            if let Some(last) = self.trail.last_mut() {
-                last.1 = last.1.min(self.stirred - Duration::from_secs(8));
-            }
-            return;
-        }
         let at = (
             (to.x - area.left()) / area.size.width,
             (to.y - area.top()) / area.size.height,
         );
-        // Places close together are one.
-        match self.trail.last_mut() {
-            Some(last) if (last.0.0 - at.0).hypot(last.0.1 - at.1) < 0.04 => {
-                *last = (at, self.stirred);
-            }
-            _ => {
-                if self.trail.len() == TRAIL {
-                    self.trail.remove(0);
-                }
-                self.trail.push((at, self.stirred));
-            }
-        }
+        self.stirred = Instant::now();
+        self.pointer = area.contains(&to).then_some((at, self.stirred));
     }
 }
 

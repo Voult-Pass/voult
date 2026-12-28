@@ -29,6 +29,8 @@ opt-level = 3
 # The art of the door is computed for every frame, and its pictures decoded.
 [profile.dev.package.voult-app]
 opt-level = 3
+[profile.dev.package.gpui]
+opt-level = 2
 [profile.dev.package.image]
 opt-level = 3
 
