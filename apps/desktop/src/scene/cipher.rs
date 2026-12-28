@@ -1,16 +1,9 @@
-//! The two pictures the door can have, to choose from: the logo as dark
-//! glass, and in scrambled text.
+//! The picture of the door: the logo in scrambled text. Under the pointer the
+//! text can be read.
 //!
 //! Pure: a moment in, the bytes of a picture out.
 
-use super::pixels::{self, order};
-
-#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
-pub enum Look {
-    #[default]
-    Glass,
-    Cipher,
-}
+use super::pixels;
 
 /// What is going on at the door.
 #[derive(Clone, Copy)]
@@ -21,10 +14,12 @@ pub struct Moment {
     pub charge: f32,
     /// 1 right after a wrong password, then falling to 0.
     pub refused: f32,
-    /// Where the pointer is, in parts of the picture, and how much it counts.
-    pub pointer: (f32, f32),
-    pub near: f32,
+    /// Where the pointer has just been, in parts of the picture, and how much
+    /// each place still counts, from 1 down to 0.
+    pub trail: [(f32, f32, f32); TRAIL],
 }
+
+pub const TRAIL: usize = 12;
 
 /// The table of distances: dots to a side, and how far it goes from the middle
 /// of the logo's tile, in sides of the tile.
@@ -33,7 +28,7 @@ const REACH: f32 = 1.3;
 /// How high the bolt is in its tile.
 const TALL: f32 = 0.734;
 
-pub struct Looks {
+pub struct Cipher {
     /// How far a place is from the outline of the logo; less than 0 inside.
     field: Vec<f32>,
 }
@@ -46,6 +41,15 @@ fn hash(x: u32, y: u32) -> u32 {
 
 fn part(h: u32) -> f32 {
     (h & 0xFFFF) as f32 / 65535.
+}
+
+/// Whether a place on the tile is lit as the logo. In text its upper corner
+/// would look cut off, so there it goes on a little to a point.
+fn logo(cipher: &Cipher, p: (f32, f32)) -> bool {
+    let along = (0.150 - p.1) / 0.055;
+    let middle = 0.722 + 0.028 * along;
+    let point = (0. ..1.).contains(&along) && (p.0 - middle).abs() < 0.013;
+    point || cipher.off(p) < 0.
 }
 
 fn distance(outline: &[(f32, f32)], p: (f32, f32)) -> f32 {
@@ -64,22 +68,42 @@ fn distance(outline: &[(f32, f32)], p: (f32, f32)) -> f32 {
     if inside { -near.sqrt() } else { near.sqrt() }
 }
 
-const NIGHT: [u8; 3] = [0x0A, 0x0A, 0x0C];
-const WHITE: [u8; 3] = [0xF2, 0xF4, 0xF7];
-
-const GLASS: [[u8; 3]; 6] = [
-    NIGHT,
-    [0x17, 0x16, 0x1B],
-    [0x2F, 0x2B, 0x36],
-    [0x5D, 0x54, 0x68],
-    [0xA7, 0x9B, 0xB4],
-    WHITE,
+/// What the text says where it can be read. All of it is true, and none of it
+/// comes from the vault: this is seen while the vault is locked.
+const SAYS: [&[u8]; 7] = [
+    b"only you hold the key",
+    b"no account",
+    b"encrypted on this computer",
+    b"no server",
+    b"your passwords stay yours",
+    b"no tracking",
+    b"locked",
 ];
 
-/// How much of each pixel the characters 0 to f cover, one after the other, in
+/// The character that column `i` of row `j` hides, as a place in `GLYPHS`.
+fn hidden(i: usize, j: usize) -> u32 {
+    // The same words in every row, begun at another place.
+    let whole: usize = SAYS.iter().map(|s| s.len() + 3).sum();
+    let mut at = (i + j * 41) % whole;
+    for says in SAYS {
+        if at < says.len() {
+            return match says[at] {
+                b' ' => 36,
+                c => u32::from(c - b'a') + 10,
+            };
+        }
+        if at < says.len() + 3 {
+            return 36;
+        }
+        at -= says.len() + 3;
+    }
+    36
+}
+
+/// How much of each pixel the characters 0 to 9, a to z and the space cover, one after the other, in
 /// every size of `SIZES`. Made from DejaVu Sans Mono, 13 pixels high at the
 /// usual scale, so that they look the same whatever fonts are installed.
-const GLYPHS: &[u8] = include_bytes!("../../assets/hex.bin");
+const GLYPHS: &[u8] = include_bytes!("../../assets/type.bin");
 /// The place of a character in pixels, for scales of 1 to 2 by quarters, and 3.
 const SIZES: [(usize, usize); 6] = [(10, 16), (13, 20), (15, 24), (18, 28), (20, 32), (30, 48)];
 
@@ -98,18 +122,18 @@ impl Type {
             _ => ((scale - 1.) * 4.).round().clamp(0., 4.) as usize,
         };
         let (across, down) = SIZES[nth];
-        let at = SIZES[..nth].iter().map(|(w, h)| w * h * 16).sum();
+        let at = SIZES[..nth].iter().map(|(w, h)| w * h * 37).sum();
         Self { across, down, at }
     }
 
     /// The pixels of row `y` of a character.
     pub fn row(&self, which: u32, y: usize) -> &'static [u8] {
-        let from = self.at + (which as usize % 16 * self.down + y) * self.across;
+        let from = self.at + (which as usize % 37 * self.down + y) * self.across;
         &GLYPHS[from..from + self.across]
     }
 }
 
-impl Looks {
+impl Cipher {
     pub fn new(outline: &[(f32, f32)]) -> Self {
         let place = |i: usize| (i as f32 / (FIELD - 1) as f32 * 2. - 1.) * REACH + 0.5;
         let field = (0..FIELD * FIELD)
@@ -134,95 +158,16 @@ impl Looks {
         top + (low - top) * fy + if past > 0.02 { past } else { 0. }
     }
 
-    /// The picture for an area of `w` x `h` pixels: its file, and its size,
-    /// which may be a little larger than asked for.
-    pub fn picture(
-        &self,
-        look: Look,
-        (w, h): (usize, usize),
-        scale: f32,
-        now: Moment,
-    ) -> (Vec<u8>, (usize, usize)) {
-        if look == Look::Cipher {
-            return (self.cipher(w, h, scale, now), (w, h));
-        }
-        // A dot in pixels, larger where there would be too many of them.
-        let mut cell = (2. * scale).round().max(1.) as usize;
-        while (w / cell) * (h / cell) > 260_000 {
-            cell += 1;
-        }
-        let (columns, rows) = (w.div_ceil(cell).max(1), h.div_ceil(cell).max(1));
-        let dots = self.glass(columns, rows, now);
-        let file = pixels::picture(&dots, columns, cell, &GLASS);
-        (file, (columns * cell, rows * cell))
-    }
-
-    /// Dots to a side of the tile, for a bolt that takes `tall` of the height.
-    fn side(columns: usize, rows: usize, tall: f32) -> f32 {
-        (rows as f32 * tall / TALL).min(columns as f32 * 1.0)
-    }
-
-    /// Dark glass, one light from the side, hardly any colour.
-    fn glass(&self, columns: usize, rows: usize, now: Moment) -> Vec<u8> {
-        let (w, h) = (columns as f32, rows as f32);
-        let side = Self::side(columns, rows, 0.60);
-        let t = now.time;
-        // The light drifts, and leans a little towards the pointer.
-        let lamp = (
-            1.45 + 0.05 * (t * 0.31).sin(),
-            0.45 + 0.30 * (t * 0.23).sin() * (1. - now.near)
-                + (now.pointer.1 - 0.5) * 1.1 * now.near,
-        );
-        let edge = w / side / 2. + 0.5;
-        // A wrong password takes the light away for a moment. Nothing else moves.
-        let power = (0.92 + 0.08 * (t * 0.5).sin() + 0.18 * now.charge) * (1. - 0.75 * now.refused);
-        // A reflection that crosses the glass now and then.
-        let sweep = (t * 0.16).fract() * 2.6 - 0.8;
-        let mut out = Vec::with_capacity(columns * rows);
-        for y in 0..rows {
-            for x in 0..columns {
-                let p = (
-                    (x as f32 + 0.5 - w / 2.) / side + 0.5,
-                    (y as f32 + 0.5 - h / 2.) / side + 0.5,
-                );
-                let d = self.off(p);
-                let light = if d < 0. {
-                    let e = 0.006;
-                    let g = (
-                        self.off((p.0 + e, p.1)) - self.off((p.0 - e, p.1)),
-                        self.off((p.0, p.1 + e)) - self.off((p.0, p.1 - e)),
-                    );
-                    let (lx, ly) = (lamp.0 - p.0, lamp.1 - p.1);
-                    let long = (g.0.hypot(g.1) * lx.hypot(ly)).max(1e-6);
-                    let face = ((g.0 * lx + g.1 * ly) / long).max(0.);
-                    let body = ((p.0 - 0.25) * 2.).clamp(0., 1.).powf(1.5);
-                    let shine = (1. - ((p.0 + p.1 * 0.45 - sweep) * 5.).abs()).max(0.);
-                    0.09 + (0.27 * body * (1. - 0.4 * p.1.clamp(0., 1.))
-                        + (d * 45.).exp() * 0.55 * face
-                        + (d * 170.).exp() * (0.10 + 0.35 * face)
-                        + shine * shine * 0.16)
-                        * power
-                } else {
-                    // The glow stands at the edge of the window, hollow in the middle.
-                    let bend = 0.55 * (p.1 - lamp.1 - 0.05).powi(2);
-                    let away = (edge + 0.21 - p.0 - bend).max(0.);
-                    0.95 * (-away * 3.6).exp() * power
-                };
-                out.push((light.clamp(0., 1.) * 5. + order(x, y)).min(5.) as u8);
-            }
-        }
-        out
-    }
-
     /// Scrambled text that never stops changing; the logo is where it is lit.
     /// The characters are made up here and stand for nothing.
-    fn cipher(&self, width: usize, height: usize, scale: f32, now: Moment) -> Vec<u8> {
+    pub fn picture(&self, (width, height): (usize, usize), scale: f32, now: Moment) -> Vec<u8> {
         const LIT: [f32; 3] = [242., 226., 240.];
         const DIM: [f32; 3] = [150., 120., 150.];
+        const CLEAR: [f32; 3] = [244., 190., 226.];
         const GROUND: [f32; 3] = [9., 9., 11.];
         let font = Type::for_scale(scale);
         let (w, h) = (width as f32, height as f32);
-        let side = Self::side(width, height, 0.60);
+        let side = (h * 0.60 / TALL).min(w);
         let mut colours = vec![GROUND.map(|c| c as u8); width * height];
         for j in 0..height.div_ceil(font.down) {
             for i in 0..width.div_ceil(font.across) {
@@ -232,20 +177,49 @@ impl Looks {
                     left as f32 + font.across as f32 / 2.,
                     top as f32 + font.down as f32 / 2.,
                 );
-                let d = self.off(((x - w / 2.) / side + 0.5, (y - h / 2.) / side + 0.5));
+                let tile = |x: f32, y: f32| ((x - w / 2.) / side + 0.5, (y - h / 2.) / side + 0.5);
+                let d = self.off(tile(x, y));
+                // How much of the character lies on the logo, not only its middle:
+                // the corners of the logo are narrower than a character.
+                let covered = match d.abs() * side < font.down as f32 {
+                    false => f32::from(d < 0.),
+                    true => {
+                        let inside = (0..25).filter(|n| {
+                            let part = |n: usize| (n as f32 + 0.5) / 5.;
+                            let x = left as f32 + part(n % 5) * font.across as f32;
+                            let y = top as f32 + part(n / 5) * font.down as f32;
+                            logo(self, tile(x, y))
+                        });
+                        inside.count() as f32 / 25.
+                    }
+                };
                 // Each at its own pace; its brightness stays.
                 let pace = 0.20 + 0.9 * part(seed >> 3);
                 let beat = now.time * pace + part(seed) + now.charge * 1.5 + now.refused * 9.;
-                let which = hash(seed, beat as u32) >> 7;
+                let mut which = (hash(seed, beat as u32) >> 7) % 16;
                 let grain = part(seed >> 9);
-                let (light, colour) = if d < 0. {
-                    let much = 0.62 + 0.38 * grain + 0.15 * now.charge;
-                    (much.min(1.) * (1. - 0.75 * now.refused), LIT)
+                let (mut light, mut colour) = if covered >= 0.3 {
+                    let much = (0.62 + 0.38 * grain) * (0.7 + 0.3 * covered);
+                    let much = (much + 0.15 * now.charge).min(1.);
+                    (much * (1. - 0.75 * now.refused), LIT)
                 } else {
-                    let far = (x / w - now.pointer.0).hypot((y / h - now.pointer.1) * h / w);
-                    let touch = 0.18 * now.near * (-far * far * 45.).exp();
-                    (0.10 + 0.10 * grain + 0.32 * (-d * 14.).exp() + touch, DIM)
+                    let near = 0.32 * (-d.max(0.) * 14.).exp();
+                    (0.10 + 0.10 * grain + near, DIM)
                 };
+                // A lens, wider than high as words are. At its edge characters are
+                // still being tried; further in they have settled.
+                let lens = now.trail.iter().fold(0f32, |most, (px, py, much)| {
+                    let (dx, dy) = ((x - px * w) / scale / 165., (y - py * h) / scale / 72.);
+                    most.max(much * (1. - dx.hypot(dy)))
+                });
+                if lens > 0.10 + 0.22 * grain {
+                    which = hidden(i, j);
+                    light = light.max(0.55 + 0.45 * (lens * 2.).min(1.));
+                    colour = CLEAR;
+                } else if lens > 0. {
+                    which = hash(seed, (now.time * 14.) as u32) % 16;
+                    light = light.max(0.30 + lens);
+                }
                 // Quiet behind the window's buttons.
                 let (in_x, in_y) = ((w - x) / scale, y / scale);
                 let clear = ((in_x - 130.) / 60.).max((in_y - 44.) / 30.).clamp(0., 1.);

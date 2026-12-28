@@ -303,7 +303,7 @@ impl Render for MainWindow {
         frame
             // The shell has its own title bar.
             .child(match outside {
-                true => scene::door(self.art.as_ref(), ui::title_bar(), body, window, cx),
+                true => scene::door(self.art.as_ref(), ui::title_bar(), body, window),
                 false => div().flex().flex_col().size_full().child(body),
             })
             // Above the dialogs of the screens, which are deferred too.

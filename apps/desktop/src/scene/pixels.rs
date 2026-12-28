@@ -28,33 +28,6 @@ fn header(size: usize, data_at: usize) -> Vec<u8> {
     out
 }
 
-/// One byte per pixel and a palette. Every dot is `cell` pixels wide and high.
-pub fn picture(dots: &[u8], columns: usize, cell: usize, palette: &[[u8; 3]]) -> Vec<u8> {
-    let (width, height) = (columns * cell, dots.len() / columns * cell);
-    let row_size = width.next_multiple_of(4);
-    let data_at = 14 + 40 + palette.len() * 4;
-    let mut out = header(data_at + row_size * height, data_at);
-    for v in [40, width as u32, height as u32, 1 | 8 << 16, 0, 0, 0, 0] {
-        out.extend(v.to_le_bytes());
-    }
-    out.extend((palette.len() as u32).to_le_bytes());
-    out.extend([0; 4]);
-    for [r, g, b] in palette {
-        out.extend([*b, *g, *r, 0]);
-    }
-    // From the bottom up, as the format wants it.
-    let mut line = vec![0; row_size];
-    for row in dots.chunks_exact(columns).rev() {
-        for (dot, pixels) in row.iter().zip(line.chunks_mut(cell)) {
-            pixels.fill(*dot);
-        }
-        for _ in 0..cell {
-            out.extend_from_slice(&line);
-        }
-    }
-    out
-}
-
 /// A picture with a colour for every pixel.
 pub fn colours(pixels: &[[u8; 3]], width: usize) -> Vec<u8> {
     let height = pixels.len() / width;

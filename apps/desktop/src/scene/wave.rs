@@ -1,12 +1,12 @@
-//! From the door into the vault, in the manner of the look the door had: a
-//! light that crosses the window, or text that falls away. The vault lies under it from the first frame and can already be used.
+//! From the door into the vault, the text of the door falls away from the
+//! logo outwards. The vault lies under it from the first frame and can already be used.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::*;
 
-use super::looks::{Look, Type};
+use super::cipher::Type;
 use super::pixels::{self, order};
 use super::{Art, Sky, split};
 use crate::theme::{self, color};
@@ -54,7 +54,6 @@ pub struct Crossing {
 /// The door as it was last seen.
 #[derive(Clone, Default)]
 struct Door {
-    look: Look,
     image: Option<Arc<RenderImage>>,
     size: Size<Pixels>,
 }
@@ -63,7 +62,6 @@ impl Crossing {
     /// `None` when the user wants no motion.
     pub fn begin(art: Option<&Entity<Art>>, cx: &App) -> Option<Self> {
         let door = art.map(|art| art.read(cx)).map(|art| Door {
-            look: art.look,
             image: art.image.clone(),
             size: art.size,
         });
@@ -95,10 +93,7 @@ impl Crossing {
                     door,
                     corners,
                 };
-                match view.door.look {
-                    Look::Glass => view.light(t, window),
-                    Look::Cipher => view.text(t, window, cx),
-                }
+                view.text(t, window, cx);
             },
         )
         .absolute()
@@ -140,34 +135,6 @@ impl View {
         {
             let whole = Bounds::new(self.art.origin, self.door.size);
             let _ = window.paint_image(art, whole, radii, image.clone(), 0, false);
-        }
-    }
-
-    /// Glass: the light at the edge crosses the window and takes the door along.
-    fn light(&self, t: f32, window: &mut Window) {
-        let area = self.area;
-        let gone = t * t * (3. - 2. * t);
-        let trail = area.size.width * 0.30;
-        let front = area.right() - (area.size.width + trail) * gone;
-        let rest = Bounds::from_corners(area.origin, point(front, area.bottom()));
-        self.still(rest, window);
-        let pale = |much: f32| color(0xD9D2E2).opacity(much * (1. - gone * 0.6));
-        for (from, to, a, b) in [
-            (front - trail * 0.25, front, 0., 0.55),
-            (front, front + trail, 0.55, 0.),
-        ] {
-            let band = Bounds::from_corners(point(from, area.top()), point(to, area.bottom()));
-            let seen = band.intersect(&area);
-            if seen.size.width > px(0.) {
-                // The stops stay with the band where the window cuts it off.
-                let at = |x: Pixels| a + (b - a) * ((x - from) / (to - from));
-                let fade = linear_gradient(
-                    90.,
-                    linear_color_stop(pale(at(seen.left())), 0.),
-                    linear_color_stop(pale(at(seen.right())), 1.),
-                );
-                window.paint_quad(fill(seen, fade));
-            }
         }
     }
 

@@ -1,11 +1,11 @@
 //! The door: unlocking, first run and a removed computer. The window has two
-//! halves there, the form on the left and on the right the logo, drawn in code
-//! in one of two looks. It moves while somebody is there and answers the
+//! halves there, the form on the left and on the right the logo in
+//! scrambled text. It moves while somebody is there and answers the
 //! pointer, typing and a wrong password. Left alone it comes to rest and costs
 //! nothing.
 
+mod cipher;
 mod logo;
-mod looks;
 mod pixels;
 mod wave;
 
@@ -18,7 +18,7 @@ use gpui::*;
 pub use self::logo::mark;
 pub use self::wave::Crossing;
 
-use self::looks::{Look, Looks, Moment};
+use self::cipher::{Cipher, Moment, TRAIL};
 use crate::theme::{self, color};
 use crate::ui;
 
@@ -31,15 +31,10 @@ const PATIENCE: Duration = Duration::from_secs(40);
 #[derive(Default)]
 struct Sky {
     /// `None` until they have been computed.
-    looks: Option<Arc<Looks>>,
+    cipher: Option<Arc<Cipher>>,
     stencils: Option<wave::Stencils>,
 }
 impl Global for Sky {}
-
-/// The look in use. Debug builds can change it at the door.
-#[derive(Default)]
-struct Chosen(Look);
-impl Global for Chosen {}
 
 /// What happened at the form since the last frame.
 #[derive(Default)]
@@ -62,12 +57,11 @@ pub fn shake(cx: &mut App) {
 /// Computes in the background, once, what every frame looks up.
 pub fn prepare(cx: &mut App) {
     cx.set_global(Sky::default());
-    cx.set_global(Chosen::default());
     let renderer = cx.svg_renderer();
     let made = cx.background_spawn(async move {
-        let looks = Some(Arc::new(Looks::new(&logo::BOLT)));
+        let cipher = Some(Arc::new(Cipher::new(&logo::BOLT)));
         let stencils = wave::stencils(&renderer);
-        Sky { looks, stencils }
+        Sky { cipher, stencils }
     });
     cx.spawn(async move |cx| {
         let sky = made.await;
@@ -85,12 +79,11 @@ pub fn split(window: &Window) -> Option<Pixels> {
 /// The art's half. Shown by [`beside`].
 pub struct Art {
     image: Option<Arc<RenderImage>>,
-    look: Look,
     /// The size of `image`, a little more than the area it is for.
     size: Size<Pixels>,
     /// Pixels across and down, and the scale: wanted, and last drawn.
     room: ((usize, usize), f32),
-    drawn: (((usize, usize), f32), Look),
+    drawn: ((usize, usize), f32),
     now: Moment,
     /// What `now.charge` moves towards.
     typed: f32,
@@ -99,8 +92,8 @@ pub struct Art {
     last: Instant,
     /// When a key or the pointer was last seen, and where the pointer was.
     stirred: Instant,
-    pointer: Option<Instant>,
-    aim: (f32, f32),
+    /// Where the pointer was over the art, the latest place last.
+    trail: Vec<((f32, f32), Instant)>,
     _frames: Task<()>,
 }
 
@@ -112,10 +105,10 @@ impl Art {
                 let rest = if job.is_some() { FRAME } else { REST };
                 let began = Instant::now();
                 if let Some(job) = job
-                    && let Some((image, size, look)) = cx.background_spawn(job).await
+                    && let Some((image, size)) = cx.background_spawn(job).await
                 {
                     let shown = this.update_in(cx, |this, window, cx| {
-                        (this.size, this.look) = (size, look);
+                        this.size = size;
                         if let Some(old) = this.image.replace(image) {
                             let _ = window.drop_image(old);
                         }
@@ -132,23 +125,20 @@ impl Art {
         let now = Instant::now();
         Self {
             image: None,
-            look: Look::default(),
             size: Size::default(),
             room: ((0, 0), 1.),
-            drawn: (((0, 0), 1.), Look::default()),
+            drawn: ((0, 0), 1.),
             now: Moment {
                 time: 0.,
                 charge: 0.,
                 refused: 0.,
-                pointer: (0.5, 0.5),
-                near: 0.,
+                trail: [(0., 0., 0.); TRAIL],
             },
             typed: 0.,
             pace: 1.,
             last: now,
             stirred: now,
-            pointer: None,
-            aim: (0.5, 0.5),
+            trail: Vec::new(),
             _frames: frames,
         }
     }
@@ -159,10 +149,9 @@ impl Art {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<
-        impl Future<Output = Option<(Arc<RenderImage>, Size<Pixels>, Look)>> + Send + 'static + use<>,
+        impl Future<Output = Option<(Arc<RenderImage>, Size<Pixels>)>> + Send + 'static + use<>,
     > {
-        let looks = cx.global::<Sky>().looks.clone()?;
-        let look = cx.global::<Chosen>().0;
+        let cipher = cx.global::<Sky>().cipher.clone()?;
         let weather = std::mem::take(cx.default_global::<Weather>());
         let real = self.last.elapsed().as_secs_f32().min(0.1);
         self.last = Instant::now();
@@ -173,7 +162,8 @@ impl Art {
         if cx.reduce_motion() {
             // One still picture.
             (self.pace, self.now.time) = (0., 20.);
-            (self.now.charge, self.now.refused, self.now.near) = (0., 0., 0.);
+            (self.now.charge, self.now.refused) = (0., 0.);
+            self.now.trail = [(0., 0., 0.); TRAIL];
         } else {
             let watched = window.is_window_active() && self.stirred.elapsed() < PATIENCE;
             let target = if watched { 1. } else { 0. };
@@ -183,26 +173,21 @@ impl Art {
             }
         }
         let resting = self.pace == 0.;
-        let wanted = (self.room, look);
-        if self.room.0.0 == 0 || (resting && wanted == self.drawn) {
+        if self.room.0.0 == 0 || (resting && self.room == self.drawn) {
             return None;
         }
         if !resting {
             self.advance(real, &weather);
         }
-        self.drawn = wanted;
+        self.drawn = self.room;
 
         let ((room, scale), now) = (self.room, self.now);
         let renderer = cx.svg_renderer();
         Some(async move {
-            let (file, (w, h)) = looks.picture(look, room, scale, now);
+            let ((w, h), file) = (room, cipher.picture(room, scale, now));
             let image = Image::from_bytes(ImageFormat::Bmp, file);
             let image = image.to_image_data(renderer).ok()?;
-            Some((
-                image,
-                size(px(w as f32 / scale), px(h as f32 / scale)),
-                look,
-            ))
+            Some((image, size(px(w as f32 / scale), px(h as f32 / scale))))
         })
     }
 
@@ -220,20 +205,48 @@ impl Art {
             (now.refused, *typed) = (1., 0.);
         }
         now.charge += (*typed - now.charge) * (real * 8.).min(1.);
-        let here = matches!(self.pointer, Some(seen) if seen.elapsed() < Duration::from_secs(4));
-        let part = (real * 4.).min(1.);
-        now.near += (if here { 1. } else { 0. } - now.near) * part;
-        now.pointer.0 += (self.aim.0 - now.pointer.0) * part;
-        now.pointer.1 += (self.aim.1 - now.pointer.1) * part;
+
+        // Text the pointer has left is readable for a moment longer. Where it
+        // stands it stays so, until it has not moved for a while.
+        let last = self.trail.len().saturating_sub(1);
+        let mut nth = 0;
+        now.trail = [(0., 0., 0.); TRAIL];
+        self.trail.retain(|(at, seen)| {
+            let held = if nth == last { 8. } else { 0. };
+            let much = 1. - (seen.elapsed().as_secs_f32() - held).max(0.) / 0.9;
+            if much > 0. {
+                now.trail[nth.min(TRAIL - 1)] = (at.0, at.1, much);
+            }
+            nth += 1;
+            much > 0.
+        });
     }
 
     fn moved(&mut self, area: Bounds<Pixels>, to: Point<Pixels>) {
-        self.aim = (
+        self.stirred = Instant::now();
+        if !area.contains(&to) {
+            // Off the art: the last place fades like the others.
+            if let Some(last) = self.trail.last_mut() {
+                last.1 = last.1.min(self.stirred - Duration::from_secs(8));
+            }
+            return;
+        }
+        let at = (
             (to.x - area.left()) / area.size.width,
             (to.y - area.top()) / area.size.height,
         );
-        self.stirred = Instant::now();
-        self.pointer = Some(self.stirred);
+        // Places close together are one.
+        match self.trail.last_mut() {
+            Some(last) if (last.0.0 - at.0).hypot(last.0.1 - at.1) < 0.04 => {
+                *last = (at, self.stirred);
+            }
+            _ => {
+                if self.trail.len() == TRAIL {
+                    self.trail.remove(0);
+                }
+                self.trail.push((at, self.stirred));
+            }
+        }
     }
 }
 
@@ -285,7 +298,6 @@ pub fn door(
     bar: ui::TitleBar,
     form: impl IntoElement,
     window: &Window,
-    cx: &App,
 ) -> Div {
     let left = split(window);
     let name = div()
@@ -322,30 +334,6 @@ pub fn door(
                     None => d.w_full(),
                 })
                 .text_color(color(theme::TEXT))
-                .child(div().flex().flex_col().flex_1().min_h_0().child(form))
-                .children(left.and_then(|_| chooser(cx))),
+                .child(div().flex().flex_col().flex_1().min_h_0().child(form)),
         )
-}
-
-/// The two looks to choose from, in debug builds only.
-fn chooser(cx: &App) -> Option<impl IntoElement + use<>> {
-    let chosen = cx.global::<Chosen>().0;
-    let one = |id: &'static str, name: &'static str, look: Look| {
-        ui::button(id, name)
-            .map(|b| if chosen == look { b } else { b.ghost() })
-            .on_click(move |_, window, cx| {
-                cx.set_global(Chosen(look));
-                window.refresh();
-            })
-    };
-    cfg!(debug_assertions).then(|| {
-        div()
-            .flex()
-            .flex_none()
-            .justify_center()
-            .gap_2()
-            .pb(theme::at(20.))
-            .child(one("look-a", "A  Glass", Look::Glass))
-            .child(one("look-b", "B  Encrypted text", Look::Cipher))
-    })
 }
