@@ -7,7 +7,6 @@
 mod cipher;
 mod logo;
 mod pixels;
-mod wave;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -16,7 +15,6 @@ use gpui::prelude::FluentBuilder as _;
 use gpui::*;
 
 pub use self::logo::mark;
-pub use self::wave::Crossing;
 
 use self::cipher::{Cipher, Moment};
 use crate::theme::{self, color};
@@ -33,7 +31,6 @@ const PATIENCE: Duration = Duration::from_secs(40);
 struct Sky {
     /// `None` until they have been computed.
     cipher: Option<Arc<Cipher>>,
-    stencils: Option<wave::Stencils>,
 }
 impl Global for Sky {}
 
@@ -58,11 +55,9 @@ pub fn shake(cx: &mut App) {
 /// Computes in the background, once, what every frame looks up.
 pub fn prepare(cx: &mut App) {
     cx.set_global(Sky::default());
-    let renderer = cx.svg_renderer();
     let made = cx.background_spawn(async move {
         let cipher = Some(Arc::new(Cipher::new(&logo::BOLT)));
-        let stencils = wave::stencils(&renderer);
-        Sky { cipher, stencils }
+        Sky { cipher }
     });
     cx.spawn(async move |cx| {
         let sky = made.await;

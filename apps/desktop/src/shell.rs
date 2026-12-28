@@ -11,7 +11,7 @@ use voult_proto::app::{Request, VaultState};
 use crate::daemon::{self, Link};
 use crate::prompts::{Prompt, PromptView};
 use crate::removed::RemovedView;
-use crate::scene::{self, Art, Crossing};
+use crate::scene::{self, Art};
 use crate::settings::Section;
 use crate::setup::Setup;
 use crate::ui::{self, DialogFocus};
@@ -100,8 +100,6 @@ pub struct MainWindow {
     closing: Option<DialogFocus>,
     /// The storm beside the form, while there is a door.
     art: Option<Entity<Art>>,
-    /// The wave from the door into the vault, while it runs.
-    crossing: Option<Crossing>,
     _subs: [Subscription; 3],
     /// Watches the setup steps while they are the content.
     _setup: Option<Subscription>,
@@ -133,7 +131,6 @@ impl MainWindow {
             prompt: None,
             closing: None,
             art: None,
-            crossing: None,
             _subs: [sub, asked, front],
             _setup: None,
         };
@@ -166,11 +163,6 @@ impl MainWindow {
                 window.blur(cx);
                 let _ = window.focused_input(cx);
             }
-            // Only from the door into the vault. Anything else is just there.
-            let at_the_door = matches!(self.content, Content::Unlock(_) | Content::Setup(_));
-            self.crossing = Some(state)
-                .filter(|s| at_the_door && *s == Some(VaultState::Unlocked))
-                .and_then(|_| Crossing::begin(self.art.as_ref(), cx));
             self.content = match state {
                 None => Content::Waiting,
                 Some(VaultState::None) => {
@@ -295,10 +287,6 @@ impl Render for MainWindow {
         // The frame first: it starts the count of this frame's static texts.
         let frame = ui::frame(window, cx);
         let body = self.standalone(cx);
-        let crossing = self.crossing.as_ref().and_then(|c| c.layer(window, cx));
-        if crossing.is_none() {
-            self.crossing = None;
-        }
         let outside = !matches!(self.content, Content::Shell(_));
         frame
             // The shell has its own title bar.
@@ -309,6 +297,5 @@ impl Render for MainWindow {
             // Above the dialogs of the screens, which are deferred too.
             .children(self.prompt.clone())
             .children(self.discard_dialog(cx))
-            .children(crossing)
     }
 }
