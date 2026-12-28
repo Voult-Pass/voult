@@ -1,6 +1,6 @@
 //! The door: unlocking, first run and a removed computer. The window has two
 //! halves there, the form on the left and on the right the logo, drawn in code
-//! in one of three looks. It moves while somebody is there and answers the
+//! in one of two looks. It moves while somebody is there and answers the
 //! pointer, typing and a wrong password. Left alone it comes to rest and costs
 //! nothing.
 
@@ -327,7 +327,7 @@ pub fn door(
         )
 }
 
-/// The three looks to choose from, in debug builds only.
+/// The two looks to choose from, in debug builds only.
 fn chooser(cx: &App) -> Option<impl IntoElement + use<>> {
     let chosen = cx.global::<Chosen>().0;
     let one = |id: &'static str, name: &'static str, look: Look| {
@@ -347,6 +347,5 @@ fn chooser(cx: &App) -> Option<impl IntoElement + use<>> {
             .pb(theme::at(20.))
             .child(one("look-a", "A  Glass", Look::Glass))
             .child(one("look-b", "B  Encrypted text", Look::Cipher))
-            .child(one("look-c", "C  Security print", Look::Print))
     })
 }

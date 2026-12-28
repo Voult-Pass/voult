@@ -55,15 +55,42 @@ pub fn picture(dots: &[u8], columns: usize, cell: usize, palette: &[[u8; 3]]) ->
     out
 }
 
-/// `across` x `down` dots in one colour: those for which `on` says so, and
-/// nothing in between.
+/// A picture with a colour for every pixel.
+pub fn colours(pixels: &[[u8; 3]], width: usize) -> Vec<u8> {
+    let height = pixels.len() / width;
+    let row_size = (width * 3).next_multiple_of(4);
+    let data_at = 14 + 40;
+    let mut out = header(data_at + row_size * height, data_at);
+    for v in [
+        40,
+        width as u32,
+        height as u32,
+        1 | 24 << 16,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+    ] {
+        out.extend(v.to_le_bytes());
+    }
+    let mut line = vec![0; row_size];
+    for row in pixels.chunks_exact(width).rev() {
+        for ([r, g, b], at) in row.iter().zip(line.chunks_exact_mut(3)) {
+            at.copy_from_slice(&[*b, *g, *r]);
+        }
+        out.extend_from_slice(&line);
+    }
+    out
+}
+
+/// One colour, as strong at every pixel as `ink` says.
 pub fn stencil(
-    (across, down): (usize, usize),
-    cell: usize,
+    (width, height): (usize, usize),
     [r, g, b]: [u8; 3],
-    on: impl Fn(usize, usize) -> bool,
+    ink: impl Fn(usize, usize) -> u8,
 ) -> Vec<u8> {
-    let (width, height) = (across * cell, down * cell);
     let data_at = 14 + 108;
     let mut out = header(data_at + width * height * 4, data_at);
     let masks = [0x00FF_0000, 0x0000_FF00, 0x0000_00FF, 0xFF00_0000];
@@ -87,7 +114,7 @@ pub fn stencil(
     out.extend([0; 48]);
     for y in (0..height).rev() {
         for x in 0..width {
-            let alpha = if on(x / cell, y / cell) { 255 } else { 0 };
+            let alpha = ink(x, y);
             out.extend([b, g, r, alpha]);
         }
     }

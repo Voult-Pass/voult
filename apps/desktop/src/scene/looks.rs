@@ -1,10 +1,7 @@
-//! The three pictures the door can have, to choose from: the logo as dark
-//! glass, in scrambled text, and in the fine lines of a banknote.
+//! The two pictures the door can have, to choose from: the logo as dark
+//! glass, and in scrambled text.
 //!
 //! Pure: a moment in, the bytes of a picture out.
-
-use std::f32::consts::TAU;
-use std::sync::Mutex;
 
 use super::pixels::{self, order};
 
@@ -13,7 +10,6 @@ pub enum Look {
     #[default]
     Glass,
     Cipher,
-    Print,
 }
 
 /// What is going on at the door.
@@ -37,21 +33,9 @@ const REACH: f32 = 1.3;
 /// How high the bolt is in its tile.
 const TALL: f32 = 0.734;
 
-/// What a pixel of the line work needs, worked out once for a size.
-struct Line {
-    phase: f32,
-    sway: f32,
-    /// 0 to 15: how plum and strong the line is there.
-    fade: u8,
-    /// 0 to 15: how much of the pixel is the logo.
-    logo: u8,
-}
-
 pub struct Looks {
     /// How far a place is from the outline of the logo; less than 0 inside.
     field: Vec<f32>,
-    lines: Mutex<(usize, usize, Vec<Line>)>,
-    wave: Vec<f32>,
 }
 
 fn hash(x: u32, y: u32) -> u32 {
@@ -80,10 +64,6 @@ fn distance(outline: &[(f32, f32)], p: (f32, f32)) -> f32 {
     if inside { -near.sqrt() } else { near.sqrt() }
 }
 
-fn blend(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
-    std::array::from_fn(|i| (f32::from(a[i]) + (f32::from(b[i]) - f32::from(a[i])) * t) as u8)
-}
-
 const NIGHT: [u8; 3] = [0x0A, 0x0A, 0x0C];
 const WHITE: [u8; 3] = [0xF2, 0xF4, 0xF7];
 
@@ -96,18 +76,37 @@ const GLASS: [[u8; 3]; 6] = [
     WHITE,
 ];
 
-/// The sixteen characters, 4 x 6 dots each, one row to four bits.
-const GLYPHS: [u32; 16] = [
-    0x699996, 0x262227, 0x69124F, 0xE1611E, 0x1359F1, 0xF8E11E, 0x68E996, 0xF12244, 0x696996,
-    0x699716, 0x061797, 0x88E99E, 0x069896, 0x117997, 0x069F86, 0x34E444,
-];
-/// The place of a character, in dots.
-pub const ACROSS: usize = 5;
-pub const DOWN: usize = 8;
+/// How much of each pixel the characters 0 to f cover, one after the other, in
+/// every size of `SIZES`. Made from DejaVu Sans Mono, 13 pixels high at the
+/// usual scale, so that they look the same whatever fonts are installed.
+const GLYPHS: &[u8] = include_bytes!("../../assets/hex.bin");
+/// The place of a character in pixels, for scales of 1 to 2 by quarters, and 3.
+const SIZES: [(usize, usize); 6] = [(10, 16), (13, 20), (15, 24), (18, 28), (20, 32), (30, 48)];
 
-/// Whether dot `x`, `y` of the place of a character is lit.
-pub fn glyph(which: u32, x: usize, y: usize) -> bool {
-    x < 4 && (1..7).contains(&y) && GLYPHS[which as usize % 16] >> ((6 - y) * 4 + 3 - x) & 1 == 1
+/// The characters in one size.
+#[derive(Clone, Copy)]
+pub struct Type {
+    pub across: usize,
+    pub down: usize,
+    at: usize,
+}
+
+impl Type {
+    pub fn for_scale(scale: f32) -> Self {
+        let nth = match scale {
+            2.5.. => 5,
+            _ => ((scale - 1.) * 4.).round().clamp(0., 4.) as usize,
+        };
+        let (across, down) = SIZES[nth];
+        let at = SIZES[..nth].iter().map(|(w, h)| w * h * 16).sum();
+        Self { across, down, at }
+    }
+
+    /// The pixels of row `y` of a character.
+    pub fn row(&self, which: u32, y: usize) -> &'static [u8] {
+        let from = self.at + (which as usize % 16 * self.down + y) * self.across;
+        &GLYPHS[from..from + self.across]
+    }
 }
 
 impl Looks {
@@ -116,12 +115,7 @@ impl Looks {
         let field = (0..FIELD * FIELD)
             .map(|i| distance(outline, (place(i % FIELD), place(i / FIELD))))
             .collect();
-        let wave = (0..1024).map(|i| (i as f32 / 1024. * TAU).cos()).collect();
-        Self {
-            field,
-            lines: Mutex::new((0, 0, Vec::new())),
-            wave,
-        }
+        Self { field }
     }
 
     /// How far a place on the tile is from the logo.
@@ -149,22 +143,17 @@ impl Looks {
         scale: f32,
         now: Moment,
     ) -> (Vec<u8>, (usize, usize)) {
+        if look == Look::Cipher {
+            return (self.cipher(w, h, scale, now), (w, h));
+        }
         // A dot in pixels, larger where there would be too many of them.
-        let (dot, most) = match look {
-            Look::Print => (1., 800_000),
-            _ => ((2. * scale).round().max(1.), 260_000),
-        };
-        let mut cell = dot as usize;
-        while (w / cell) * (h / cell) > most {
+        let mut cell = (2. * scale).round().max(1.) as usize;
+        while (w / cell) * (h / cell) > 260_000 {
             cell += 1;
         }
         let (columns, rows) = (w.div_ceil(cell).max(1), h.div_ceil(cell).max(1));
-        let (dots, palette) = match look {
-            Look::Glass => (self.glass(columns, rows, now), GLASS.to_vec()),
-            Look::Cipher => self.cipher(columns, rows, now),
-            Look::Print => self.print(columns, rows, now),
-        };
-        let file = pixels::picture(&dots, columns, cell, &palette);
+        let dots = self.glass(columns, rows, now);
+        let file = pixels::picture(&dots, columns, cell, &GLASS);
         (file, (columns * cell, rows * cell))
     }
 
@@ -227,106 +216,53 @@ impl Looks {
 
     /// Scrambled text that never stops changing; the logo is where it is lit.
     /// The characters are made up here and stand for nothing.
-    fn cipher(&self, columns: usize, rows: usize, now: Moment) -> (Vec<u8>, Vec<[u8; 3]>) {
-        const STEPS: usize = 24;
-        let shades = |to: [u8; 3]| (0..STEPS).map(move |i| blend(NIGHT, to, i as f32 / 23.));
-        let palette = shades([0xA8, 0x86, 0xA4])
-            .chain(shades([0xF6, 0xEC, 0xF6]))
-            .collect();
-        let (w, h) = (columns as f32, rows as f32);
-        let side = Self::side(columns, rows, 0.62);
-        let mut dots = vec![0u8; columns * rows];
-        for j in 0..rows.div_ceil(DOWN) {
-            for i in 0..columns.div_ceil(ACROSS) {
+    fn cipher(&self, width: usize, height: usize, scale: f32, now: Moment) -> Vec<u8> {
+        const LIT: [f32; 3] = [242., 226., 240.];
+        const DIM: [f32; 3] = [150., 120., 150.];
+        const GROUND: [f32; 3] = [9., 9., 11.];
+        let font = Type::for_scale(scale);
+        let (w, h) = (width as f32, height as f32);
+        let side = Self::side(width, height, 0.60);
+        let mut colours = vec![GROUND.map(|c| c as u8); width * height];
+        for j in 0..height.div_ceil(font.down) {
+            for i in 0..width.div_ceil(font.across) {
+                let (left, top) = (i * font.across, j * font.down);
                 let seed = hash(i as u32 + 1, j as u32 + 1);
-                let middle = ((i * ACROSS) as f32 + 2., (j * DOWN) as f32 + 4.);
-                let p = (
-                    (middle.0 - w / 2.) / side + 0.5,
-                    (middle.1 - h / 2.) / side + 0.5,
+                let (x, y) = (
+                    left as f32 + font.across as f32 / 2.,
+                    top as f32 + font.down as f32 / 2.,
                 );
-                let d = self.off(p);
-                // Each at its own pace.
-                let pace = 0.25 + 1.1 * part(seed >> 3);
+                let d = self.off(((x - w / 2.) / side + 0.5, (y - h / 2.) / side + 0.5));
+                // Each at its own pace; its brightness stays.
+                let pace = 0.20 + 0.9 * part(seed >> 3);
                 let beat = now.time * pace + part(seed) + now.charge * 1.5 + now.refused * 9.;
-                let which = hash(seed, beat as u32);
-                // Just changed: a little brighter.
-                let fresh = (1. - beat.fract() * 4.).max(0.);
-                let far =
-                    (middle.0 / w - now.pointer.0).hypot((middle.1 / h - now.pointer.1) * h / w);
-                let touch = now.near * (-far * far * 45.).exp();
-                let grain = part(which >> 5);
-                let (light, base) = if d < 0. {
-                    let much = 0.55 + 0.30 * grain + 0.25 * fresh + 0.2 * now.charge;
-                    (much * (1. - 0.7 * now.refused), STEPS)
+                let which = hash(seed, beat as u32) >> 7;
+                let grain = part(seed >> 9);
+                let (light, colour) = if d < 0. {
+                    let much = 0.62 + 0.38 * grain + 0.15 * now.charge;
+                    (much.min(1.) * (1. - 0.75 * now.refused), LIT)
                 } else {
-                    let much = 0.09 + 0.09 * grain + 0.30 * (-d * 14.).exp();
-                    (much + 0.14 * fresh + 0.40 * touch, 0)
+                    let far = (x / w - now.pointer.0).hypot((y / h - now.pointer.1) * h / w);
+                    let touch = 0.18 * now.near * (-far * far * 45.).exp();
+                    (0.10 + 0.10 * grain + 0.32 * (-d * 14.).exp() + touch, DIM)
                 };
-                let tone = base + (light.clamp(0., 1.) * 23.) as usize;
-                for y in 0..DOWN.min(rows - j * DOWN) {
-                    for x in 0..ACROSS.min(columns - i * ACROSS) {
-                        if glyph(which, x, y) {
-                            dots[(j * DOWN + y) * columns + i * ACROSS + x] = tone as u8;
+                // Quiet behind the window's buttons.
+                let (in_x, in_y) = ((w - x) / scale, y / scale);
+                let clear = ((in_x - 130.) / 60.).max((in_y - 44.) / 30.).clamp(0., 1.);
+                for y in 0..font.down.min(height - top) {
+                    let line = &mut colours[(top + y) * width + left..];
+                    let wide = font.across.min(width - left);
+                    for (pixel, ink) in line[..wide].iter_mut().zip(font.row(which, y)) {
+                        if *ink > 0 {
+                            let ink = f32::from(*ink) / 255. * clear;
+                            *pixel = std::array::from_fn(|c| {
+                                (GROUND[c] + (colour[c] * light - GROUND[c]) * ink) as u8
+                            });
                         }
                     }
                 }
             }
         }
-        (dots, palette)
-    }
-
-    /// Two sets of fine lines that cross, as on a banknote, around the logo.
-    fn print(&self, columns: usize, rows: usize, now: Moment) -> (Vec<u8>, Vec<[u8; 3]>) {
-        // 16 strengths of 15 shades of the line, then 16 of the logo's edge.
-        let palette = (0..240)
-            .map(|i| {
-                let (fade, shade) = ((i / 15) as f32 / 15., (i % 15) as f32 / 14.);
-                let line = blend([0x4C, 0x4A, 0x55], [0xAE, 0x66, 0x9E], fade);
-                blend(NIGHT, line, shade * (0.30 + 0.70 * fade))
-            })
-            .chain((0..16).map(|i| blend(NIGHT, WHITE, i as f32 / 15.)))
-            .collect();
-        let mut lines = self.lines.lock().unwrap_or_else(|e| e.into_inner());
-        if (lines.0, lines.1) != (columns, rows) {
-            *lines = (columns, rows, self.lines(columns, rows));
-        }
-        let wave = |phase: f32| self.wave[(phase * (1024. / TAU)) as i32 as usize & 1023];
-        // Typing draws the lines in; a wrong password pulls them straight.
-        let flow = now.time * 0.45 - now.charge * 3.;
-        let sway = (1. + 0.25 * (now.time * 0.4).sin()) * (1. - now.refused);
-        let dots = lines.2.iter().map(|line| {
-            if line.logo > 0 {
-                return 240 + line.logo;
-            }
-            let a = wave(line.phase - flow + line.sway * sway + 1e4 * TAU);
-            let b = wave(line.phase - flow - line.sway * sway + 1e4 * TAU);
-            let ink = ((a.max(b) - 0.80) / 0.17).clamp(0., 1.);
-            line.fade * 15 + (ink * 14.) as u8
-        });
-        (dots.collect(), palette)
-    }
-
-    fn lines(&self, columns: usize, rows: usize) -> Vec<Line> {
-        let (w, h) = (columns as f32, rows as f32);
-        let side = Self::side(columns, rows, 0.46).min(w * 0.95);
-        (0..columns * rows)
-            .map(|i| {
-                let (x, y) = ((i % columns) as f32 + 0.5, (i / columns) as f32 + 0.5);
-                let (px, py) = ((x - w / 2.) / side, (y - h / 2.) / side);
-                let d = self.off((px + 0.5, py + 0.5));
-                // The outline of the logo near it, circles far from it.
-                let round = (d / 0.6).clamp(0., 1.);
-                let e = d * (1. - round) + (px.hypot(py) - 0.18) * round;
-                // A clear margin around the logo.
-                let start = ((d - 0.018) * 60.).clamp(0., 1.);
-                let fade = (-d.max(0.) * 2.6).exp() * start;
-                Line {
-                    phase: e * TAU * 25.,
-                    sway: 2.1 * (py.atan2(px) * 9.).sin() * (d * 4.).clamp(0., 1.),
-                    fade: (fade * 15.) as u8,
-                    logo: ((0.5 - d * side).clamp(0., 1.) * 15.) as u8,
-                }
-            })
-            .collect()
+        pixels::colours(&colours, width)
     }
 }

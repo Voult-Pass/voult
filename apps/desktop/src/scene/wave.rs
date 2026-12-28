@@ -1,13 +1,12 @@
 //! From the door into the vault, in the manner of the look the door had: a
-//! light that crosses the window, text that falls away, lines that open. The
-//! vault lies under it from the first frame and can already be used.
+//! light that crosses the window, or text that falls away. The vault lies under it from the first frame and can already be used.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::*;
 
-use super::looks::{ACROSS, DOWN, Look, glyph};
+use super::looks::{Look, Type};
 use super::pixels::{self, order};
 use super::{Art, Sky, split};
 use crate::theme::{self, color};
@@ -26,20 +25,21 @@ const TEXTS: usize = 8;
 pub type Stencils = Vec<Arc<RenderImage>>;
 
 pub fn stencils(renderer: &SvgRenderer) -> Option<Stencils> {
+    // Twice the usual size, which is sharp enough for its half second.
+    let font = Type::for_scale(2.);
     (0..TEXTS * LEVELS)
         .map(|i| {
             let (text, level) = (i / LEVELS, i % LEVELS + 1);
-            let on = |x: usize, y: usize| {
-                let nth = y / DOWN * SQUARE.0 + x / ACROSS;
-                (nth * 5 + text) % LEVELS < level
-                    && glyph(
-                        (nth * 7 + level * 3 + text * 11 + text * nth) as u32,
-                        x % ACROSS,
-                        y % DOWN,
-                    )
+            let ink = |x: usize, y: usize| {
+                let nth = y / font.down * SQUARE.0 + x / font.across;
+                if (nth * 5 + text) % LEVELS >= level {
+                    return 0;
+                }
+                let which = nth * 7 + level * 3 + text * 11 + text * nth;
+                font.row(which as u32, y % font.down)[x % font.across]
             };
-            let dots = (SQUARE.0 * ACROSS, SQUARE.1 * DOWN);
-            let file = pixels::stencil(dots, 4, [0x9C, 0x88, 0x9A], on);
+            let size = (SQUARE.0 * font.across, SQUARE.1 * font.down);
+            let file = pixels::stencil(size, [0xB4, 0xA2, 0xB2], ink);
             let image = Image::from_bytes(ImageFormat::Bmp, file);
             image.to_image_data(renderer.clone()).ok()
         })
@@ -98,7 +98,6 @@ impl Crossing {
                 match view.door.look {
                     Look::Glass => view.light(t, window),
                     Look::Cipher => view.text(t, window, cx),
-                    Look::Print => view.lines(t, window),
                 }
             },
         )
@@ -207,54 +206,6 @@ impl View {
                 let _ = window.paint_image(seen, square, Corners::default(), image, 0, false);
             }
         }
-    }
-
-    /// Lines: the innermost opens until the vault fills the window.
-    fn lines(&self, t: f32, window: &mut Window) {
-        let (area, from) = (self.area, self.middle());
-        let radius = t.powf(1.5) * (self.longest() + 60.);
-        // Outside the circle, in thin rows: to its left and to its right.
-        let row = px(2.);
-        let mut top = area.top();
-        while top < area.bottom() {
-            let low = (top + row).min(area.bottom());
-            let off = f32::from((top + low) / 2. - from.y);
-            if off.abs() >= radius {
-                self.still(
-                    Bounds::from_corners(point(area.left(), top), point(area.right(), low)),
-                    window,
-                );
-            } else {
-                let half = px((radius * radius - off * off).sqrt());
-                self.still(
-                    Bounds::from_corners(point(area.left(), top), point(from.x - half, low)),
-                    window,
-                );
-                self.still(
-                    Bounds::from_corners(point(from.x + half, top), point(area.right(), low)),
-                    window,
-                );
-            }
-            top = low;
-        }
-        // Lines run ahead of the opening and trail behind it.
-        window.with_content_mask(Some(ContentMask { bounds: area }), |window| {
-            for i in -5..=4 {
-                let r = px(radius + i as f32 * (9. + 16. * t));
-                if r > px(2.) {
-                    let much = (1. - (i as f32).abs() / 6.) * (1. - t * t);
-                    let ring = Bounds::centered_at(from, size(r * 2., r * 2.));
-                    window.paint_quad(quad(
-                        ring,
-                        r,
-                        transparent_black(),
-                        px(if i == 0 { 2. } else { 1.2 }),
-                        color(0xDFA3CB).opacity(much),
-                        BorderStyle::Solid,
-                    ));
-                }
-            }
-        });
     }
 
     fn middle(&self) -> Point<Pixels> {
