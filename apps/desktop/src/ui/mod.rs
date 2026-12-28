@@ -53,11 +53,11 @@ mod widgets;
 
 pub use button::{Button, button, focus_ring, icon_button};
 pub use dialog::{Dialog, DialogFocus, SCRIM, dialog, dialog_open};
-pub use frame::{corners, frame, title_bar};
+pub use frame::{TitleBar, corners, frame, title_bar};
 pub use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 pub use icons::{Assets, icon};
 pub use motion::{SETTLE, glide};
-pub use scroll::column;
+pub use scroll::{Column, column};
 pub use secret::{SecretEvent, SecretField};
 pub use slider::{Stop, slider};
 pub use switch::{checkbox, switch};

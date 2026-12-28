@@ -288,7 +288,7 @@ pub struct PasswordPair {
     pub context: Vec<String>,
     /// The names of the two fields, to make them again at another height.
     labels: [&'static str; 2],
-    /// On the sky, where quiet text and empty bars have to be lighter.
+    /// At the door, where empty bars have to be lighter.
     door: bool,
     _subs: [Subscription; 2],
 }
@@ -416,7 +416,7 @@ impl Render for PasswordPair {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let chars = self.first.read(cx).chars();
         let (quiet, empty) = match self.door {
-            true => (theme::MUTED_ON_SKY, color(theme::TEXT_OFF).opacity(0.6)),
+            true => (theme::MUTED, color(theme::TEXT_OFF).opacity(0.6)),
             false => (theme::MUTED, color(theme::HAIRLINE)),
         };
         let (filled, words, tone) = match self.score {

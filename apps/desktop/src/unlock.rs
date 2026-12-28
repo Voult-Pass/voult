@@ -10,10 +10,11 @@ use voult_proto::{Code, Error};
 use zeroize::Zeroizing;
 
 use crate::daemon;
+use crate::scene;
 use crate::settings::common::{Opened, PairEvent, PasswordPair};
 use crate::settings::files::{just_asked, pick_file};
 use crate::settings::remove::RemoveHere;
-use crate::setup::{apart, back_button, centred, hugging, near, page, says};
+use crate::setup::{apart, back_button, centre, centred, near, page, says};
 use crate::ui::{self, SecretEvent, SecretField, keys::Back};
 
 /// A recovery file is under 2 KiB; re-saved by other software, still small.
@@ -55,6 +56,7 @@ impl UnlockForm {
         let subs = vec![
             cx.subscribe(&password, |this: &mut Self, _, event, cx| match event {
                 SecretEvent::Changed => {
+                    scene::charge(cx);
                     this.error = None;
                     cx.notify();
                 }
@@ -110,6 +112,7 @@ impl UnlockForm {
                     Err(e) => {
                         this.fail(e, cx);
                         this.password.update(cx, |f, cx| f.refuse(cx));
+                        scene::shake(cx);
                     }
                 }
             });
@@ -270,8 +273,8 @@ impl Render for UnlockForm {
         let locked_by = session.read(cx).status.as_ref().and_then(|s| s.locked_by);
         let sheet = match self.stage {
             Stage::Password => page("Unlock Voult")
-                .mark()
-                .children(locked_by.map(|why| near(says(why_locked(why)))))
+                .landing()
+                .children(locked_by.map(|why| near(says(why_locked(why)).text_center())))
                 .child(apart(self.password.clone()))
                 .children(error)
                 .child(near(
@@ -282,7 +285,7 @@ impl Render for UnlockForm {
                         .busy(busy)
                         .on_click(cx.listener(|this, _, _, cx| this.unlock(cx))),
                 ))
-                .child(hugging(
+                .child(centre(
                     ui::button("forgot", "Forgot password?")
                         .link()
                         .disabled(busy)

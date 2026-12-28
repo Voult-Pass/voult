@@ -3,9 +3,7 @@
 //! Text colours may only be used on the backgrounds listed in `text_pairs`;
 //! a test holds every pair to 4.5:1 and the focus ring to 3:1.
 
-use gpui::{
-    App, Background, Hsla, Pixels, Rems, Window, linear_color_stop, linear_gradient, px, rgb,
-};
+use gpui::{App, Hsla, Pixels, Rems, Window, px, rgb};
 use gpui_component::{Theme, ThemeMode};
 
 // -- elevation: the higher something lies, the lighter it is ----------------
@@ -57,22 +55,12 @@ pub const ON: u32 = 0xA24E92;
 /// Focus rings and links.
 pub const RING: u32 = 0xDFA3CB;
 
-// -- storm: violet to coral, only at the door and in the mark ---------------
+// -- the door: the white of the logo ----------------------------------------
 
-const STORM: (u32, u32) = (0x7B3A86, 0xB04A5C);
-const STORM_HOVER: (u32, u32) = (0x84408F, 0xB04A5B);
-/// Second in rank on the sky.
-pub const MUTED_ON_SKY: u32 = 0xCFC8D3;
-
-/// The fill of the primary action at the door.
-pub fn storm(hover: bool) -> Background {
-    let (from, to) = if hover { STORM_HOVER } else { STORM };
-    linear_gradient(
-        100.,
-        linear_color_stop(color(from), 0.),
-        linear_color_stop(color(to), 1.),
-    )
-}
+/// The one main action there, with `GROUND` for its label.
+pub const BRIGHT: u32 = 0xF2F4F7;
+pub const BRIGHT_HOVER: u32 = 0xFFFFFF;
+pub const BRIGHT_DOWN: u32 = 0xCFD0D6;
 
 /// Fills of the letter tiles: greys that lean to a colour.
 pub const TILES: [u32; 7] = [
@@ -95,7 +83,7 @@ pub const SMALL: Rems = at(13.);
 pub const BODY: Rems = at(15.);
 pub const SECTION: Rems = at(17.);
 pub const TITLE: Rems = at(25.);
-pub const DOOR_TITLE: Rems = at(34.);
+pub const DOOR_TITLE: Rems = at(28.);
 /// A revealed password.
 pub const SECRET: Rems = at(24.);
 
@@ -230,10 +218,7 @@ pub mod tests {
         pairs.push((MUTED_ON_VIOLET, VIOLET));
         pairs.extend([VIOLET, PLUM, PLUM_HOVER].map(|bg| (TEXT, bg)));
         pairs.push((TEXT_OFF, CONTROL_OFF));
-        // Both ends of the gradient: what lies between is between.
-        for (from, to) in [STORM, STORM_HOVER] {
-            pairs.extend([(TEXT, from), (TEXT, to)]);
-        }
+        pairs.extend([BRIGHT, BRIGHT_HOVER, BRIGHT_DOWN].map(|bg| (GROUND, bg)));
         pairs.extend(TILES.map(|bg| (TEXT, bg)));
         // The close button under the pointer.
         pairs.push((GROUND, DANGER));

@@ -144,8 +144,7 @@ impl Render for RemovedView {
             )
         });
         let content = page("This computer was removed from your vault")
-            .mark()
-            .wrap_title(theme::at(290.))
+            .wrap_title(theme::at(340.))
             .children(undone)
             .child(near(says(
                 "Voult here can no longer open or sync it. It still holds a copy of what it had. \

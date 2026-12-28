@@ -3,7 +3,6 @@
 //!
 //! Locking replaces the shell, which drops every view that held vault content.
 
-use gpui::prelude::FluentBuilder as _;
 use gpui::*;
 use gpui_component::WindowExt as _;
 use voult_core::FolderId;
@@ -12,7 +11,7 @@ use voult_proto::app::{Request, VaultState};
 use crate::daemon::{self, Link};
 use crate::prompts::{Prompt, PromptView};
 use crate::removed::RemovedView;
-use crate::scene::{self, Crossing};
+use crate::scene::{self, Art, Crossing};
 use crate::settings::Section;
 use crate::setup::Setup;
 use crate::ui::{self, DialogFocus};
@@ -99,7 +98,9 @@ pub struct MainWindow {
     prompt: Option<Entity<PromptView>>,
     /// "Discard your changes?"
     closing: Option<DialogFocus>,
-    /// The bolt, while it opens the door.
+    /// The storm beside the form, while there is a door.
+    art: Option<Entity<Art>>,
+    /// The wave from the door into the vault, while it runs.
     crossing: Option<Crossing>,
     _subs: [Subscription; 3],
     /// Watches the setup steps while they are the content.
@@ -131,6 +132,7 @@ impl MainWindow {
             content: Content::Waiting,
             prompt: None,
             closing: None,
+            art: None,
             crossing: None,
             _subs: [sub, asked, front],
             _setup: None,
@@ -168,7 +170,7 @@ impl MainWindow {
             let at_the_door = matches!(self.content, Content::Unlock(_) | Content::Setup(_));
             self.crossing = Some(state)
                 .filter(|s| at_the_door && *s == Some(VaultState::Unlocked))
-                .and_then(|_| Crossing::begin(cx));
+                .and_then(|_| Crossing::begin(self.art.as_ref(), cx));
             self.content = match state {
                 None => Content::Waiting,
                 Some(VaultState::None) => {
@@ -187,7 +189,14 @@ impl MainWindow {
                     Content::Removed(cx.new(|cx| RemovedView::new(window, cx)))
                 }
             };
+            // In the vault nothing is left of it.
+            if matches!(self.content, Content::Shell(_)) {
+                self.art = None;
+            }
             cx.notify();
+        }
+        if self.art.is_none() && !matches!(self.content, Content::Shell(_)) {
+            self.art = Some(cx.new(|cx| Art::new(window, cx)));
         }
         self.sync_prompt(window, cx);
     }
@@ -292,20 +301,11 @@ impl Render for MainWindow {
         }
         let outside = !matches!(self.content, Content::Shell(_));
         frame
-            // Outside, the storm; the shell has its own title bar.
-            .when(outside, |d| {
-                d.child(scene::backdrop(window, cx))
-                    .child(ui::title_bar().child(div().flex_1()))
+            // The shell has its own title bar.
+            .child(match outside {
+                true => scene::door(self.art.as_ref(), ui::title_bar(), body, window),
+                false => div().flex().flex_col().size_full().child(body),
             })
-            .child(
-                div()
-                    .relative()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .child(body),
-            )
             // Above the dialogs of the screens, which are deferred too.
             .children(self.prompt.clone())
             .children(self.discard_dialog(cx))

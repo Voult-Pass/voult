@@ -29,7 +29,7 @@ enum Kind {
     Normal,
     /// The main action of a view inside the vault.
     Primary,
-    /// The main action at the door: the only control in the storm's colours.
+    /// The main action at the door: white, as the logo is.
     Door,
     /// Takes something away. Filled, as it is only used where that is confirmed.
     Danger,
@@ -166,11 +166,17 @@ impl RenderOnce for Button {
                 theme::CONTROL_DOWN,
                 theme::TEXT,
             ),
-            Kind::Primary | Kind::Door => (
+            Kind::Primary => (
                 Some(theme::PLUM),
                 theme::PLUM_HOVER,
                 theme::PLUM,
                 theme::TEXT,
+            ),
+            Kind::Door => (
+                Some(theme::BRIGHT),
+                theme::BRIGHT_HOVER,
+                theme::BRIGHT_DOWN,
+                theme::GROUND,
             ),
             Kind::Danger => (
                 Some(theme::DANGER_FILL),
@@ -192,11 +198,13 @@ impl RenderOnce for Button {
         let (bg, fg) = match off {
             true => (
                 bg.map(|_| theme::CONTROL_OFF),
-                if self.busy { fg } else { theme::TEXT_OFF },
+                match self.busy && self.kind != Kind::Door {
+                    true => fg,
+                    false => theme::TEXT_OFF,
+                },
             ),
             false => (bg, fg),
         };
-        let storm = self.kind == Kind::Door && !off;
         let label = self.label.clone();
         let tooltip = self.icon_only.then(|| label.clone());
         div()
@@ -222,20 +230,13 @@ impl RenderOnce for Button {
             .when(self.full, |d| d.w_full())
             .rounded(theme::RADIUS)
             .when_some(bg, |d, bg| d.bg(color(bg)))
-            .when(storm, |d| d.bg(theme::storm(false)))
             .text_color(color(fg))
             .font_weight(FontWeight::MEDIUM)
             .whitespace_nowrap()
             .when(!off, |d| {
                 d.cursor_pointer()
-                    .map(|d| match storm {
-                        true => d.hover(|s| s.bg(theme::storm(true))),
-                        false => d.hover(move |s| s.bg(color(hover))),
-                    })
-                    .active(move |s| match storm {
-                        true => s.opacity(0.88),
-                        false => s.bg(color(down)),
-                    })
+                    .hover(move |s| s.bg(color(hover)))
+                    .active(move |s| s.bg(color(down)))
             })
             .when(!self.disabled || self.busy, |d| {
                 d.map(|d| match &self.focus {

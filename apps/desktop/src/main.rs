@@ -144,7 +144,7 @@ fn bring_forward(cx: &mut App) {
 fn window_size(mode: Mode, cx: &App) -> Size<Pixels> {
     let (width, height) = match mode {
         Mode::Main => (1180., 760.),
-        Mode::Unlock => (400., 480.),
+        Mode::Unlock => (800., 500.),
         Mode::Prompt => (440., 420.),
     };
     let scale = cx.text_scale_factor();

@@ -19,7 +19,6 @@ use voult_proto::app::{Reply, Request, VaultState};
 
 use self::join::JoinView;
 use self::restore::RestoreView;
-use crate::scene;
 use crate::settings::common::{PairEvent, PasswordPair, provider_name};
 use crate::settings::files::{just_asked, save_recovery};
 use crate::settings::mailbox::{Connected, MailboxConnect};
@@ -75,18 +74,16 @@ fn host_name() -> String {
 //
 // Unlocking, first run and a removed computer share one page shape, so that
 // going from one step to the next is like turning pages in one place: a head of
-// one height (the mark, or the way out and the step), the title, the rest.
-// Text on the sky is only ever `TEXT`, `MUTED_ON_SKY`, `RING`, `WARN` or
-// `DANGER`: `MUTED` is for surfaces.
+// one height (the way out and the step), the title, the rest. The first page of
+// a door has no head and is centred.
 
-const DOOR_WIDTH: Rems = theme::at(400.);
+const DOOR_WIDTH: Rems = theme::at(368.);
 
 /// A page at the door, which [`centred`] puts in one column.
 pub(crate) struct Sheet {
     title: &'static str,
-    /// Over the first page of a door. The pages behind it have their way out
-    /// in the same place.
-    mark: bool,
+    /// The first page of a door.
+    landing: bool,
     way_out: Option<ui::Button>,
     step: Option<u8>,
     wrap: Option<Rems>,
@@ -102,7 +99,7 @@ impl ParentElement for Sheet {
 pub(crate) fn page(title: &'static str) -> Sheet {
     Sheet {
         title,
-        mark: false,
+        landing: false,
         way_out: None,
         step: None,
         wrap: None,
@@ -111,8 +108,8 @@ pub(crate) fn page(title: &'static str) -> Sheet {
 }
 
 impl Sheet {
-    pub(crate) fn mark(mut self) -> Self {
-        self.mark = true;
+    pub(crate) fn landing(mut self) -> Self {
+        self.landing = true;
         self
     }
 
@@ -138,38 +135,45 @@ impl Sheet {
 
 /// Puts a page in the door's column, which scrolls if the window is too low.
 /// Parts are 16 apart; [`near`] and [`apart`] make that 12 and 20.
-pub(crate) fn centred(id: &'static str, sheet: Sheet, window: &Window) -> impl IntoElement {
+pub(crate) fn centred(id: &'static str, sheet: Sheet, window: &Window) -> ui::Column {
     // A low window keeps no room open above the title: it has none to spare,
     // and there the column is centred, so the titles do not line up anyway.
     let low = window.viewport_size().height < window.rem_size() * 36.;
-    // The mark fills the head. The way out and the step share one line at its
-    // foot, right above the title.
+    let title = ui::door_title(sheet.title).when_some(sheet.wrap, |t, width| t.max_w(width));
+    if sheet.landing {
+        return ui::column(id, DOOR_WIDTH)
+            .from_top(0.27)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .text_center()
+                    .child(title),
+            )
+            .children(sheet.parts);
+    }
     let head = div()
         .flex()
         .flex_col()
         .justify_end()
-        .when(!low, |d| d.h(theme::at(56.)))
-        .map(|d| match sheet.mark {
-            true => d.child(scene::mark(theme::at(if low { 44. } else { 56. }))),
-            false => d.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_3()
-                    .children(sheet.way_out.map(hugging))
-                    .children(
-                        sheet
-                            .step
-                            .map(|n| says(format!("Step {n} of 3")).text_size(theme::SMALL)),
-                    ),
-            ),
-        });
+        .when(!low, |d| d.h(theme::at(40.)))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .children(sheet.way_out.map(hugging))
+                .children(
+                    sheet
+                        .step
+                        .map(|n| says(format!("Step {n} of 3")).text_size(theme::SMALL)),
+                ),
+        );
     ui::column(id, DOOR_WIDTH)
         .child(head)
-        .child(apart(
-            ui::door_title(sheet.title).when_some(sheet.wrap, |t, width| t.max_w(width)),
-        ))
+        .child(apart(title))
         .children(sheet.parts)
 }
 
@@ -188,17 +192,22 @@ pub(crate) fn hugging(button: ui::Button) -> Div {
     div().flex().child(button)
 }
 
-/// An explanation on the sky.
+/// The same in the middle, for a first page.
+pub(crate) fn centre(button: ui::Button) -> Div {
+    hugging(button).justify_center()
+}
+
+/// An explanation.
 #[track_caller]
 pub(crate) fn says(text: impl Into<SharedString>) -> Stateful<Div> {
-    ui::text(text).text_color(color(theme::MUTED_ON_SKY))
+    ui::text(text).text_color(color(theme::MUTED))
 }
 
 pub(crate) fn back_button() -> ui::Button {
     ui::button("back", "Back").link()
 }
 
-/// A labelled text field on the sky, as high as the secret fields there.
+/// A labelled text field, as high as the secret fields there.
 pub(crate) fn field(label: &'static str, state: &Entity<InputState>) -> Div {
     div()
         .flex()
@@ -207,7 +216,7 @@ pub(crate) fn field(label: &'static str, state: &Entity<InputState>) -> Div {
         .child(
             div()
                 .text_size(theme::SMALL)
-                .text_color(color(theme::MUTED_ON_SKY))
+                .text_color(color(theme::MUTED))
                 .child(label),
         )
         .child(Styled::h(ui::input(state), theme::DOOR_CONTROL).aria_label(label))
@@ -233,10 +242,9 @@ fn way(
         .px(theme::at(14.))
         .py(theme::at(10.))
         .rounded(theme::RADIUS)
-        // Lets a little of the sky through.
-        .bg(color(theme::SHEET).opacity(0.8))
+        .bg(color(theme::PANE))
         .cursor_pointer()
-        .hover(|s| s.bg(color(theme::CONTROL)))
+        .hover(|s| s.bg(color(theme::LIFT)))
         .active(|s| s.bg(color(theme::CONTROL_DOWN)))
         .focus_visible(ui::focus_ring)
         .on_click(on_click)
@@ -250,11 +258,11 @@ fn way(
                 .child(
                     div()
                         .text_size(theme::SMALL)
-                        .text_color(color(theme::MUTED_ON_SKY))
+                        .text_color(color(theme::MUTED))
                         .child(about),
                 ),
         )
-        .child(ui::icon("chevron-right", color(theme::MUTED_ON_SKY)))
+        .child(ui::icon("chevron-right", color(theme::MUTED)))
 }
 
 impl Setup {
@@ -499,10 +507,10 @@ impl Setup {
 
     fn welcome_view(&self, cx: &mut Context<Self>) -> Sheet {
         page("Welcome to Voult")
-            .mark()
-            .child(near(says(
-                "Your passwords, on your own computers. No account needed.",
-            )))
+            .landing()
+            .child(near(
+                says("Your passwords, on your own computers.\nNo account needed.").text_center(),
+            ))
             .child(apart(
                 ui::button("create", "Create a new vault")
                     .door()

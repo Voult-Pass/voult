@@ -8,12 +8,12 @@ use gpui::*;
 use gpui_component::scroll::ScrollableElement as _;
 
 use crate::settings::common::Follow;
-use crate::theme;
 
 #[derive(IntoElement)]
 pub struct Column {
     id: ElementId,
     width: Rems,
+    from_top: f32,
     parts: Vec<AnyElement>,
 }
 
@@ -22,7 +22,16 @@ pub fn column(id: impl Into<ElementId>, width: Rems) -> Column {
     Column {
         id: id.into(),
         width,
+        from_top: 0.2,
         parts: Vec::new(),
+    }
+}
+
+impl Column {
+    /// Where it begins in a window with room, in parts of the height.
+    pub fn from_top(mut self, part: f32) -> Self {
+        self.from_top = part;
+        self
     }
 }
 
@@ -34,7 +43,6 @@ impl ParentElement for Column {
 
 impl RenderOnce for Column {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let small = theme::narrow(window);
         let follow = window.use_keyed_state(self.id.clone(), cx, |_, _| Follow::default());
         let width = self.width;
         let parts: Vec<Div> = self
@@ -57,9 +65,9 @@ impl RenderOnce for Column {
         // off the top. In a wide one it begins at one height on every page, so
         // that a line of error or the next step does not move the title.
         let viewport = window.viewport_size();
-        let from_top = match small || viewport.height < window.rem_size() * 38. {
+        let from_top = match viewport.height < window.rem_size() * 38. {
             true => None,
-            false => Some(viewport.height * 0.2),
+            false => Some(viewport.height * self.from_top),
         };
         let count = parts.len();
         let parts = parts.into_iter().enumerate().map(|(i, part)| {
@@ -79,11 +87,7 @@ impl RenderOnce for Column {
                     .gap_4()
                     .size_full()
                     .p_6()
-                    .map(|d| match small {
-                        true => d.items_center(),
-                        // The empty side is the sky's.
-                        false => d.items_start().pl(relative(0.085)),
-                    })
+                    .items_center()
                     .overflow_y_scroll()
                     .track_scroll(&scroll)
                     .children(parts),
