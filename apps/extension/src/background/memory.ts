@@ -125,9 +125,9 @@ export class TabMemory {
   note(tab: number, seen: Partial<Pick<Submitted, "held" | "shown">>): void {
     const entry = this.get(tab, "submitted");
     if (!entry) return;
-    const held = entry.held;
+    const { held, shown } = entry;
     Object.assign(entry, seen);
-    if (entry.held !== held) this.changed(tab);
+    if (entry.held !== held || entry.shown !== shown) this.changed(tab);
   }
 
   /** The same click again keeps its id, as above. */

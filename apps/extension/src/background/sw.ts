@@ -453,8 +453,9 @@ async function destinations(): Promise<Pick<Card, "folders" | "folder">> {
  * another site, without our script, or taking the card away. Only for a form
  * that was submitted: a guess may be of a password that was refused.
  */
+/** For the badge and the popup: a guess only once the page has offered it too. */
 function offerable(submitted: Submitted | undefined): submitted is Submitted {
-  return !!submitted?.sure && !submitted.held;
+  return !!submitted && (submitted.sure || submitted.shown) && !submitted.held;
 }
 
 function badge(tab: number): void {

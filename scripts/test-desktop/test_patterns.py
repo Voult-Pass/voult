@@ -853,6 +853,22 @@ def test_shadow_form(w):
     save_card(w, shot="shadow-form")
 
 
+def test_popup_pending(w):
+    """The toolbar popup offers it too, for when a page cannot show the card."""
+    w.seed(w.login("other@example.com", "other-pw-1"))
+    w.tab.go(w.url("/spa"))
+    fill_in(w.tab)
+    w.tab.click("#go")
+    w.tab.see(SAVE)
+    popup = w.action_popup()
+    popup.shows(SAVE)
+    popup.shows(USER)
+    popup.shot("patterns-popup-pending")
+    popup.press_dom("Save")
+    wait(lambda: (USER, PW) in [(i["username"], i["password"]) for i in w.items()], what="saved")
+    wait(lambda: SAVE not in w.tab.ui(), what="the card in the page gone")
+
+
 def test_signup_to_login(w):
     """A sign-up may well end on the sign-in form; it was not refused."""
     w.tab.go(w.url("/signup?to=/registered"))

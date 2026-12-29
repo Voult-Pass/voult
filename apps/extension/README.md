@@ -16,7 +16,11 @@ popup       <->
 | `src/background/icons.ts` | Site icons from Chrome's own store |
 | `src/background/memory.ts` | What is remembered per tab, in memory only |
 | `src/background/sw.ts` | The service worker: routing, filling, saving |
-| `src/content/` | Suggestions and the save card in closed shadow roots |
+| `src/content/fields.ts`, `detect.ts` | Which fields are for signing in, up or changing a password |
+| `src/content/oauth.ts`, `highlight.ts` | "Sign in with ..." buttons, and the border around one |
+| `src/content/rules.ts` | What the site asks of a new password |
+| `src/content/capture.ts` | What was typed, for the save card |
+| `src/content/` (the rest) | Suggestions and the save card in closed shadow roots |
 | `src/popup/` | The React popup |
 
 ## Build and load
@@ -41,6 +45,7 @@ set it at `chrome://extensions/shortcuts`.
 ```sh
 npm test                                              # pure parts, node --test
 python3 -B ../../scripts/test-desktop/test_extension.py   # real Chrome, private session
+python3 -B ../../scripts/test-desktop/test_patterns.py    # the same, on pages that copy real sites' habits
 python3 -B ../../scripts/test-desktop/test_host.py        # the host on pipes
 ```
 
@@ -49,6 +54,41 @@ It runs the real host and daemon in a private GNOME session, with `voult-app` fo
 the unlock and approval windows. Only "This computer was removed" and
 `popup_vaults` use `fake_browser_daemon.py`: the first takes a second computer,
 the second checks the menu without a daemon.
+
+`scripts/test-sites/real_sites.py` checks the extension on some 150 public pages
+(`sites.txt`), with invented logins in a throwaway vault. It loads pages and types;
+it never submits, signs in or gets round a bot check. It needs the network and
+answers that a person wrote down, so it is for use by hand and not for CI. To find
+the cause of something on a site, look for the general habit behind it and add that
+to `test_patterns.py`; there are no rules for single sites.
+
+## How it decides
+
+- **Where logins are suggested.** The fields that belong together are read as one
+  form: sign in, first step, sign up or change password. Saved logins show on the
+  first two only, not on sign-up, recovery, newsletter, search, card or code
+  fields. The words on the main button and heading count most, `autocomplete` is
+  believed unless they contradict it.
+- **Where the list is.** Under the field's drawn box (its border may belong to a
+  parent), above it if there is no room, following it as the page moves.
+- **Sign in with X.** A click on a provider's button is remembered and offered for
+  saving once the user is back on the site. A saved one is listed under the
+  sign-in fields or, on a page with only buttons, once under the button at the
+  first click or key press. Choosing it scrolls to the button and draws a border
+  round it. We never click it.
+- **Saving.** A submitted form is certain; a click, Enter or leaving the page with
+  the fields filled in is a guess. A login is held while the site still asks to
+  sign in, because it may have been refused, and dropped if the user leaves such a
+  form by a link. A guess is also held while the page asks who you are. A
+  generated password is a guess from the moment it is filled in. The card stays
+  until it is answered or the tab has nothing to save; it survives the page
+  replacing its body, client-side navigation, redirects within the site and a
+  sign-in window closing.
+- **Generated passwords.** `rules.ts` reads `minlength`, `maxlength`, `pattern`,
+  `passwordrules` and the rules written near the field, all with size limits. It
+  makes up to six sets of options, from all the rules to only the hard ones, and
+  tries the next when the page's own `pattern` refuses a password. What the page
+  says can never bring one below about 45 bits: nothing is offered then.
 
 ## Rules that must hold
 
@@ -77,7 +117,11 @@ the second checks the menu without a daemon.
 - Storage holds `browserSecret` (local) and the folder filter's id (session).
   Nothing else: no titles, usernames, addresses or folder names.
 - Captured passwords live in worker memory: dropped after 30 minutes, gone with
-  the tab, offered after unlock if Voult was locked.
+  the tab (or moved to the tab that opened it), offered after unlock if Voult was
+  locked. If Chrome stops the worker they are lost, as they are never written to
+  disk. The open native port keeps the worker running, so this takes a crash, an
+  update or a stop by hand. A card already on screen then says there is nothing
+  to save any more.
 - Site icons are read from `_favicon/` only, which answers from Chrome's store and
   never asks the network (`icons` in `test_extension.py` watches the server).
   Chrome files icons by exact page address and answers a blank globe for a page
@@ -94,6 +138,11 @@ the second checks the menu without a daemon.
 
 ## Known limits
 
+- **Sign-in forms in a frame of another site** are not served: only top documents
+  are. The same goes for Google's One Tap prompt.
+- **`www.example.com` and `example.com`** are related, not the same, so the other
+  one's login needs "Use here?" once.
+- **Rules a site shows only after it refuses a password** cannot be known before.
 - **A page process that has been taken over** (a browser bug, not an ordinary
   hostile page, which cannot reach the content script) can send the messages a
   click would send. For "Use here?" that means: after asking for suggestions
