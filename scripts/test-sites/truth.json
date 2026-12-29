@@ -963,7 +963,12 @@
    "linkedin": "button|button||||Sign in with Linkedin||",
    "x": "button|button||||Sign in with X||"
   },
-  "really": "signup"
+  "really": "signup",
+  "also": [
+   "apple",
+   "facebook",
+   "google"
+  ]
  },
  "proton-login": {
   "fields": {
@@ -1075,7 +1080,10 @@
    "github": "button|a|||GitHub|GitHub||sentry.io/identity/login/github/",
    "google": "button|a|||Google|Google||sentry.io/identity/login/google/"
   },
-  "really": "login"
+  "really": "login",
+  "also": [
+   "microsoft"
+  ]
  },
  "sentry-signup": {
   "fields": {
@@ -1419,7 +1427,10 @@
   "providers": {
    "apple": "button|button||||Continue with Apple||"
   },
-  "really": "step"
+  "really": "step",
+  "also": [
+   "google"
+  ]
  },
  "yahoo-login": {
   "fields": {

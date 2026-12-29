@@ -3,10 +3,10 @@
 
 import type { Card, Done } from "../lib/messages.ts";
 import { PROVIDER_LABELS } from "./oauth.ts";
-import { el, hostOf, layer, shown, tile, type Layer } from "./ui.ts";
+import { CORNER, el, hostOf, layer, shown, tile, type Layer } from "./ui.ts";
 
 const STYLE = `
-:host { top: 16px !important; right: 16px !important; left: auto !important; bottom: auto !important; }
+${CORNER}
 .surface { display: flex; flex-direction: column; width: 320px; max-width: calc(100vw - 32px); max-height: calc(100vh - 32px); }
 .scroll { min-height: 0; overflow-y: auto; }
 .saved { padding: 20px 16px; font-weight: 600; }

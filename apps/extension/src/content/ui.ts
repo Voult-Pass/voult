@@ -21,6 +21,7 @@ const BASE = `
   background: #160d1b; color: #f2f4f7; border: 1px solid #7c2a63; border-radius: 10px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); overflow: hidden;
   font: 13px/1.45 Inter, system-ui, sans-serif; text-align: left; letter-spacing: normal;
+  color-scheme: dark; scrollbar-width: thin;
 }
 button { font: inherit; color: inherit; cursor: pointer; margin: 0; }
 button:focus { outline: none; }
@@ -61,6 +62,10 @@ export interface Layer {
   settle(): void;
   remove(): void;
 }
+
+/** Under the toolbar buttons, where Voult's own is. */
+export const CORNER =
+  ":host { top: 16px !important; right: 16px !important; left: auto !important; bottom: auto !important; }";
 
 /** The parent as drawn: through slots and shadow hosts. */
 export function flatParent(el: Element): Element | null {

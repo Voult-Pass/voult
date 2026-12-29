@@ -204,6 +204,21 @@ test("a switch of vault", async (t) => {
     assert.equal((await ask(page)).id, id);
   });
 
+  await t.test("tells a page that asks by itself of provider sign-ins only", async () => {
+    const google = { item: "g", has_password: false, sso: [{ provider: "google", account: "s@a.example" }] };
+    const both = { ...google, item: "b", has_password: true };
+    const answered = say({ page: "sso_logins" }, page);
+    await state("unlocked", "a");
+    answer((await asked("logins_for")).id, "logins", [google, both, { ...both, item: "p", sso: [] }]);
+    assert.deepEqual(await answered, [google]);
+    const locked = say({ page: "sso_logins" }, page);
+    await state("locked", "a");
+    assert.deepEqual(await locked, []);
+    await say({ popup: "read" }, popup);
+    daemon({ event: { event: "unlocked" } });
+    await tick();
+  });
+
   await t.test("keeps the capture when saving fails", async (t) => {
     t.mock.method(console, "warn", nothing);
     const { id } = await ask(page);

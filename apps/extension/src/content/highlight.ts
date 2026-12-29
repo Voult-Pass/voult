@@ -44,7 +44,10 @@ export function highlight(target: HTMLElement): void {
   clearHighlight();
   const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
   try {
-    target.scrollIntoView({ block: "center", inline: "nearest", behavior: calm ? "auto" : "smooth" });
+    // Only when it is out of sight; "nearest" still brings it out of a box that scrolls.
+    const { top, bottom } = target.getBoundingClientRect();
+    const block = top >= 0 && bottom <= innerHeight ? "nearest" : "center";
+    target.scrollIntoView({ block, inline: "nearest", behavior: calm ? "auto" : "smooth" });
     // Never a provider's frame: a click into it shows only as the frame taking
     // the focus, which it would then have already.
     if (!(target instanceof HTMLIFrameElement)) target.focus({ preventScroll: true });

@@ -12,6 +12,8 @@ from inpage import (RECT, blocked_reason, call, centred, click_at, collect, prep
 
 MAX_FIELDS = 12
 USER = "sam@example.com"
+PROVIDERS = ("google", "github", "apple", "microsoft", "facebook", "x", "linkedin", "gitlab", "bitbucket",
+             "discord", "slack", "amazon")
 SECRET = te.SECRET
 LABELS = {"google": "Google", "github": "GitHub", "apple": "Apple", "microsoft": "Microsoft",
           "facebook": "Facebook", "x": "X", "linkedin": "LinkedIn", "gitlab": "GitLab",
@@ -274,29 +276,46 @@ class Page:
         collect(self.tab, "clear", [value, USER])
 
     def offers(self):
-        """Our rows name every saved provider at once, below a field or, on the
-        first click anywhere, below a button. One row is pressed; the others'
-        borders are asked for as the toolbar popup does."""
-        providers = [p for p in self.truth.get("providers", {}) if p not in self.result.get("unsupported", ())]
-        for provider in set(self.truth.get("providers", {})) - set(providers):
-            self.note("oauth", provider, "row and ring", "daemon refused the provider", False)
-        logins = [k for k, v in self.truth.get("fields", {}).items() if v == "logins"]
+        """The page shows by itself, in the corner, the saved providers it has a
+        button for. One row is pressed; the others' borders are asked for as the
+        toolbar popup does."""
         escape(self.tab)
         self.tab.js("document.activeElement?.blur(); scrollTo(0, 0)")
-        if not (logins and self.open_field(logins[0])):
-            first = providers and collect(self.tab, "button", self.truth["providers"][providers[0]], value=False)
-            if first:
-                centred(self.tab, first)
+        key = next(iter(self.truth.get("providers", {}).values()), None)
+        button = key and collect(self.tab, "button", key, value=False)
+        if button and centred(self.tab, button) and not call(self.tab, button, """function () {
+                const r = this.getBoundingClientRect();
+                const at = this.getRootNode().elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+                return !at || this.contains(at) || at.contains(this); }"""):
+            # Under a dialog that our clicks on the fields opened. Not otherwise:
+            # what is at the edge of a page may be an advertisement.
             self.tab.mouse(5, self.tab.js("innerHeight") / 2)
-            time.sleep(0.6)
-            if not ui_text(ours(self.tab)):
-                # That one closed a dialog our clicks on the fields had opened.
-                self.tab.mouse(5, self.tab.js("innerHeight") / 2)
+        self.tab.js("scrollTo(0, 0)")
+        saved = []
+        # "SSO" names nobody, so only where the page is known to have it.
+        for provider in PROVIDERS + tuple(set(self.truth.get("providers", {})) - set(PROVIDERS)):
+            account = [{"provider": provider, "account": "%s@sso.example" % provider}]
+            with contextlib.suppress(AssertionError):
+                self.world.save(url=self.result["final_url"], title="Site " + provider, sso=account)
+                saved.append(provider)
+        # What the worker does after an unlock. To load the page again would
+        # check the same and cost the site a second visit.
+        self.world.worker("chrome.tabs.query({active: true, lastFocusedWindow: true}).then(([t]) => "
+                          "chrome.tabs.sendMessage(t.id, {do: 'card'}))")
+        providers = list(self.truth.get("providers", {}))
         with contextlib.suppress(AssertionError):
-            te.wait(lambda: "@sso.example" in ui_text(ours(self.tab)), 2)
+            te.wait(lambda: "@sso.example" in ui_text(ours(self.tab)), 4 if providers else 2)
         text = ui_text(ours(self.tab))
         listed = [p for p in providers if "%s@sso.example" % p in text]
-        if providers:
+        extra = [p for p in saved if p not in providers and "%s@sso.example" % p in text]
+        expected, got = sorted(providers + self.truth.get("also", [])), sorted(listed + extra)
+        self.note("offer", "corner", ",".join(expected) or "nothing", ",".join(got) or "nothing", got == expected)
+        if text:
+            corner = box(self.tab, surface(ours(self.tab)))
+            wide = self.tab.js("document.documentElement.clientWidth")
+            right = wide - corner["x"] - corner["w"]
+            self.note("offer", "place", "top right", "top %d, right %d" % (corner["y"], right),
+                      abs(corner["y"] - 16) < 2 and 0 <= right <= 32)
             self.shots += 1
             screenshot(self.tab, os.path.join(self.args.out, "check", "%s-%d.png" % (self.site["id"], self.shots)))
         pressed = False
@@ -404,12 +423,6 @@ def check(args, site, tab, chrome, world, result, started):
         return
     url = seen["url"]
     world.seed({"username": USER, "password": SECRET, "url": url, "title": "Site"})
-    for provider in truth.get("providers", {}):
-        account = [{"provider": provider, "account": "%s@sso.example" % provider}]
-        try:
-            world.save(url=url, title="Site " + provider, sso=account)
-        except AssertionError:
-            result.setdefault("unsupported", []).append(provider)
     time.sleep(0.2)
     page = Page(args, site, tab, world, result, path)
     for step in (page.fields, page.fill, page.generate, page.offers, lambda: page.clicks(chrome)):

@@ -5,9 +5,7 @@ import { eventTarget, isVisible } from "./detect.ts";
 import { PROVIDER_LABELS } from "./oauth.ts";
 import { el, flatParent, hostOf, layer, tile, type Layer } from "./ui.ts";
 
-const STYLE = `
-.surface { width: 320px; max-height: 320px; overflow-y: auto; padding: 4px 0; }
-.head { display: flex; justify-content: space-between; gap: 8px; padding: 4px 12px; }
+export const ROW_STYLE = `
 .row {
   display: flex; align-items: center; gap: 8px; width: 100%; min-height: 48px;
   padding: 6px 12px 6px 10px; text-align: left; background: none; border: 0;
@@ -23,6 +21,11 @@ const STYLE = `
   background: #3f072c;
 }
 `;
+
+const STYLE = `
+.surface { width: 320px; max-height: 320px; overflow-y: auto; padding: 4px 0; }
+.head { display: flex; justify-content: space-between; gap: 8px; padding: 4px 12px; }
+${ROW_STYLE}`;
 
 export interface Row {
   title: string;
@@ -43,10 +46,6 @@ export function closeDropdown(): void {
   removeEventListener("pointerdown", onOutside, true);
   removeEventListener("keydown", onKey, true);
   removeEventListener("input", onInput, true);
-}
-
-export function dropdownOpen(): boolean {
-  return open !== null;
 }
 
 export function dropdownFor(anchor: Element): boolean {
@@ -164,6 +163,19 @@ function follow(): void {
   open.frame = requestAnimationFrame(follow);
 }
 
+export function rowButton(ui: Layer, row: Row, close: () => void): HTMLButtonElement {
+  const button = ui.button("row", () => {
+    close();
+    row.pick();
+  });
+  const text = el("span", "text");
+  text.append(el("span", "ellipsis", row.primary));
+  for (const line of row.lines) text.append(el("span", row.action ? "muted wrap" : "muted ellipsis", line));
+  button.append(tile(row.title), text);
+  if (row.action) button.append(el("span", "use", row.action));
+  return button;
+}
+
 export function showDropdown(anchor: HTMLElement, rows: Row[]): void {
   closeDropdown();
   if (!rows.length) return;
@@ -175,16 +187,7 @@ export function showDropdown(anchor: HTMLElement, rows: Row[]): void {
   if (location.protocol === "http:") head.append(el("span", "", "This page is not encrypted"));
   box.append(head);
   for (const row of rows) {
-    const button = ui.button("row", () => {
-      closeDropdown();
-      row.pick();
-    });
-    const text = el("span", "text");
-    text.append(el("span", "ellipsis", row.primary));
-    for (const line of row.lines) text.append(el("span", row.action ? "muted wrap" : "muted ellipsis", line));
-    button.append(tile(row.title), text);
-    if (row.action) button.append(el("span", "use", row.action));
-    box.append(button);
+    box.append(rowButton(ui, row, closeDropdown));
   }
   ui.root.append(box);
   ui.show(anchor);

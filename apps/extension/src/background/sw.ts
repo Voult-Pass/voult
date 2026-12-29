@@ -300,11 +300,18 @@ function closeAll(): void {
   });
 }
 
-/** Logins submitted while locked are offered now. */
+/**
+ * Logins submitted while locked are offered now, and saved sign-ins on the pages
+ * in front. Other pages ask when they come to the front.
+ */
 function offerWaiting(): void {
-  for (const tab of tabs.waiting()) {
+  const ask = (tab: number) =>
     chrome.tabs.sendMessage(tab, { do: "card" } satisfies DocumentMessage, { frameId: 0 }).catch(() => undefined);
-  }
+  const waiting = tabs.waiting();
+  waiting.forEach(ask);
+  void chrome.tabs.query({ active: true }).then((front) => {
+    for (const { id } of front) if (id !== undefined && !waiting.includes(id)) void ask(id);
+  });
 }
 
 async function unlock(): Promise<boolean> {
@@ -649,6 +656,14 @@ async function answerPage(msg: PageMessage, target: Target, sender: chrome.runti
       if (found.state === "ready" && found.logins.some((l) => l.rank === "exact" && !l.icon)) learnIcon(target, sender);
       return found;
     }
+    case "sso_logins": {
+      if ((await current()) !== "unlocked") return [];
+      const asked = epoch;
+      const logins = await loginsFor(target.origin);
+      sameVault(asked);
+      // Nobody asked for it, so the page's process gets no other names.
+      return logins.filter((l) => !l.has_password && l.sso.length);
+    }
     case "unlock":
       return { ok: await unlock() } satisfies Done;
     case "fill":
@@ -894,7 +909,7 @@ chrome.runtime.onMessage.addListener((msg: PageMessage | PopupMessage, sender, r
     respond(
       "page" in msg && msg.page === "suggest"
         ? ({ state: "none" } satisfies Suggestions)
-        : "page" in msg && msg.page === "card"
+        : "page" in msg && (msg.page === "card" || msg.page === "sso_logins")
           ? null
           : { ok: false, message: e instanceof HostError ? e.message : "Something went wrong. Try again." },
     );

@@ -1,5 +1,6 @@
 // Content script: top frame only, isolated world. It shows suggestions when a
-// login field gets the focus, notices submitted logins, and writes what the
+// login field gets the focus and saved "Sign in with X" when the page has that
+// button, notices submitted logins, and writes what the
 // worker sends to this very document. Nothing is filled on load, nothing is
 // submitted, and only trusted events count.
 
@@ -8,11 +9,12 @@ import type { Card, DocumentMessage, Done, PageMessage, Suggestions, Waiting } f
 import { keepGenerated, startCapture, watchSignIn } from "./capture.ts";
 import { cardOpen, closeCard, showCard } from "./card.ts";
 import { credentialForms, deepActive, eventTarget, formOf, isVisible, type CredentialForm } from "./detect.ts";
-import { closeDropdown, dropdownFor, dropdownOpen, loginRow, showDropdown, type Row } from "./dropdown.ts";
+import { closeDropdown, dropdownFor, loginRow, showDropdown, type Row } from "./dropdown.ts";
 import { setInputValue } from "./fill.ts";
 import { recovers } from "./fields.ts";
 import { clearHighlight, highlight } from "./highlight.ts";
-import { findOffers, PROVIDER_LABELS, providerForClick, providerForFrame, type OAuthOffer } from "./oauth.ts";
+import { findOffers, PROVIDER_LABELS, providerForClick, providerForFrame } from "./oauth.ts";
+import { closeOffer, offerOpen, showOffer } from "./offer.ts";
 import { passwordPlan, type PasswordPlan } from "./rules.ts";
 
 /** An orphaned script (extension reloaded) goes quiet instead of throwing. */
@@ -82,7 +84,10 @@ async function suggest(field: HTMLInputElement): Promise<void> {
     showDropdown(field, [note("Generate a password", line, () => generate(field, plan))]);
     return;
   }
-  showDropdown(field, result.logins.map((login) => loginRow(login, () => use(login, field, form.kind === "step"))));
+  // What the corner already shows is not shown twice.
+  const inCorner = new Set(offerOpen() ? offered.map((l) => l.item) : []);
+  const logins = result.logins.filter((l) => !inCorner.has(l.item));
+  showDropdown(field, logins.map((login) => loginRow(login, () => use(login, field, form.kind === "step"))));
 }
 
 async function unlockThenSuggest(field: HTMLInputElement): Promise<void> {
@@ -113,45 +118,79 @@ function point(provider: SsoProvider): boolean {
   const offers = findOffers();
   // "SSO" names nobody, so any button is a better answer than none.
   const offer = offers.find((o) => o.provider === provider) ?? (provider === "custom" ? offers[0] : undefined);
-  if (offer) highlight(offer.element);
+  if (offer) {
+    highlight(offer.element);
+    // From the list or the toolbar popup as well: it has been answered.
+    answered = here();
+    closeOffer();
+  }
   return !!offer;
 }
 
-/** Offered once per page: whoever closed it knows. */
-let offered = "";
+// --- Saved sign-ins with a provider ------------------------------------------
+
+/** The page whose offer the user answered: not again there. */
+let answered = "";
+/** The logins in the open offer. */
+let offered: Login[] = [];
+/** What the vault was last asked about, so that a busy page asks once. */
+let looked = "";
+
+const here = () => location.origin + location.pathname;
 
 /**
- * Many sign-in pages are only buttons, with no field to click into. There the
- * saved "Sign in with X" shows under its button at the first click or key
- * anywhere, never by itself: a page can see our element, and would learn on load
- * that a login is saved.
+ * A page with "Sign in with X" buttons shows the saved ones by itself, in the
+ * corner. The user chose this over waiting for a click. The page can notice that
+ * something is shown, not what; logins with a password still wait for one.
  */
-async function offerButtons(): Promise<void> {
-  const here = location.origin + location.pathname;
-  if (offered === here || asking || dropdownOpen() || deepActive() instanceof HTMLInputElement) return;
+async function offerSignIns(): Promise<void> {
+  if (document.visibilityState !== "visible" || cardOpen() !== null) return;
   const offers = findOffers();
-  const inView = ({ element }: OAuthOffer) => {
-    const { top, bottom } = element.getBoundingClientRect();
-    return element.isConnected && top >= 0 && bottom <= innerHeight;
-  };
-  // Below the fold there is nothing to show it under yet.
-  if (!offers.some(inView)) return;
-  asking = offers[0].element;
-  const result = await send<Suggestions>({ page: "suggest" });
-  asking = null;
-  if (result?.state !== "ready" || deepActive() instanceof HTMLInputElement) return;
-  offered = here;
-  const rows: Row[] = [];
-  let anchor: OAuthOffer | undefined;
-  for (const login of result.logins) {
-    if (login.has_password) continue;
-    const offer = offers.find((o) => login.sso.some((s) => s.provider === o.provider));
-    if (!offer) continue;
-    if (inView(offer)) anchor ??= offer;
-    rows.push(loginRow(login, () => use(login, offer.element, false)));
+  if (!offers.length) {
+    looked = "";
+    // Signed in, or the dialog with the buttons is closed.
+    closeOffer();
+    return;
   }
-  anchor ??= offers.find(inView);
-  if (anchor && rows.length) showDropdown(anchor.element, rows);
+  const page = here();
+  const seen = `${page} ${offers.map((o) => o.provider).sort().join()}`;
+  if (answered === page || looked === seen) return;
+  looked = seen;
+  const logins = (await send<Login[] | null>({ page: "sso_logins" })) ?? [];
+  // The user, a lock or the page itself was quicker.
+  if (looked !== seen || answered === page || here() !== page || cardOpen() !== null) return;
+  const buttons = new Set(offers.map((o) => o.provider));
+  const rows: Row[] = [];
+  offered = [];
+  for (const login of logins) {
+    const provider = login.sso.map((s) => s.provider).find((p) => buttons.has(p));
+    if (!provider) continue;
+    offered.push(login);
+    rows.push(
+      loginRow(login, () => void point(provider)),
+    );
+  }
+  if (rows.length) showOffer(rows, () => (answered = here()));
+  else closeOffer();
+}
+
+/** Until the next look, in ms. Reading a large page takes longer, so it is read less often. */
+let pause = 400;
+let looking: ReturnType<typeof setTimeout> | undefined;
+
+function lookSoon(): void {
+  looking ??= setTimeout(() => {
+    looking = undefined;
+    const began = performance.now();
+    void offerSignIns();
+    pause = Math.min(5_000, Math.max(400, (performance.now() - began) * 30));
+  }, pause);
+}
+
+/** Takes the offer away without the user's answer, so it may come back. */
+function dropOffer(): void {
+  looked = "";
+  closeOffer();
 }
 
 /** Sign-in forms first: the others are not for a saved login. */
@@ -215,6 +254,8 @@ async function refreshCard(): Promise<void> {
   const card = await send<Card | Waiting | null>({ page: "card", signIn, login });
   if (card && "waiting" in card) watchSignIn(true);
   if (!card || !("kind" in card)) return;
+  // One thing at a time in that corner, and this one would be lost.
+  dropOffer();
   showCard(card, {
     confirm: async (id, folder, account) => {
       const message: PageMessage =
@@ -234,6 +275,8 @@ startCapture({ send, refreshCard, userActed });
 
 function clickedProvider(provider: SsoProvider): void {
   void send({ page: "sso_click", provider });
+  answered = here();
+  closeOffer();
   // Many sign in through a second window, and this page never navigates.
   watchSignIn();
 }
@@ -261,9 +304,9 @@ document.addEventListener(
     // A field that was focused without the user (autofocus) fires nothing more.
     if (target instanceof HTMLInputElement) {
       if (target === deepActive() && !dropdownFor(target) && isVisible(target)) void suggest(target);
-    } else if (cardOpen() === null) {
-      void offerButtons();
     }
+    // It may have opened a dialog with sign-in buttons, in a shadow root too.
+    lookSoon();
   },
   true,
 );
@@ -306,10 +349,13 @@ chrome.runtime.onMessage.addListener((message: DocumentMessage, sender, respond)
       break;
     case "card":
       void refreshCard();
+      looked = ""; // the vault may just have been opened
+      lookSoon();
       break;
     case "close":
       closeDropdown();
       closeCard();
+      dropOffer();
       clearHighlight();
       break;
   }
@@ -332,15 +378,37 @@ addEventListener("pagehide", () => {
   // A lock would not reach a page that Chrome keeps for Back.
   closeDropdown();
   closeCard();
+  dropOffer();
   clearHighlight();
 });
 addEventListener("pageshow", (e) => {
-  if (e.persisted) void refreshCard();
+  if (!e.persisted) return;
+  void refreshCard();
+  lookSoon();
+});
+
+// Sign-in buttons may be drawn late, or by a dialog, and go once signed in.
+new MutationObserver(lookSoon).observe(document, {
+  subtree: true,
+  childList: true,
+  attributes: true,
+  attributeFilter: ["class", "style", "hidden", "open", "aria-hidden"],
+});
+document.addEventListener("visibilitychange", () => {
+  // Unlocked meanwhile, perhaps.
+  if (!offerOpen()) looked = "";
+  lookSoon();
 });
 
 void refreshCard();
+void offerSignIns();
 // Pages that draw themselves late may show a sign-in form, or a part of one, first.
-for (const ms of [1_500, 5_000]) setTimeout(() => void refreshCard(), ms);
+for (const ms of [1_500, 5_000]) {
+  setTimeout(() => {
+    void refreshCard();
+    lookSoon();
+  }, ms);
+}
 // The user may have clicked into a field before this script ran.
 {
   const field = deepActive();

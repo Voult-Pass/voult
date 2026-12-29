@@ -73,10 +73,12 @@ to `test_patterns.py`; there are no rules for single sites.
 - **Where the list is.** Under the field's drawn box (its border may belong to a
   parent), above it if there is no room, following it as the page moves.
 - **Sign in with X.** A click on a provider's button is remembered and offered for
-  saving once the user is back on the site. A saved one is listed under the
-  sign-in fields or, on a page with only buttons, once under the button at the
-  first click or key press. Choosing it scrolls to the button and draws a border
-  round it. We never click it.
+  saving once the user is back on the site. A page that has the button of a saved
+  one shows it by itself, in the corner under the toolbar, where the save card
+  shows too. Choosing it draws a border round the button and scrolls to it if it
+  is out of sight. We never click it. It stays until it is chosen or closed (then
+  not again on that page), the button is gone, or Voult locks. It is also in the
+  list under the sign-in fields when the corner does not show it.
 - **Saving.** A submitted form is certain; a click, Enter or leaving the page with
   the fields filled in is a guess. A login is held while the site still asks to
   sign in, because it may have been refused, and dropped if the user leaves such a
@@ -107,6 +109,11 @@ to `test_patterns.py`; there are no rules for single sites.
   fire trusted events too, and would turn our UI into a way to test whether a
   login or a password is saved. So an autofocused field shows suggestions on the
   first click or key, not on load.
+- The one exception is a saved "Sign in with X" (`offerSignIns` in `content.ts`),
+  which shows on load. The worker answers that question with logins that have no
+  password, and none others. The names are in our closed shadow root, but the
+  page's own scripts can tell that something is shown, and so that a provider
+  sign-in is saved for this site. That is the price of not waiting for a click.
 - Locking takes suggestions and save cards off every page.
 - A computer can hold several vaults; the daemon says which is selected. The
   popup's header switches (`switch_vault`, from our own pages only, which locks

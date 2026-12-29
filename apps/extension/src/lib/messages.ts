@@ -18,6 +18,11 @@ export type CapturedForm = "login" | "signup" | "change";
 /** From a page. The origin is never part of it: the worker takes Chrome's. */
 export type PageMessage =
   | { page: "suggest" }
+  /**
+   * The saved provider sign-ins, asked by a page with such buttons without the
+   * user doing anything: `Login[]`, never with one that has a password.
+   */
+  | { page: "sso_logins" }
   | { page: "unlock" }
   /** `usernameOnly` when the page has no password field yet. */
   | { page: "fill"; item: ItemId; link: boolean; usernameOnly: boolean }

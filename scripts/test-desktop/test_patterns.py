@@ -268,6 +268,14 @@ def led_link():
                   "Create your account")
 
 
+def late_buttons():
+    """A dialog with the buttons, drawn long after the page and closed again."""
+    return """<h1>Log in to Store</h1><div id="box"></div><script>
+const show = () => box.innerHTML = '<button type="button" id="g">Continue with Google</button>';
+const hide = () => box.innerHTML = '';
+</script>"""
+
+
 def below_fold():
     google = '<button type="button" class="btn social" id="g">%s<span>Continue with Google</span></button>' % GLYPH
     github = '<button type="button" class="btn social" id="gh">%s<span>Continue with GitHub</span></button>' % GLYPH
@@ -413,7 +421,7 @@ def render(host, path, query):
         "/popup-signup": window_signup, "/oauth/popup": popup_login, "/oauth/buttons": buttons_only,
         "/forgot": forgot, "/recover": recover, "/shadow-form": shadow_form,
         "/registered": registered, "/oauth/frame": framed_google, "/oauth/led": led_link,
-        "/oauth/below": below_fold, "/div-modal": div_modal,
+        "/oauth/below": below_fold, "/oauth/late": late_buttons, "/div-modal": div_modal,
         "/step/clipped": lambda: hidden_step("clipped"), "/step/aside": lambda: hidden_step("aside"),
         "/oauth/fields": lambda: fields_and_button(True), "/oauth/nobutton": lambda: fields_and_button(False),
     }
@@ -1109,26 +1117,97 @@ def ringed(w, element="g"):
         "ring %r, button %r" % (ring, button)
 
 
+def the_offer(tab):
+    return our_rect(tab, aria_label="Voult: saved sign-ins")
+
+
+def in_corner(tab):
+    rect, width = the_offer(tab), tab.js("document.documentElement.clientWidth")
+    assert rect and abs(rect[1] - 16) < 1 and 0 <= width - rect[2] <= 32, "offer at %r of %r" % (rect, width)
+
+
 def test_offer(w):
-    w.seed(sso_login(w))
-    w.tab.go(w.url("/oauth/buttons"))
-    no_card(w.tab, 3)
-    assert not w.seen("logins_for"), "asked for logins on load"
-    w.tab.click("#blank")
-    wait(lambda: w.tab.button("Sign in with Google"), what="the offer")
-    time.sleep(0.5)
-    listed, button = the_list(w.tab), page_rect(w.tab, "g")
-    w.tab.shot("patterns-offer")
-    assert -0.5 <= listed[1] - button[3] <= 12.5, "list %r not below button %r" % (listed, button)
-    before = w.tab.js("[g.getAttribute('style'), g.outerHTML]")
-    w.tab.press("Sign in with Google")
-    ringed(w)
-    w.tab.shot("patterns-ring")
-    assert w.tab.js("window.clicked === undefined"), "Voult clicked the site's button"
-    assert w.tab.js("[g.getAttribute('style'), g.outerHTML]") == before, "the page's element was changed"
-    w.tab.click("#g")
-    wait(lambda: w.tab.js("window.clicked") == 1, what="the real click reaches the button")
-    wait(lambda: our_rect(w.tab, cls="ring") is None, what="ring cleared")
+    """Opening the page is enough: nothing is clicked or typed before it shows."""
+    problems = Problems(w, "offer")
+
+    def shows():
+        w.seed(sso_login(w))
+        w.tab.go(w.url("/oauth/buttons"))
+        w.tab.see("Sign in with Google")
+        in_corner(w.tab)
+        w.tab.shot("patterns-offer")
+        time.sleep(3)  # it stays
+        before = w.tab.js("[g.getAttribute('style'), g.outerHTML]")
+        w.tab.press("Sign in with Google")
+        ringed(w)
+        w.tab.shot("patterns-ring")
+        assert the_offer(w.tab) is None, "still open"
+        assert w.tab.js("window.clicked === undefined"), "Voult clicked the site's button"
+        assert w.tab.js("[g.getAttribute('style'), g.outerHTML]") == before, "the page's element was changed"
+        w.tab.click("#g")
+        wait(lambda: w.tab.js("window.clicked") == 1, what="the real click reaches the button")
+        wait(lambda: our_rect(w.tab, cls="ring") is None, what="ring cleared")
+        no_card(w.tab, 2)
+
+    def closed():
+        w.seed(sso_login(w))
+        w.tab.go(w.url("/oauth/buttons"))
+        w.tab.see("Sign in with Google")
+        w.tab.press("Close")
+        w.tab.js("document.body.append('later')")
+        w.tab.click("#blank")
+        no_card(w.tab, 3)
+
+    def others():
+        """A password login waits for its field, and another provider has no button here."""
+        w.seed(w.login(), {"url": w.origin(), "sso": [{"provider": "slack", "account": "sam"}], "title": "Shop"})
+        for path in ("/oauth/fields", "/oauth/buttons", "/failed?form"):
+            w.tab.go(w.url(path))
+            no_card(w.tab, 3)
+
+    def beside_password():
+        w.seed(w.login(), sso_login(w))
+        w.tab.go(w.url("/oauth/fields"))
+        w.tab.see("Sign in with Google")
+        in_corner(w.tab)
+        assert "sam@example.com" not in w.tab.ui(), "a password login on load: %r" % w.tab.ui()
+        w.tab.click("#u")
+        wait(lambda: the_list(w.tab), what="the list under the field")
+        w.tab.see("sam@example.com")
+        assert len([r for r in rows(w.tab) if "Google" in r]) == 1, "shown twice: %r" % rows(w.tab)
+        w.tab.shot("patterns-offer-and-list")
+        w.tab.key("Escape", 27)
+        w.tab.press("Close")
+        w.tab.click("#u")  # closed in the corner, it is still under the field
+        wait(lambda: len(rows(w.tab)) == 2, what="both in the list, have %r" % rows(w.tab))
+
+    def lock():
+        w.seed(sso_login(w), state="locked")
+        w.tab.go(w.url("/oauth/buttons"))
+        no_card(w.tab, 3)
+        w.set_state("unlocked")
+        w.tab.see("Sign in with Google")
+        w.set_state("locked")
+        no_card_soon(w.tab)
+
+    def drawn_late():
+        w.seed(sso_login(w))
+        w.tab.go(w.url("/oauth/late"))
+        no_card(w.tab, 6)
+        w.tab.js("show()")
+        w.tab.see("Sign in with Google")
+        w.tab.js("hide()")
+        no_card_soon(w.tab)
+
+    for name, run in (("others", others), ("closed", closed), ("shows", shows),
+                      ("beside_password", beside_password), ("lock", lock), ("drawn_late", drawn_late)):
+        problems.case(name, run)
+    problems.done()
+
+
+def no_card_soon(tab):
+    wait(lambda: tab.ui() == "", 5, "gone")
+    no_card(tab, 1.5)
 
 
 def test_field_offer(w):
@@ -1137,6 +1216,8 @@ def test_field_offer(w):
     def ring():
         w.seed(sso_login(w))
         w.tab.go(w.url("/oauth/fields"))
+        w.tab.see("Sign in with Google")
+        w.tab.press("Close")
         w.tab.click("#u")
         w.tab.press("Sign in with Google")
         ringed(w)
@@ -1182,7 +1263,6 @@ def test_frame_button(w):
     def pointed_at():
         w.seed(sso_login(w))
         w.tab.go(w.url("/oauth/frame"))
-        w.tab.click("#blank")
         w.tab.press("Sign in with Google")
         ringed(w)
         w.tab.shot("patterns-frame-ring")
@@ -1223,48 +1303,20 @@ def test_modal_escape(w):
 
 
 def test_below_fold(w):
+    """Both providers at once, and the page scrolls to the one picked."""
     github = {"url": w.origin(), "sso": [{"provider": "github", "account": "octo-sam"}], "title": "Shop GitHub"}
     w.seed(sso_login(w), github)
-
-    def scrolled():
-        w.tab.go(w.url("/oauth/below"))
-        w.tab.js("scrollTo(0, 1700)")
-        time.sleep(0.4)
-        w.tab.click("#terms")
-        wait(lambda: len(rows(w.tab)) == 2, what="both providers in one list, have %r" % rows(w.tab))
-        time.sleep(0.6)
-
-    w.tab.go(w.url("/oauth/below"))
-    assert page_rect(w.tab, "g")[1] > 1900, "the button is not below the fold"
-    w.tab.click("#blank")
-    no_card(w.tab, 3)
-    w.tab.js("scrollTo(0, 1700)")
-    no_card(w.tab, 1)  # not by itself
-    w.tab.click("#terms")
-    wait(lambda: the_list(w.tab), what="the offer")
-    time.sleep(0.6)
-    listed, button = the_list(w.tab), page_rect(w.tab, "g")
-    w.tab.shot("patterns-below-fold")
-    assert -0.5 <= listed[1] - button[3] <= 12.5, "list %r not below button %r" % (listed, button)
-    found = rows(w.tab)
-    assert len(list(ours(w.tab, aria_label="Voult suggestions"))) == 1 and len(found) == 2 \
-        and any("Google" in r for r in found) and any("GitHub" in r for r in found), "rows %r" % found
-
-    # The empty end of the list's own heading.
-    head = our_rect(w.tab, cls="head")
-    w.tab.mouse(head[2] - 20, (head[1] + head[3]) / 2)
-    time.sleep(1)
-    assert len(list(ours(w.tab, aria_label="Voult suggestions"))) == 1, "after a click on the list: %r" % w.tab.ui()
-    w.tab.key("Escape", 27)
-    wait(lambda: the_list(w.tab) is None, 3, "closed")
-    w.tab.mouse(head[2] - 20, (head[1] + head[3]) / 2)  # where it was
-    w.tab.click("#terms")
-    no_card(w.tab, 2)
-
     for label, element in (("Sign in with Google", "g"), ("Sign in with GitHub", "gh")):
-        scrolled()
+        w.tab.go(w.url("/oauth/below"))
+        assert page_rect(w.tab, "g")[1] > 1900, "the button is not below the fold"
+        wait(lambda: len(rows(w.tab)) == 2, what="both providers, have %r" % rows(w.tab))
+        in_corner(w.tab)
+        w.tab.shot("patterns-below-fold")
+        assert w.tab.js("scrollY") == 0, "scrolled by itself"
         w.tab.press(label)
         ringed(w, element)
+        at = page_rect(w.tab, element)
+        assert 0 <= at[1] and at[3] <= w.tab.js("innerHeight"), "not in view: %r" % (at,)
         w.tab.shot("patterns-below-ring-" + element)
 
 
@@ -1274,7 +1326,6 @@ def test_led_link(w):
     def pointed_at():
         w.seed(sso_login(w))
         w.tab.go(w.url("/oauth/led"))
-        w.tab.click("#blank")
         w.tab.press("Sign in with Google")
         ringed(w)
         w.tab.shot("patterns-led-ring")

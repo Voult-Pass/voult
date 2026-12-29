@@ -12,7 +12,7 @@
 `truth.json` (or --truth FILE), what should happen on each page, written from the
 survey's screenshots. Sites change: look at the page before believing a failure.
 `{id: {"page": "ok|blocked|gone", "fields": {key: "logins|generate|nothing"},
-"providers": {"google": button key}, "rules": {"min", "max", "lower", "upper",
+"providers": {"google": button key}, "also": [providers with no key], "rules": {"min", "max", "lower", "upper",
 "digit", "symbol", "symbols_allowed", "no_symbols"}}}`.
 
 Options of survey and check: --only id,id  --kind k  --held (only held pages;
