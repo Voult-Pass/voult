@@ -422,3 +422,10 @@ Switcher, shortcuts, lock screen, setup as "Add a vault", grouped settings, reco
 - **A draft belongs to the connections that take part in the setup**, not only to the one that asked for it. A browser cannot switch away from it (`Code::Busy`). A join goes on without its window; if it then fails, the vault before is selected.
 - **The engine reports two more things**: `Entry` (its state in the list) and `Ended` (its thread stopped, also by a panic). A vault whose engine stopped is `Damaged` until the next start.
 - **The lock screen has no switcher while there is one vault.** A second one is added from the sidebar.
+
+### Still open
+
+- `packaging/linux/test-vm.py` with an upgrade from the installed package, and `kill.py` at its full 1,000 kills (66 were run).
+- Memory of the daemon with 8 locked vaults of 1,000 items each, and 8 network endpoints at once (sections 11 M5 and 12).
+- Two vaults in one real Drive or Dropbox account. Checked only against `fake_cloud.py`.
+- `test_extension.py` `states` and `stuck` were not passing: after the browser helper is killed the popup stays blank. `states` fails the same way on `876dba6`, before this change.

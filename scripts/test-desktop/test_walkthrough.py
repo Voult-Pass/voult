@@ -427,7 +427,7 @@ def test_second(d, world):
     shot(d, "2-3-b-number")
     a.use()
     app.wait_node(d, "Allow", "button")
-    screens.said(d, "%s wants to join" % COMPUTER_B)
+    screens.said(d, "Add %s to " % COMPUTER_B)
     on_a = number(d)
     shot(d, "2-4-a-asks")
     assert on_a and on_a == on_b, (on_a, on_b)

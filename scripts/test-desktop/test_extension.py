@@ -1431,6 +1431,10 @@ def test_popup_vaults(w):
     w.fake("state", state="unlocked")
     w.fake("seed", items=[w.login()])
 
+    # The helper notices the new daemon a moment later.
+    popup = w.popup_tab()
+    popup.shows("sam@example.com", timeout=30)
+    w.close(popup)
     w.tab.go(w.url("/login"))
     w.tab.click("#p")
     w.tab.see("sam@example.com")
