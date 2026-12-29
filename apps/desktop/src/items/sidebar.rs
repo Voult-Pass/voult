@@ -1,5 +1,5 @@
-//! The vault switcher, folders and the other places, with the sync line at the
-//! foot. Folders are made, renamed and removed here.
+//! Folders and the other places. At the foot are the sync line, Trash and one
+//! row with the vault switcher and Settings. Folders are made, renamed and removed here.
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
@@ -436,8 +436,6 @@ impl Render for Sidebar {
             );
             folders.push(div().flex().flex_col().flex_none().child(new));
         }
-        // The vault on top, set apart from the places in it.
-        let top = part(self.switcher.clone()).pb(theme::at(8.));
         let all = self.entry(
             "all",
             "items",
@@ -455,14 +453,21 @@ impl Render for Sidebar {
             Place::Trash,
             cx,
         );
-        let settings = self.entry(
-            "settings",
-            "settings",
-            "Settings",
-            None,
-            Place::Settings(Section::Locking),
-            cx,
-        );
+        let nav = self.nav.clone();
+        let settings = ui::icon_button("settings", "settings", "Settings")
+            .filled()
+            .on_click(move |_, _, cx| {
+                nav.update(cx, |nav, cx| nav.go(Place::Settings(Section::Locking), cx))
+            });
+        // What is about the vault as a whole, set apart from the places in it.
+        let foot = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(theme::at(8.))
+            .pt(theme::at(8.))
+            .child(div().flex_1().min_w_0().child(self.switcher.clone()))
+            .child(settings);
         let column = div()
             .flex()
             .flex_col()
@@ -474,10 +479,10 @@ impl Render for Sidebar {
             .pb_2()
             .gap(BETWEEN);
         if low(window) {
-            let mut parts = vec![top, part(all)];
+            let mut parts = vec![part(all)];
             parts.extend(folders);
             parts.extend(sync.map(part));
-            parts.extend([part(trash), part(settings)]);
+            parts.extend([part(trash), foot]);
             let parts = self.follow.parts(parts, window, cx);
             return column
                 .id("sidebar")
@@ -488,7 +493,6 @@ impl Render for Sidebar {
         }
         let folders = self.follow.parts(folders, window, cx);
         column
-            .child(top)
             .child(all)
             .child(
                 // The folders scroll between "All items" and the foot.
@@ -520,7 +524,7 @@ impl Render for Sidebar {
             )
             .children(sync)
             .child(trash)
-            .child(settings)
+            .child(foot)
             .into_any_element()
     }
 }

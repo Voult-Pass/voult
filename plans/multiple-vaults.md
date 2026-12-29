@@ -17,7 +17,7 @@ Today one computer holds one vault, sorted into folders. After this, a computer 
 
 ### 1.1 Acceptance walkthroughs
 
-1. **Add.** With Personal open, choose the vault name at the top of the sidebar, then **Add a vault…**. Personal locks. Create Work, save its recovery file. Work is open.
+1. **Add.** With Personal open, choose the vault name at the foot of the sidebar, then **Add a vault…**. Personal locks. Create Work, save its recovery file. Work is open.
 2. **Switch.** Press `Ctrl+1`. Work locks, "Unlock Personal" appears with the cursor in the password field. Type, Enter: Personal is open. Two steps, no mouse.
 3. **Restart.** The lock screen names the vault used last and lists the others.
 4. **Browser.** With Personal selected, a site saved only in Work offers nothing. Choose Work in the popup: the unlock window for Work opens, and after the password the login is offered.
@@ -264,7 +264,7 @@ Setup and rename say it: "This name can be seen on this computer while the vault
 
 ## 8. App (`apps/desktop`, on Stormglass)
 
-**Switcher** (new `apps/desktop/src/vaults.rs`; used by the sidebar, the lock screen and the small unlock window). At the top of the sidebar, above "All items" (`items/sidebar.rs` SG): the vault's name with a chevron, height of a normal row. It opens a menu:
+**Switcher** (new `apps/desktop/src/vaults.rs`; used by the sidebar, the lock screen and the small unlock window). At the foot of the sidebar, with Settings as an icon button to its right (`items/sidebar.rs` SG; moved from the top on 2026-12-29 at the user's request): the vault's name with a chevron, height of a normal row. The menu opens upwards. It opens a menu:
 
 ```
   Personal          Ctrl+1   ✓

@@ -121,6 +121,11 @@ impl Button {
         self.kind = Kind::Ghost;
         self
     }
+    /// Gives an icon button the fill of a normal one.
+    pub fn filled(mut self) -> Self {
+        self.kind = Kind::Normal;
+        self
+    }
     pub fn icon(mut self, name: &'static str) -> Self {
         self.icon = Some(name);
         self

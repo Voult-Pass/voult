@@ -147,7 +147,7 @@ pub fn shortcut(action: &keys::SwitchVault, cx: &mut App) {
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Look {
-    /// A row of the sidebar.
+    /// At the foot of the sidebar, beside Settings. Its menu opens upwards.
     Sidebar,
     /// Under the title of a screen at the door.
     Door,
@@ -257,7 +257,7 @@ impl Switcher {
     }
 
     /// The button: the selected vault's name.
-    fn trigger(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn trigger(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let session = daemon::session(cx);
         let session = session.read(cx);
         let selected = session.vault();
@@ -290,13 +290,18 @@ impl Switcher {
                 None => this.open(window, cx),
             }))
             .map(|d| match self.look {
-                // In line with the rows of the sidebar.
+                // Its icon stands under those of the rows above.
                 Look::Sidebar => d
                     .w_full()
                     .gap(theme::at(10.))
                     .px(theme::at(10.))
-                    .hover(|s| s.bg(color(theme::PANE)))
-                    .child(ui::icon("vault", color(theme::TEXT))),
+                    .bg(color(theme::CONTROL))
+                    .hover(|s| s.bg(color(theme::CONTROL_HOVER)))
+                    // Beside Settings a narrow sidebar has room for the icon
+                    // or the name, and the name says more.
+                    .when(!theme::tight(window), |d| {
+                        d.child(ui::icon("vault", color(theme::TEXT)))
+                    }),
                 Look::Door => d
                     .max_w_full()
                     .gap(theme::at(8.))
@@ -321,7 +326,14 @@ impl Switcher {
                 .items_center()
                 .gap(theme::at(4.))
                 .when(other, |d| d.child(dot()))
-                .child(ui::icon("chevron-down", color(theme::MUTED))),
+                .child(ui::icon(
+                    // Where its menu opens.
+                    match self.look {
+                        Look::Sidebar => "chevron-up",
+                        Look::Door => "chevron-down",
+                    },
+                    color(theme::MUTED),
+                )),
         )
     }
 
@@ -513,7 +525,7 @@ fn item(id: impl Into<ElementId>, name: String, at: usize, focus: &FocusHandle) 
 
 impl Render for Switcher {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let trigger = self.trigger(cx);
+        let trigger = self.trigger(window, cx);
         let panel = self.panel(window, cx);
         let menu = panel.map(|panel| {
             let room = window.viewport_size();
@@ -534,15 +546,14 @@ impl Render for Switcher {
                 }),
             );
             let anchor = match self.look {
-                Look::Sidebar => Anchor::TopLeft,
+                Look::Sidebar => Anchor::BottomLeft,
                 Look::Door => Anchor::TopCenter,
             };
             div()
                 .absolute()
-                .top_full()
                 .map(|d| match self.look {
-                    Look::Sidebar => d.left_0(),
-                    Look::Door => d.left(relative(0.5)),
+                    Look::Sidebar => d.top_0().left_0(),
+                    Look::Door => d.top_full().left(relative(0.5)),
                 })
                 .child(
                     deferred(anchored().position(point(px(0.), px(0.))).child(behind))
@@ -553,7 +564,7 @@ impl Render for Switcher {
                         anchored()
                             .anchor(anchor)
                             .snap_to_window_with_margin(margins)
-                            .child(div().pt(theme::at(4.)).child(panel)),
+                            .child(div().py(theme::at(4.)).child(panel)),
                     )
                     .with_priority(4),
                 )
