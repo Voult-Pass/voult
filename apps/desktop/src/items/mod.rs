@@ -301,9 +301,13 @@ impl ItemsScreen {
     }
 
     /// One step back: out of the editor, the history, the details, the
-    /// selection. Then the shell clears the search.
+    /// selection. Then the shell clears the search. In the search field, what is
+    /// typed there goes first.
     fn back(&mut self, _: &keys::Back, window: &mut Window, cx: &mut Context<Self>) {
-        if self.editor.is_some() {
+        let search = self.search.read(cx);
+        if search.focus_handle(cx).is_focused(window) && !search.value().is_empty() {
+            cx.propagate();
+        } else if self.editor.is_some() {
             if !self.keep_edits(Then::Close, window, cx) {
                 self.close_editor(cx);
                 self.list.focus(window, cx);
