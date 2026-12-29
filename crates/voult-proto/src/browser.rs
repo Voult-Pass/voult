@@ -102,6 +102,15 @@ pub enum Request {
     Folders,
     Generate {
         options: Options,
+        /// The only symbols the site takes (`generator::generate_from`).
+        #[serde(default)]
+        symbols: Option<String>,
+    },
+    /// Whether a login typed on `origin` may be offered on `page`: the same
+    /// origin or registrable domain. Reads no items, so needs no unlock.
+    SameSite {
+        origin: String,
+        page: String,
     },
     /// See `app::Request::Copied`.
     Copied {
@@ -145,6 +154,7 @@ pub enum Reply {
     },
     Id(ItemId),
     Origins(Vec<String>),
+    SameSite(bool),
     /// By origin; those without one are left out.
     Icons(BTreeMap<String, String>),
 }

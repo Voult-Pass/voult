@@ -38,6 +38,15 @@ pub enum SsoProvider {
     Apple,
     Microsoft,
     Custom,
+    // Frames hold the position, so new ones go at the end.
+    Facebook,
+    X,
+    Linkedin,
+    Gitlab,
+    Bitbucket,
+    Discord,
+    Slack,
+    Amazon,
 }
 
 /// "Continue with X". `account` is empty when it is not known.
@@ -123,7 +132,7 @@ pub fn upsert_sso(existing: &[SsoSignIn], new: SsoSignIn) -> Vec<SsoSignIn> {
 
 /// Domains where a provider's accounts live, subdomains included. Narrow on
 /// purpose: `google.com` would claim every Google property.
-const ACCOUNT_DOMAINS: [(&str, SsoProvider); 8] = [
+const ACCOUNT_DOMAINS: [(&str, SsoProvider); 17] = [
     ("github.com", SsoProvider::Github),
     ("gmail.com", SsoProvider::Google),
     ("googlemail.com", SsoProvider::Google),
@@ -132,6 +141,16 @@ const ACCOUNT_DOMAINS: [(&str, SsoProvider); 8] = [
     ("hotmail.com", SsoProvider::Microsoft),
     ("live.com", SsoProvider::Microsoft),
     ("icloud.com", SsoProvider::Apple),
+    ("facebook.com", SsoProvider::Facebook),
+    ("x.com", SsoProvider::X),
+    ("twitter.com", SsoProvider::X),
+    ("linkedin.com", SsoProvider::Linkedin),
+    ("gitlab.com", SsoProvider::Gitlab),
+    ("bitbucket.org", SsoProvider::Bitbucket),
+    ("discord.com", SsoProvider::Discord),
+    ("slack.com", SsoProvider::Slack),
+    // Not all of `amazon.com`: an AWS user name is not an Amazon account.
+    ("www.amazon.com", SsoProvider::Amazon),
 ];
 
 /// The provider whose accounts live on this origin (`github.com` → GitHub).
@@ -210,6 +229,14 @@ impl SsoProvider {
             Self::Github => "GitHub",
             Self::Apple => "Apple",
             Self::Microsoft => "Microsoft",
+            Self::Facebook => "Facebook",
+            Self::X => "X",
+            Self::Linkedin => "LinkedIn",
+            Self::Gitlab => "GitLab",
+            Self::Bitbucket => "Bitbucket",
+            Self::Discord => "Discord",
+            Self::Slack => "Slack",
+            Self::Amazon => "Amazon",
             Self::Custom => "SSO",
         }
     }

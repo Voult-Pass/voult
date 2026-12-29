@@ -14,11 +14,19 @@ use crate::items::model;
 use crate::theme::{self, color};
 use crate::ui;
 
-const PROVIDERS: [SsoProvider; 5] = [
+const PROVIDERS: [SsoProvider; 13] = [
     SsoProvider::Google,
     SsoProvider::Github,
     SsoProvider::Apple,
     SsoProvider::Microsoft,
+    SsoProvider::Facebook,
+    SsoProvider::X,
+    SsoProvider::Linkedin,
+    SsoProvider::Gitlab,
+    SsoProvider::Bitbucket,
+    SsoProvider::Discord,
+    SsoProvider::Slack,
+    SsoProvider::Amazon,
     SsoProvider::Custom,
 ];
 

@@ -1148,7 +1148,17 @@ fn browser_requests() {
         b::SaveOffer::Update { item, .. } if item == id
     ));
     assert!(matches!(check(exact, "kim", "pw"), b::SaveOffer::Save));
+    // With no user name, a known password is nothing new, and a new one is for
+    // the only login here.
     assert!(matches!(check(exact, "", "pw"), b::SaveOffer::Nothing));
+    assert!(matches!(
+        check(exact, "", "new"),
+        b::SaveOffer::Update { item, .. } if item == id
+    ));
+    assert!(matches!(
+        check("https://none.example", "", "pw"),
+        b::SaveOffer::Save
+    ));
 
     t.browser(b::Request::Update {
         item: id,
@@ -1172,6 +1182,44 @@ fn browser_requests() {
     };
     let new = saved(save());
     assert_eq!(saved(save()), new);
+    // Without a user name: saved once, and updated like any other.
+    let nameless = |password: &str| {
+        saved(t.browser(b::Request::Save {
+            origin: "https://step.example".into(),
+            username: String::new(),
+            password: Text::new(password),
+            title: None,
+            folder: None,
+        }))
+    };
+    let step = nameless("one");
+    assert_eq!(nameless("one"), step);
+    assert!(matches!(
+        check("https://step.example", "", "two"),
+        b::SaveOffer::Update { item, .. } if item == step
+    ));
+    t.browser(b::Request::Update {
+        item: step,
+        origin: "https://step.example".into(),
+        password: Text::new("two"),
+    })
+    .unwrap();
+    assert_eq!(t.reveal(step, "password", 0), "two");
+    // Two logins here: which one changed cannot be told.
+    assert_ne!(nameless("three"), step);
+    assert!(matches!(
+        check("https://step.example", "", "four"),
+        b::SaveOffer::Save
+    ));
+    let symbols = |symbols: String| {
+        t.browser(b::Request::Generate {
+            options: Default::default(),
+            symbols: Some(symbols),
+        })
+    };
+    assert!(symbols("!".repeat(128)).is_ok());
+    assert_eq!(symbols("!".repeat(129)).unwrap_err().code, Code::Invalid);
+
     let row = t.view(new).row;
     let personal = t.list().folders[0].id;
     assert_eq!(
