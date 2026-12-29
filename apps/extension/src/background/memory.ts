@@ -1,6 +1,7 @@
 // What the worker remembers per tab. Memory only: a captured password must
 // never reach any storage area.
 
+import type { CapturedForm } from "../lib/messages.ts";
 import type { ItemId, SsoProvider } from "./protocol.ts";
 
 /**
@@ -8,6 +9,8 @@ import type { ItemId, SsoProvider } from "./protocol.ts";
  * login picked there (its id, never its password) or the name that was typed.
  */
 export interface Chosen {
+  /** Where: it says nothing about who signs in on another site. */
+  origin: string;
   item?: ItemId;
   username: string;
 }
@@ -27,8 +30,11 @@ export interface Submitted {
   password: string;
   /** A form was submitted; otherwise it only looks as if the user signed in. */
   sure: boolean;
-  /** Typed into a sign-in form, so the site may have refused it. */
-  login: boolean;
+  form: CapturedForm;
+  /** The page still asks to sign in, so it may just have refused this. */
+  held: boolean;
+  /** The user has seen it offered. */
+  shown: boolean;
 }
 
 /** A "Continue with X" click waiting for the return trip. */
@@ -97,18 +103,31 @@ export class TabMemory {
   /**
    * Keeps a captured login. The same one again keeps its id, so the card that
    * is open stays good. A guess never takes the place of a form that was
-   * submitted with another password, unless that was a login: it may have been
-   * refused, and this the second try.
+   * submitted with another password, unless that was a login (it may have been
+   * refused, and this the second try) or, for another site, was already offered.
    */
-  capture(tab: number, login: Omit<Submitted, "id">): void {
+  capture(tab: number, login: Omit<Submitted, "id" | "held" | "shown">): void {
     const old = this.get(tab, "submitted");
-    if (old?.sure && !old.login && !login.sure && (old.password !== login.password || old.origin !== login.origin)) return;
+    if (old?.sure && old.form !== "login" && !login.sure) {
+      if (old.origin !== login.origin ? !old.shown : old.password !== login.password) return;
+    }
     const same = old?.origin === login.origin && old.username === login.username && old.password === login.password;
     this.set(tab, "submitted", {
       ...login,
       id: same ? old.id : ++this.ids,
-      sure: login.sure || (old?.password === login.password && old.sure === true),
+      sure: login.sure || (same && old.sure),
+      held: login.form === "login",
+      shown: same && old.shown,
     });
+  }
+
+  /** Notes what a page showed about the capture in `tab`. */
+  note(tab: number, seen: Partial<Pick<Submitted, "held" | "shown">>): void {
+    const entry = this.get(tab, "submitted");
+    if (!entry) return;
+    const held = entry.held;
+    Object.assign(entry, seen);
+    if (entry.held !== held) this.changed(tab);
   }
 
   /** The same click again keeps its id, as above. */

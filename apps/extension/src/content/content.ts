@@ -5,11 +5,12 @@
 
 import type { Login, SsoProvider } from "../background/protocol.ts";
 import type { Card, DocumentMessage, Done, PageMessage, Suggestions, Waiting } from "../lib/messages.ts";
-import { startCapture, watchSignIn } from "./capture.ts";
+import { keepGenerated, startCapture, watchSignIn } from "./capture.ts";
 import { cardOpen, closeCard, showCard } from "./card.ts";
 import { credentialForms, deepActive, eventTarget, formOf, isVisible, type CredentialForm } from "./detect.ts";
 import { closeDropdown, dropdownFor, dropdownOpen, loginRow, showDropdown, type Row } from "./dropdown.ts";
 import { setInputValue } from "./fill.ts";
+import { recovers } from "./fields.ts";
 import { clearHighlight, highlight } from "./highlight.ts";
 import { findOffers, PROVIDER_LABELS, providerForClick, providerForFrame, type OAuthOffer } from "./oauth.ts";
 import { passwordPlan, type PasswordPlan } from "./rules.ts";
@@ -176,26 +177,30 @@ function fill(username: string, password: string | null): void {
   if (password !== null && form?.current) setInputValue(form.current, password);
 }
 
-/** What is being generated, and which of the plan's options was asked for last. */
-let making: { field: HTMLInputElement; plan: PasswordPlan; step: number } | null = null;
+/** What is being generated, which of the plan's options was asked for last, and how often. */
+let making: { field: HTMLInputElement; plan: PasswordPlan; step: number; tries: number } | null = null;
 
-function generate(field: HTMLInputElement, plan: PasswordPlan, step = 0): void {
-  making = { field, plan, step };
+/** Some rules ("starts with a letter") are met by chance, so one refusal says little. */
+const TRIES = 5;
+
+function generate(field: HTMLInputElement, plan: PasswordPlan, step = 0, tries = 1): void {
+  making = { field, plan, step, tries };
   const { symbol_set: symbols, ...options } = plan.options[step];
   void send<Done>({ page: "generate", options, symbols });
 }
 
 function fillNew(password: string): void {
   if (!making) return;
-  const { field, plan, step } = making;
+  const { field, plan, step, tries } = making;
   making = null;
-  // The site's own check says no: ask again, each time for something plainer.
-  if (!plan.accepts(password) && step + 1 < plan.options.length) {
-    generate(field, plan, step + 1);
-    return;
+  // The site's own check says no: ask again, and then for something plainer.
+  if (!plan.accepts(password)) {
+    if (tries < TRIES) return generate(field, plan, step, tries + 1);
+    if (step + 1 < plan.options.length) return generate(field, plan, step + 1);
   }
   const form = formOf(field);
   for (const input of form?.fresh ?? []) setInputValue(input, password);
+  if (form) keepGenerated(form);
 }
 
 // --- Saving ------------------------------------------------------------------
@@ -204,7 +209,8 @@ function fillNew(password: string): void {
 async function refreshCard(): Promise<void> {
   // Whether the page still asks who the user is, so a sign-in has not worked yet.
   const forms = credentialForms();
-  const login = forms.some((f) => f.kind === "login" || f.kind === "step");
+  const login =
+    forms.some((f) => f.kind === "login" || f.kind === "step") || recovers(location.pathname, document.title);
   const signIn = forms.some((f) => f.kind !== "change") || findOffers().length > 0;
   const card = await send<Card | Waiting | null>({ page: "card", signIn, login });
   if (card && "waiting" in card) watchSignIn(true);
@@ -313,10 +319,21 @@ chrome.runtime.onMessage.addListener((message: DocumentMessage, sender, respond)
 
 // A sign-in that returns by way of the history API. An open card stays: pages
 // rewrite their address at any time, and only the user or a lock takes it away.
+let settling: ReturnType<typeof setTimeout> | undefined;
 (window as { navigation?: EventTarget }).navigation?.addEventListener("currententrychange", () => {
-  void refreshCard();
+  // Some rewrite it on every scroll.
+  settling ??= setTimeout(() => {
+    settling = undefined;
+    void refreshCard();
+  }, 300);
 });
 // Back to a page Chrome kept whole, which runs no script again.
+addEventListener("pagehide", () => {
+  // A lock would not reach a page that Chrome keeps for Back.
+  closeDropdown();
+  closeCard();
+  clearHighlight();
+});
 addEventListener("pageshow", (e) => {
   if (e.persisted) void refreshCard();
 });

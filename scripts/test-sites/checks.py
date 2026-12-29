@@ -292,7 +292,7 @@ class Page:
             te.wait(lambda: "@sso.example" in ui_text(ours(self.tab)), 2)
         text = ui_text(ours(self.tab))
         listed = [p for p in providers if "%s@sso.example" % p in text]
-        if listed:
+        if providers:
             self.shots += 1
             screenshot(self.tab, os.path.join(self.args.out, "check", "%s-%d.png" % (self.site["id"], self.shots)))
         pressed = False

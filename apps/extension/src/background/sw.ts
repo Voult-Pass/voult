@@ -12,6 +12,7 @@ import type {
   ItemId,
   Login,
   PasswordOptions,
+  SaveOffer,
   SsoProvider,
   VaultId,
   VaultName,
@@ -403,7 +404,7 @@ async function fill(target: Target, item: ItemId, link: boolean, usernameOnly: b
   if (usernameOnly) {
     // The password is not requested until the page asks for it.
     sameVault(asked);
-    tabs.set(target.tab, "chosen", { item, username: login.username });
+    tabs.set(target.tab, "chosen", { origin: target.origin, item, username: login.username });
     await send(target, { do: "fill", username: login.username, password: null });
   } else {
     const creds = await host.request({ do: "fill", item, origin: target.origin }, "credentials");
@@ -452,8 +453,12 @@ async function destinations(): Promise<Pick<Card, "folders" | "folder">> {
  * another site, without our script, or taking the card away. Only for a form
  * that was submitted: a guess may be of a password that was refused.
  */
+function offerable(submitted: Submitted | undefined): submitted is Submitted {
+  return !!submitted?.sure && !submitted.held;
+}
+
 function badge(tab: number): void {
-  const text = tabs.get(tab, "submitted")?.sure ? "1" : "";
+  const text = offerable(tabs.get(tab, "submitted")) ? "1" : "";
   // The tab may be gone.
   chrome.action.setBadgeText({ tabId: tab, text }).catch(() => undefined);
   if (text) chrome.action.setBadgeBackgroundColor({ tabId: tab, color: BADGE }).catch(() => undefined);
@@ -476,8 +481,10 @@ function cardVault(): string | undefined {
   return vaults.length > 1 ? (vaultName(vaults, selected) ?? undefined) : undefined;
 }
 
-function checkLogin({ origin, username, password }: Submitted) {
-  return host.request({ do: "check_login", origin, username, password }, "save_offer");
+async function checkLogin({ origin, username, password, form }: Submitted): Promise<SaveOffer> {
+  const offer = await host.request({ do: "check_login", origin, username, password }, "save_offer");
+  // With no name the daemon takes the site's only login. A sign-up is another one.
+  return offer.offer === "update" && !username && form === "signup" ? { offer: "save" } : offer;
 }
 
 /** To the daemon a folder of `null` is the default one and "" is Unfiled. */
@@ -521,10 +528,18 @@ async function card(target: Target, signIn: boolean, login: boolean): Promise<Ca
   // A login, a guess, or a click on a provider, waits until the page stops
   // asking who the user is: it may just have refused them. A submitted sign-up
   // does not: many of those end on the sign-in page.
-  const held = submitted && (submitted.sure ? submitted.login && login : signIn);
+  const held = submitted && ((submitted.form === "login" && login) || (!submitted.sure && signIn));
   const newer = submitted && !submitted.sure && click && click.id > submitted.id;
-  if (submitted && !newer && (await sameSite(submitted.origin, target.origin))) {
-    return held ? { waiting: true } : loginCard(submitted);
+  if (submitted && !newer) {
+    const here = await sameSite(submitted.origin, target.origin);
+    // Another site: the sign-in went on, so our own popup may offer it.
+    tabs.note(target.tab, { held: here && held === true });
+    if (here && held) return { waiting: true };
+    if (here) {
+      const card = await loginCard(submitted);
+      if (card) tabs.note(target.tab, { shown: true });
+      return card;
+    }
   }
   if (!click || !(await sameSite(click.origin, target.origin))) return null;
   if (signIn) return { waiting: true };
@@ -547,7 +562,7 @@ async function pending(): Promise<Card | null> {
   if (status !== "unlocked") return null;
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   const submitted = tab?.id === undefined ? undefined : tabs.get(tab.id, "submitted");
-  return submitted?.sure ? loginCard(submitted) : null;
+  return offerable(submitted) ? loginCard(submitted) : null;
 }
 
 const NOTHING: Done = { ok: false, message: "There is nothing to save any more." };
@@ -597,7 +612,7 @@ function acceptable(msg: PageMessage): boolean {
     case "username":
       return fits(msg.username, MAX_USERNAME);
     case "submitted":
-      return fits(msg.username, MAX_USERNAME) && fits(msg.password, MAX_PASSWORD) && [msg.sure, msg.login].every((b) => typeof b === "boolean");
+      return fits(msg.username, MAX_USERNAME) && fits(msg.password, MAX_PASSWORD) && typeof msg.sure === "boolean" && ["login", "signup", "change"].includes(msg.form);
     case "generate":
       return msg.symbols === null || fits(msg.symbols, MAX_SYMBOLS);
     case "save":
@@ -650,15 +665,24 @@ async function answerPage(msg: PageMessage, target: Target, sender: chrome.runti
     case "username": {
       const chosen = tabs.get(tab, "chosen");
       // The same name keeps the picked login first on the next step.
-      tabs.set(tab, "chosen", chosen?.username === msg.username ? chosen : { username: msg.username });
+      tabs.set(tab, "chosen", chosen?.username === msg.username ? chosen : { origin, username: msg.username });
       return { ok: true } satisfies Done;
     }
     case "submitted": {
       // A username from an earlier step names the account.
-      const username = msg.username || (tabs.get(tab, "chosen")?.username ?? "");
-      // The user chose a password, so a pending SSO click is stale.
-      tabs.delete(tab, "sso");
-      tabs.capture(tab, { origin, username, password: msg.password, sure: msg.sure, login: msg.login });
+      const chosen = msg.username ? undefined : tabs.get(tab, "chosen");
+      const username = chosen && (await sameSite(chosen.origin, origin)) ? chosen.username : msg.username;
+      // The user chose a password here, so a pending click is stale. Not one on
+      // another site: this may be the provider asking for its own password.
+      const click = tabs.get(tab, "sso");
+      if (click && (await sameSite(click.origin, origin))) tabs.delete(tab, "sso");
+      const { password, sure, form } = msg;
+      tabs.capture(tab, { origin, username, password, sure, form });
+      return { ok: true } satisfies Done;
+    }
+    case "gave_up": {
+      const refused = tabs.get(tab, "submitted");
+      if (refused?.form === "login" && refused.held && refused.origin === origin) tabs.settle(refused.id);
       return { ok: true } satisfies Done;
     }
     case "card":
@@ -894,7 +918,7 @@ chrome.tabs.onCreated.addListener(({ id, openerTabId }) => {
 
 // Chrome drops a tab's badge when it navigates.
 chrome.tabs.onUpdated.addListener((tab) => {
-  if (tabs.get(tab, "submitted")?.sure) badge(tab);
+  if (offerable(tabs.get(tab, "submitted"))) badge(tab);
 });
 
 // A sign-up in a window that closes itself is offered in the one that opened it.

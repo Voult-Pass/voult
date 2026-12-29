@@ -354,7 +354,9 @@ function facts(el: Element, signInPage: boolean): ButtonFacts {
   const read = (node: Element) => {
     const classes = node.getAttribute("class");
     if (classes) attrs.push(classes.slice(0, 200));
-    if (node.id) attrs.push(node.id.slice(0, 200));
+    // Not `node.id`: a form with a field of that name answers with the field.
+    const id = node.getAttribute("id");
+    if (id) attrs.push(id.slice(0, 200));
     for (const a of [...node.attributes].slice(0, 20)) {
       if (a.name.startsWith("data-") || a.name === "name" || (a.name === "value" && node === el)) {
         attrs.push(`${a.name}=${a.value.slice(0, 200)}`);

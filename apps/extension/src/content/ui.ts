@@ -75,12 +75,18 @@ function modalAround(el: Element | null): HTMLDialogElement | null {
   return null;
 }
 
+let lookedAt = -Infinity;
+
 function homeFor(near: Element | undefined): Element {
   if (near) return modalAround(near) ?? document.documentElement;
   // The top layer's order cannot be asked; the focus is in the topmost dialog.
-  return (
-    modalAround(deepActive()) ?? deepQuery<HTMLDialogElement>("dialog:modal").at(-1) ?? document.documentElement
-  );
+  const focused = modalAround(deepActive());
+  if (focused) return focused;
+  // Looking through shadow roots is slow and this runs often; the page's own first.
+  const own = [...document.querySelectorAll("dialog:modal")].at(-1);
+  if (own || performance.now() - lookedAt < 3_000) return own ?? document.documentElement;
+  lookedAt = performance.now();
+  return deepQuery<HTMLDialogElement>("dialog:modal").at(-1) ?? document.documentElement;
 }
 
 /** \`passive\`: decoration only, clicks pass through it. */

@@ -8,13 +8,13 @@ const login = (password: string, sure: boolean, origin = "https://a.example") =>
   username: "sam",
   password,
   sure,
-  login: false,
+  form: "signup" as const,
 });
 
 test("tab memory expires and is per tab", () => {
   let now = 0;
   const memory = new TabMemory(() => now);
-  memory.set(1, "chosen", { item: "a", username: "sam" });
+  memory.set(1, "chosen", { origin: "https://a.example", item: "a", username: "sam" });
   memory.capture(1, login("pw", true));
   memory.clicked(2, "https://b.example", "google");
   assert.equal(memory.get(2, "chosen"), undefined);
@@ -25,7 +25,7 @@ test("tab memory expires and is per tab", () => {
   now = TTL.sso;
   assert.equal(memory.get(2, "sso"), undefined);
   assert.deepEqual(memory.waiting(), []);
-  memory.set(3, "chosen", { username: "x" });
+  memory.set(3, "chosen", { origin: "https://a.example", username: "x" });
   now += TTL.chosen - 1;
   assert.ok(memory.get(3, "chosen"));
   now += 1;
@@ -69,6 +69,12 @@ test("a guess never takes the place of a submitted password", () => {
   // The same again is the same capture, and stays certain.
   memory.capture(1, login("real", false));
   assert.deepEqual([held().sure, held().id], [true, id]);
+  // Once offered, it gives way to what is typed into another site.
+  memory.note(1, { shown: true });
+  memory.capture(1, login("typo", false));
+  assert.equal(held().password, "real");
+  memory.capture(1, login("elsewhere", false, "https://b.example"));
+  assert.deepEqual([held().password, held().shown], ["elsewhere", false]);
   memory.capture(1, login("newer", true));
   assert.notEqual(held().id, id);
 });

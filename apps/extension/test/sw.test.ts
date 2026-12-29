@@ -148,7 +148,7 @@ test("a switch of vault", async (t) => {
     await state("unlocked", "a");
     assert.equal((await switched).selected, "a");
 
-    await say({ page: "submitted", username: "sam", password: "pw-1234", sure: true, login: false }, page);
+    await say({ page: "submitted", username: "sam", password: "pw-1234", sure: true, form: "signup" }, page);
     const card = say({ page: "card", signIn: false }, page);
     await state("unlocked", "a");
     answer((await asked("check_login")).id, "save_offer", { offer: "save" });
@@ -160,8 +160,8 @@ test("a switch of vault", async (t) => {
 
   // The vault is open and tab 1 still holds the login submitted above.
   const at = (tab: number, origin: string) => ({ ...page, origin, url: `${origin}/`, tab: { id: tab } });
-  const submit = (from: object, password: string, sure = true, username = "sam", login = false) =>
-    say({ page: "submitted", username, password, sure, login }, from);
+  const submit = (from: object, password: string, sure = true, username = "sam", form = "signup") =>
+    say({ page: "submitted", username, password, sure, form }, from);
 
   /** Asks for the card and answers what the worker asks, in any order. */
   async function ask(from: object, offer = "save", { signIn = false, same = true, login = false } = {}): Promise<any> {
@@ -228,7 +228,7 @@ test("a switch of vault", async (t) => {
   });
 
   await t.test("holds a guess while the page still asks who you are", async () => {
-    await submit(page, "guess-1", false, "");
+    await submit(page, "guess-1", false, "", "change");
     assert.equal(badges.get(1), "");
     assert.deepEqual(await ask(page, "update", { signIn: true }), { waiting: true });
     const card = await ask(page, "update");
@@ -239,17 +239,44 @@ test("a switch of vault", async (t) => {
   });
 
   await t.test("holds a login that the page seems to have refused, not a sign-up", async () => {
-    await submit(page, "wrong-1", true, "sam", true);
-    assert.equal(badges.get(1), "1");
+    await submit(page, "wrong-1", true, "sam", "login");
     const again = { signIn: true, login: true };
     assert.deepEqual(await ask(page, "save", again), { waiting: true });
+    assert.equal(badges.get(1), "", "nor on the badge");
+    assert.equal(await say({ popup: "pending" }, popup), null);
     assert.equal(await ask(at(1, "https://other.example"), "save", { ...again, same: false }), null, "says nothing elsewhere");
     // The second try may be only a guess; it still replaces the refused one.
-    await submit(page, "right-22", false, "sam", true);
+    await submit(page, "right-22", false, "sam", "login");
     assert.equal((await ask(page)).kind, "save");
     // "Account created. Please log in."
-    await submit(page, "brand-new", true, "sam", false);
+    await submit(page, "brand-new", true, "sam");
     assert.equal((await ask(page, "save", again)).kind, "save");
+    assert.equal(await ask(page, "nothing"), null);
+  });
+
+  await t.test("forgets a refused login when the user goes for a new password", async () => {
+    const again = { signIn: true, login: true };
+    await submit(page, "wrong-1", true, "sam", "login");
+    await ask(page, "save", again);
+    await say({ page: "gave_up" }, at(1, "https://other.example"));
+    assert.deepEqual(await ask(page, "save", again), { waiting: true }, "not for another site to say");
+    await say({ page: "gave_up" }, page);
+    assert.equal(await ask(page), null);
+    // One that got in, or a sign-up, is not refused.
+    await submit(page, "right-22", true, "sam", "login");
+    assert.equal((await ask(page)).kind, "save");
+    assert.equal(badges.get(1), "1");
+    await say({ page: "gave_up" }, page);
+    assert.equal((await ask(page)).kind, "save");
+    assert.equal(await ask(page, "nothing"), null);
+  });
+
+  await t.test("a sign-up with no name never replaces the site's only login", async () => {
+    await submit(page, "brand-new", true, "");
+    assert.equal((await ask(page, "update")).kind, "save");
+    assert.equal(await ask(page, "nothing"), null);
+    await submit(page, "changed-1", true, "", "change");
+    assert.equal((await ask(page, "update")).kind, "update");
     assert.equal(await ask(page, "nothing"), null);
   });
 

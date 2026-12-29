@@ -13,6 +13,8 @@ export type Status =
   | "locked"
   | "unlocked";
 
+export type CapturedForm = "login" | "signup" | "change";
+
 /** From a page. The origin is never part of it: the worker takes Chrome's. */
 export type PageMessage =
   | { page: "suggest" }
@@ -24,14 +26,16 @@ export type PageMessage =
   | { page: "username"; username: string }
   /**
    * `sure`: a form was submitted. Otherwise a guess: a button or Enter with a
-   * password typed, or the page leaving. `login`: into a sign-in form.
+   * password typed, or the page leaving. `form`: what it was typed into.
    */
-  | { page: "submitted"; username: string; password: string; sure: boolean; login: boolean }
+  | { page: "submitted"; username: string; password: string; sure: boolean; form: CapturedForm }
   /**
    * Is there a card to show? `signIn`: the page still offers to sign in or up;
-   * `login`: with a sign-in form of its own.
+   * `login`: with a sign-in form of its own, or for a forgotten password.
    */
   | { page: "card"; signIn: boolean; login: boolean }
+  /** The user left a sign-in form that did not let them in. */
+  | { page: "gave_up" }
   /** `id` is the card's: an answer to an older card does nothing. */
   | { page: "save"; id: number; folder: string | null }
   | { page: "update"; id: number }

@@ -3,9 +3,9 @@
 // or Enter with a password typed, or leaving with one, counts as a guess, which
 // the worker offers only once the page has stopped asking.
 
-import type { PageMessage } from "../lib/messages.ts";
+import type { CapturedForm, PageMessage } from "../lib/messages.ts";
 import { credentialForms, eventTarget, formOf, type CredentialForm } from "./detect.ts";
-import { fits, MAX_PASSWORD, MAX_USERNAME } from "./fields.ts";
+import { fits, MAX_PASSWORD, MAX_USERNAME, recovers, signsIn } from "./fields.ts";
 import { findOffers, providerForClick } from "./oauth.ts";
 
 /** What a credential form holds at one moment. */
@@ -14,13 +14,12 @@ export interface Values {
   /** Null without such a field. */
   current: string | null;
   fresh: string[];
-  /** For an account that exists, so the site may refuse it. */
-  login: boolean;
+  form: CapturedForm;
 }
 
 export type Capture =
   | { page: "username"; username: string }
-  | { page: "submitted"; username: string; password: string; sure: boolean; login: boolean };
+  | { page: "submitted"; username: string; password: string; sure: boolean; form: CapturedForm };
 
 /** What to tell the worker about a form, if anything. */
 export function decide(form: Values, remembered: string, sure: boolean): Capture | null {
@@ -32,7 +31,7 @@ export function decide(form: Values, remembered: string, sure: boolean): Capture
   if (!sure && new Set(form.fresh).size > 1) return null;
   const password = form.fresh.find(Boolean) ?? form.current ?? "";
   if (password.length < 4 || !fits(password, MAX_PASSWORD)) return null;
-  return { page: "submitted", username: typed || remembered, password, sure, login: form.login };
+  return { page: "submitted", username: typed || remembered, password, sure, form: form.form };
 }
 
 export interface Sent {
@@ -84,7 +83,7 @@ function valuesOf(form: CredentialForm): Values {
     username: form.username?.value ?? "",
     current: form.current?.value ?? null,
     fresh: form.fresh.map((f) => f.value),
-    login: form.kind === "login",
+    form: form.kind === "signup" || form.kind === "change" ? form.kind : "login",
   };
 }
 
@@ -117,7 +116,23 @@ interface Deps {
   userActed(): boolean;
 }
 
+/** A link that only leads elsewhere: a form's own actions say so or go nowhere. */
+function leadsAway(button: HTMLElement): boolean {
+  const text = `${(button.textContent ?? "").slice(0, 100)} ${button.getAttribute("aria-label") ?? ""}`;
+  if (recovers(text)) return true;
+  const href = button.localName === "a" ? (button.getAttribute("href") ?? "") : "";
+  return href !== "" && !/^(#|javascript:)/i.test(href) && !signsIn(text);
+}
+
 let deps: Deps | null = null;
+/** Sends what a form holds now, as a guess. Set once capturing has started. */
+let captureNow: (form: CredentialForm) => void = () => undefined;
+
+/** A generated password is known nowhere else: it is kept from the moment it is filled in. */
+export function keepGenerated(form: CredentialForm): void {
+  captureNow(form);
+}
+
 let timer: ReturnType<typeof setInterval> | undefined;
 
 /**
@@ -154,6 +169,8 @@ export function startCapture(given: Deps): void {
   let remembered = "";
   let last: Sent | null = null;
   let acted = false;
+  /** The last click was on a link to somewhere else, so leaving signs nobody in. */
+  let away = false;
 
   const remember = (name: string) => {
     if (name && fits(name, MAX_USERNAME)) remembered = name;
@@ -183,17 +200,28 @@ export function startCapture(given: Deps): void {
     // Not at once: a card drawn now is torn down by the navigation that usually
     // follows, and the next page asks for it anyway.
     // A login that stays on the page was probably refused: it waits like a guess.
-    if (sure && !found.capture.login) watch(() => !field.value || gone(field), 100, 2_500, true);
+    if (sure && found.capture.form !== "login") watch(() => !field.value || gone(field), 100, 2_500, true);
     else if (sure) watch(() => gone(field), 100, 120_000, false);
     else watch(() => gone(field), 500, 120_000, false);
   }
 
+  captureNow = (form) => capture([form], false);
+
+  const submitted = (e: Event) => {
+    const form = e.target;
+    if (!e.isTrusted || !given.userActed() || !(form instanceof HTMLFormElement)) return;
+    capture(credentialForms().filter((f) => fieldsOf(f).some((field) => field.form === form)), true);
+  };
+  addEventListener("submit", submitted, true);
+  // `submit` does not leave a shadow root, so each with a field in use is listened to.
+  const roots = new WeakSet<Node>();
   addEventListener(
-    "submit",
+    "focusin",
     (e) => {
-      const form = e.target;
-      if (!e.isTrusted || !given.userActed() || !(form instanceof HTMLFormElement)) return;
-      capture(credentialForms().filter((f) => fieldsOf(f).some((field) => field.form === form)), true);
+      const root = eventTarget(e)?.getRootNode();
+      if (!(root instanceof ShadowRoot) || roots.has(root)) return;
+      roots.add(root);
+      root.addEventListener("submit", submitted, true);
     },
     true,
   );
@@ -206,7 +234,13 @@ export function startCapture(given: Deps): void {
       acted = true;
       const target = eventTarget(e);
       const button = buttonAround(target);
+      away = button !== null && leadsAway(button);
       if (!button || providerForClick(target)) return;
+      if (away) {
+        // Leaving a sign-in form that is still there: it did not let them in.
+        if (credentialForms().some((f) => f.kind === "login")) void given.send({ page: "gave_up" });
+        return;
+      }
       const forms = credentialForms().filter(
         (f) => within(f.scope, button) || fieldsOf(f).some((field) => field.form && field.form === (button as HTMLButtonElement).form),
       );
@@ -220,6 +254,7 @@ export function startCapture(given: Deps): void {
     (e) => {
       if (!e.isTrusted) return;
       acted = true;
+      away = false;
       if (e.key !== "Enter" || e.isComposing) return;
       const field = eventTarget(e);
       const form = field instanceof HTMLInputElement ? formOf(field) : null;
@@ -242,7 +277,7 @@ export function startCapture(given: Deps): void {
 
   // Sign-ins that leave the page without a submit event or a button we know.
   const leaving = (e: Event) => {
-    if (e.isTrusted && acted) capture(credentialForms(), false);
+    if (e.isTrusted && acted && !away) capture(credentialForms(), false);
   };
   addEventListener("beforeunload", leaving);
   addEventListener("pagehide", leaving);

@@ -3,13 +3,13 @@ import { test } from "node:test";
 
 import { decide, isToggle, repeats, type Values } from "../src/content/capture.ts";
 
-const form = (more: Partial<Values>): Values => ({ username: "sam", current: null, fresh: [], login: false, ...more });
+const form = (more: Partial<Values>): Values => ({ username: "sam", current: null, fresh: [], form: "signup", ...more });
 const submitted = (password: string, sure: boolean, username = "sam") => ({
   page: "submitted",
   username,
   password,
   sure,
-  login: false,
+  form: "signup",
 });
 
 test("which password of a form is taken", () => {

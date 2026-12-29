@@ -110,6 +110,30 @@ const send = async (e) => {
 </script>""" % ("f.onsubmit = send;" if form else "go.onclick = send;")
 
 
+def forgot():
+    """A refused sign-in with a way out."""
+    return failed_login(True) + ('<a id="forgot" href="/recover">Forgot password?</a> '
+                                 '<a id="help" href="/done">Help centre</a>')
+
+
+def recover():
+    return ('<title>Reset your password</title><h1>Reset your password</h1><form action="/done">%s'
+            '<button id="go">Send link</button></form><a id="home" href="/done">Home</a>') % EMAIL
+
+
+def shadow_form():
+    """The whole form is in a shadow root, which `submit` does not leave."""
+    return """<x-signup></x-signup><script>
+customElements.define('x-signup', class extends HTMLElement { connectedCallback() {
+  const root = this.attachShadow({mode: 'closed'});
+  root.innerHTML = `<h1>Create your account</h1><form>%s%s<button>Create account</button></form>`;
+  window.parts = {u: root.querySelector('#email'), p: root.querySelector('#p')};
+  root.querySelector('form').onsubmit = (e) => { e.preventDefault(); this.remove();
+    document.body.insertAdjacentHTML('beforeend', '<p id="in">Welcome</p>'); };
+}});
+</script>""" % (EMAIL, NEWPASS)
+
+
 def div_signup():
     """Nothing we would take for a button."""
     return ('<div class="card"><h1>Create your account</h1>%s%s<div id="go" class="btn">Create account</div></div>'
@@ -206,6 +230,72 @@ def fields_and_button(button):
     g = ('<p>or</p><button type="button" class="btn social" id="g">%s<span>Continue with Google</span></button>'
          '<script>g.onclick = () => { window.clicked = 1 };</script>') % GLYPH
     return post_form("/submit?next=/done", LOGINMAIL + CURPASS, "Log in", "Log in") + (g if button else "")
+
+
+def server_login(refused):
+    """No script at all: a refusal is the same page again, with a sentence."""
+    error = '<p role="alert" id="err">Wrong email or password.</p>' if refused else ""
+    return post_form("/server-login", LOGINMAIL + CURPASS + error, "Sign in", "Sign in")
+
+
+def registered():
+    return post_form("/server-login", LOGINMAIL + CURPASS, "Log in", "Log in").replace(
+        "<h1>Log in</h1>", "<h1>Log in</h1><p>Account created. Please log in.</p>")
+
+
+# A provider that signs in without leaving: the page only draws itself anew.
+SIGNED_IN = "root.innerHTML = '<main><h2>Hello</h2><p>Your projects</p></main>'"
+
+
+def framed_google():
+    """The provider's own button, in the provider's frame, wrapped as theirs is."""
+    frame = ('<div><div><iframe id="g" src="https://accounts.google.com:{port}/gsi/button" title="Sign in" '
+             'style="width:260px;height:44px;border:0"></iframe></div></div>')
+    return social(frame, '<p id="blank" style="margin-top:200px;height:100px">Terms apply.</p>'
+                  "<script>addEventListener('message', () => setTimeout(() => %s, 500));</script>" % SIGNED_IN,
+                  "Log in to Store")
+
+
+def gsi_button():
+    return ('<style>body{margin:0;padding:0}</style><button type="button" style="width:100%;height:44px" '
+            "onclick=\"parent.postMessage('in', '*')\">Sign in with Google</button>")
+
+
+def led_link():
+    link = '<p>Or sign up with</p><a id="g" style="cursor:pointer;color:#06c">Google</a>'
+    return social(link, '<p id="blank" style="margin-top:200px;height:100px">Terms apply.</p>'
+                  "<script>g.onclick = () => setTimeout(() => %s, 500);</script>" % SIGNED_IN,
+                  "Create your account")
+
+
+def below_fold():
+    google = '<button type="button" class="btn social" id="g">%s<span>Continue with Google</span></button>' % GLYPH
+    github = '<button type="button" class="btn social" id="gh">%s<span>Continue with GitHub</span></button>' % GLYPH
+    return ('<h1>Log in to Store</h1><p id="blank" style="height:100px">Welcome to Store.</p>'
+            '<div style="height:1800px"></div><div style="display:flex;gap:8px">%s%s</div>'
+            '<p id="terms" style="height:100px">By continuing you agree to the terms.</p>'
+            '<div style="height:900px"></div>') % (google, github)
+
+
+def div_modal():
+    """A modal that is only a box, closed by the page's own Escape."""
+    return """<main><h1>Store</h1><button id="open">Log in</button></main>
+<div id="d" style="display:none;position:fixed;inset:0;background:#0006">
+<form id="f" style="background:#fff;margin:60px auto;padding:20px;width:300px"><h2>Log in</h2>%s%s<button id="go">Log in</button></form></div>
+<script>document.getElementById('open').onclick = () => d.style.display = 'block';
+f.onsubmit = (e) => e.preventDefault();
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') d.style.display = 'none'; });</script>""" % (LOGINMAIL, CURPASS)
+
+
+def hidden_step(kind):
+    """The password step waits in the page, out of the user's sight."""
+    password, box = CURPASS, '<div id="box" style="height:0;overflow:hidden">'
+    if kind == "aside":
+        password = CURPASS.replace("<input ", '<input tabindex="-1" ')
+        box = '<div id="box" aria-hidden="true" style="position:absolute;left:520px;top:80px">'
+    return ('<div class="card"><h1>Sign in</h1><form id="f">%s%s%s</div><button id="go">Next</button></form></div>'
+            "<script>f.onsubmit = (e) => { e.preventDefault(); box.removeAttribute('style');"
+            "box.removeAttribute('aria-hidden'); p.tabIndex = 0; };</script>") % (LOGINMAIL, box, password)
 
 
 SELECT_ = '<select name="topic"><option>Sales</option></select>'
@@ -321,10 +411,16 @@ def render(host, path, query):
         "/spa": spa_signup, "/steps/spa": steps_spa, "/div-signup": div_signup, "/toggle": toggle_signup,
         "/settings/password": change_password, "/modal-login": modal_login, "/opener": window_opener,
         "/popup-signup": window_signup, "/oauth/popup": popup_login, "/oauth/buttons": buttons_only,
+        "/forgot": forgot, "/recover": recover, "/shadow-form": shadow_form,
+        "/registered": registered, "/oauth/frame": framed_google, "/oauth/led": led_link,
+        "/oauth/below": below_fold, "/div-modal": div_modal,
+        "/step/clipped": lambda: hidden_step("clipped"), "/step/aside": lambda: hidden_step("aside"),
         "/oauth/fields": lambda: fields_and_button(True), "/oauth/nobutton": lambda: fields_and_button(False),
     }
     if path in fixed:
         return fixed[path]()
+    if path == "/gsi/button" and host == "accounts.google.com":
+        return gsi_button()
     if path == "/authorize":
         return idp(query)
     if path == "/failed":
@@ -385,9 +481,14 @@ class Site(BaseHTTPRequestHandler):
         elif path == "/api/login":
             status = 200 if json.loads(body)["password"] == RIGHT else 401
             data = b"{}"
+        elif path == "/server-login" and self.command == "POST" and parse_qs(body.decode())["password"] == [RIGHT]:
+            status = 303
+            headers["location"] = "/home"
         else:
+            page = (server_login(self.command == "POST") if path == "/server-login"
+                    else render(host, path, query))
             data = ('<!doctype html><html><head><meta charset=utf-8><title>%s</title>%s</head><body>%s</body></html>'
-                    % ("Store", CSS, render(host, path, query).replace("{port}", port))).encode()
+                    % ("Store", CSS, page.replace("{port}", port))).encode()
         self.send_response(status)
         for name, value in {**headers, "content-length": str(len(data)), "cache-control": "no-store"}.items():
             self.send_header(name, value)
@@ -679,27 +780,149 @@ def test_locked(w):
 
 
 def test_failed_login(w):
+    """While the page still asks who the user is, it may just have refused them."""
     problems = Problems(w, "failed_login")
 
-    def run(query):
+    def refused_then_right(path, done, refused):
         w.seed()
-        w.tab.go(w.url("/failed" + query))
+        w.tab.go(w.url(path))
         enter(w.tab, "#u", USER)
         enter(w.tab, "#p", "first-try-pw-1")
         w.tab.click("#go")
-        wait(lambda: w.tab.js("err.textContent"), what="refused")
-        time.sleep(4)  # as long as it takes to read that and retype
-        early = w.tab.ui()
-        print("     note failed_login%s: after the refusal the page shows %r" % (query, early[:80]))
+        wait(lambda: w.tab.js(refused), what="refused")
+        no_card(w.tab, 4)
+        enter(w.tab, "#u", USER)
         enter(w.tab, "#p", RIGHT)
         w.tab.click("#go")
-        path_is(w.tab, "/welcome")
-        time.sleep(3.5)
-        save_card(w, password=RIGHT, shot="failed")
+        path_is(w.tab, done)
+        save_card(w, password=RIGHT, shot="failed" + path.split("?")[0].replace("/", "-"))
 
-    problems.case("with_form", lambda: run("?form"))
-    problems.case("no_form", lambda: run(""))
+    script = "window.err && err.textContent"
+    problems.case("with_form", lambda: refused_then_right("/failed?form", "/welcome", script))
+    problems.case("no_form", lambda: refused_then_right("/failed", "/welcome", script))
+    problems.case("server_rendered", lambda: refused_then_right(
+        "/server-login", "/home", "document.readyState === 'complete' && !!document.getElementById('err')"))
     problems.done()
+
+
+def test_gave_up(w):
+    """The password was wrong and the user goes elsewhere: nothing to save."""
+    problems = Problems(w, "gave_up")
+
+    def run(link, path, submit=True):
+        w.seed()
+        w.tab.go(w.url("/forgot"))
+        enter(w.tab, "#u", USER)
+        enter(w.tab, "#p", "wrong-try-pw-1")
+        if submit:
+            w.tab.click("#go")
+            wait(lambda: w.tab.js("err.textContent"), what="refused")
+        w.tab.click(link)
+        path_is(w.tab, path)
+        no_card(w.tab)
+        if path == "/recover":
+            w.tab.click("#home")
+            path_is(w.tab, "/done")
+            no_card(w.tab)
+        assert not w.items()
+
+    problems.case("forgot", lambda: run("#forgot", "/recover"))
+    problems.case("forgot_unsent", lambda: run("#forgot", "/recover", submit=False))
+    problems.case("help", lambda: run("#help", "/done"))
+    problems.done()
+
+
+def test_generated_kept(w):
+    """Leaving without pressing anything: the new password is known nowhere else."""
+    w.tab.go(w.url("/spa"))
+    enter(w.tab, "#email", USER)
+    value, _ = generate(w)
+    time.sleep(0.3)
+    w.tab.go(w.url("/done"))
+    save_card(w, password=value, shot="generated-kept")
+
+
+def test_shadow_form(w):
+    w.tab.go(w.url("/shadow-form"))
+    for part, text in (("u", USER), ("p", PW)):
+        tap(w.tab, "parts." + part)
+        w.tab.cdp("Input.insertText", {"text": text})
+        time.sleep(0.25)
+    w.tab.key("Enter", 13)
+    wait(lambda: w.tab.js("!!document.getElementById('in')"), what="signed up")
+    save_card(w, shot="shadow-form")
+
+
+def test_signup_to_login(w):
+    """A sign-up may well end on the sign-in form; it was not refused."""
+    w.tab.go(w.url("/signup?to=/registered"))
+    fill_in(w.tab)
+    w.tab.click("#go")
+    path_is(w.tab, "/registered")
+    assert "Account created" in w.tab.js("document.body.innerText")
+    save_card(w, shot="registered")
+
+
+def test_worker_stopped(w):
+    """Chrome may stop the worker under an open card, which forgets the login."""
+    problems = Problems(w, "worker_stopped")
+
+    def open_card():
+        w.seed()
+        w.tab.go(w.url("/spa"))
+        fill_in(w.tab)
+        w.tab.click("#go")
+        w.tab.see(SAVE)
+        te.stop_worker(w)
+
+    def save():
+        open_card()
+        w.tab.press("Save")
+        w.tab.see("There is nothing to save any more.")
+        assert not w.items(), "saved %r" % w.items()
+
+    def never():
+        open_card()
+        w.tab.press("More options")
+        w.tab.press("Never for this site")
+        wait(lambda: w.seen("never"), what="never sent after a restart")
+        no_card(w.tab, 2)
+        w.tab.go(w.url("/spa"))
+        fill_in(w.tab)
+        w.tab.click("#go")
+        path_is(w.tab, "/welcome")
+        no_card(w.tab)
+        assert not w.items()
+
+    problems.case("save", save)
+    problems.case("never", never)
+    problems.done()
+
+
+def test_card_stays(w):
+    w.tab.go(w.url("/spa"))
+    fill_in(w.tab)
+    w.tab.click("#go")
+    w.tab.press("Choose folder")
+    w.tab.press("Work")
+
+    def card():
+        return [n["backendNodeId"] for n in ours(w.tab, role="dialog")]
+
+    first = card()
+    assert len(first) == 1, "cards %r" % first
+    w.tab.js("""(() => { let n = 0; setInterval(() => {
+      history.replaceState({n: ++n}, '', '/welcome?tick=' + n);
+      document.body.innerHTML = '<main><h2>Welcome</h2><p>tick ' + n + '</p></main>';
+    }, 500); })()""")
+    end = time.time() + 20
+    while time.time() < end:
+        assert card() == first and SAVE in w.tab.ui(), "the card changed: %r %r" % (card(), w.tab.ui())
+        time.sleep(1)
+    assert "Work" in w.tab.ui(), "folder forgotten: %r" % w.tab.ui()
+    w.tab.shot("patterns-card-stays")
+    save_card(w)
+    assert w.items()[0]["folder"] == w.folders["Work"], "filed in %r" % w.items()[0]["folder"]
 
 
 def generate(w, tab=None):
@@ -860,11 +1083,11 @@ def sso_login(w):
     return {"url": w.origin(), "sso": [{"provider": "google", "account": "sam@gmail.example"}]}
 
 
-def ringed(w):
+def ringed(w, element="g"):
     """The ring is up and around the site's button."""
     ring = wait(lambda: our_rect(w.tab, cls="ring"), what="ring")
     time.sleep(0.8)  # the page may still be scrolling to it
-    ring, button = our_rect(w.tab, cls="ring"), page_rect(w.tab, "g")
+    ring, button = our_rect(w.tab, cls="ring"), page_rect(w.tab, element)
     assert ring and ring[0] <= button[0] and ring[1] <= button[1] and ring[2] >= button[2] and ring[3] >= button[3] \
         and ring[2] - ring[0] <= button[2] - button[0] + 20 and ring[3] - ring[1] <= button[3] - button[1] + 20, \
         "ring %r, button %r" % (ring, button)
@@ -915,6 +1138,170 @@ def test_field_offer(w):
 
     problems.case("ring", ring)
     problems.case("missing_button", missing)
+    problems.done()
+
+
+def rows(tab):
+    """The rows of our list, top to bottom."""
+    return [" ".join(te.text_of(n).split()) for n in ours(tab, cls="row")]
+
+
+def signed_in_card(w):
+    w.tab.see("Signed in with Google?")
+    w.tab.press("Save")
+    saved_sso(w, "google")
+
+
+def test_frame_button(w):
+    problems = Problems(w, "frame_button")
+
+    def unsaved():
+        w.seed()
+        w.tab.go(w.url("/oauth/frame"))
+        tap(w.tab, "g")
+        wait(lambda: "Hello" in w.tab.js("document.body.innerText"), what="signed in")
+        signed_in_card(w)
+        w.tab.shot("patterns-frame-saved")
+
+    def pointed_at():
+        w.seed(sso_login(w))
+        w.tab.go(w.url("/oauth/frame"))
+        w.tab.click("#blank")
+        w.tab.press("Sign in with Google")
+        ringed(w)
+        w.tab.shot("patterns-frame-ring")
+        assert not w.seen("check_sso"), "noticed a click before there was one"
+        tap(w.tab, "g")
+        wait(lambda: our_rect(w.tab, cls="ring") is None, 3, "ring cleared")
+        wait(lambda: "Hello" in w.tab.js("document.body.innerText"), what="signed in")
+        # Saved already, so no card: that the daemon is asked shows the click.
+        wait(lambda: w.seen("check_sso"), what="the click in the frame was noticed")
+        no_card(w.tab, 2)
+
+    problems.case("click", unsaved)
+    problems.case("pick_then_click", pointed_at)
+    problems.done()
+
+
+def test_modal_escape(w):
+    problems = Problems(w, "modal_escape")
+
+    def run(path, is_open):
+        w.seed(w.login())
+        w.tab.go(w.url(path))
+        w.tab.click("#open")
+        time.sleep(0.4)
+        w.tab.click("#u")
+        wait(lambda: the_list(w.tab), what="list")
+        time.sleep(0.4)
+        w.tab.key("Escape", 27)
+        wait(lambda: the_list(w.tab) is None, 3, "list closed")
+        time.sleep(0.6)
+        assert w.tab.js(is_open), "the first Escape closed the site's modal too"
+        w.tab.key("Escape", 27)
+        wait(lambda: not w.tab.js(is_open), 3, "the second Escape did not reach the site")
+
+    problems.case("dialog", lambda: run("/modal-login", "d.open"))
+    problems.case("div", lambda: run("/div-modal", "d.style.display === 'block'"))
+    problems.done()
+
+
+def test_below_fold(w):
+    github = {"url": w.origin(), "sso": [{"provider": "github", "account": "octo-sam"}], "title": "Shop GitHub"}
+    w.seed(sso_login(w), github)
+
+    def scrolled():
+        w.tab.go(w.url("/oauth/below"))
+        w.tab.js("scrollTo(0, 1700)")
+        time.sleep(0.4)
+        w.tab.click("#terms")
+        wait(lambda: len(rows(w.tab)) == 2, what="both providers in one list, have %r" % rows(w.tab))
+        time.sleep(0.6)
+
+    w.tab.go(w.url("/oauth/below"))
+    assert page_rect(w.tab, "g")[1] > 1900, "the button is not below the fold"
+    w.tab.click("#blank")
+    no_card(w.tab, 3)
+    w.tab.js("scrollTo(0, 1700)")
+    no_card(w.tab, 1)  # not by itself
+    w.tab.click("#terms")
+    wait(lambda: the_list(w.tab), what="the offer")
+    time.sleep(0.6)
+    listed, button = the_list(w.tab), page_rect(w.tab, "g")
+    w.tab.shot("patterns-below-fold")
+    assert -0.5 <= listed[1] - button[3] <= 12.5, "list %r not below button %r" % (listed, button)
+    found = rows(w.tab)
+    assert len(list(ours(w.tab, aria_label="Voult suggestions"))) == 1 and len(found) == 2 \
+        and any("Google" in r for r in found) and any("GitHub" in r for r in found), "rows %r" % found
+
+    # The empty end of the list's own heading.
+    head = our_rect(w.tab, cls="head")
+    w.tab.mouse(head[2] - 20, (head[1] + head[3]) / 2)
+    time.sleep(1)
+    assert len(list(ours(w.tab, aria_label="Voult suggestions"))) == 1, "after a click on the list: %r" % w.tab.ui()
+    w.tab.key("Escape", 27)
+    wait(lambda: the_list(w.tab) is None, 3, "closed")
+    w.tab.mouse(head[2] - 20, (head[1] + head[3]) / 2)  # where it was
+    w.tab.click("#terms")
+    no_card(w.tab, 2)
+
+    for label, element in (("Sign in with Google", "g"), ("Sign in with GitHub", "gh")):
+        scrolled()
+        w.tab.press(label)
+        ringed(w, element)
+        w.tab.shot("patterns-below-ring-" + element)
+
+
+def test_led_link(w):
+    problems = Problems(w, "led_link")
+
+    def pointed_at():
+        w.seed(sso_login(w))
+        w.tab.go(w.url("/oauth/led"))
+        w.tab.click("#blank")
+        w.tab.press("Sign in with Google")
+        ringed(w)
+        w.tab.shot("patterns-led-ring")
+
+    def noticed():
+        w.seed()
+        w.tab.go(w.url("/oauth/led"))
+        w.tab.click("#g")
+        signed_in_card(w)
+
+    problems.case("ring", pointed_at)
+    problems.case("click", noticed)
+    problems.done()
+
+
+def test_hidden_step(w):
+    problems = Problems(w, "hidden_step")
+    passwords = {"sam@example.com": te.SECRET, "alex@example.com": "alex-pw-333"}
+
+    def run(kind):
+        w.seed(*[w.login(name, password) for name, password in passwords.items()])
+        w.tab.go(w.url("/step/" + kind))
+        w.tab.click("#u")
+        wait(lambda: len(rows(w.tab)) == 2, what="both logins")
+        # The second one, so that being first later is because it was picked.
+        name = next(n for n in passwords if n in rows(w.tab)[1])
+        w.tab.press(name)
+        wait(lambda: w.tab.value("#u") == name, what="user name filled")
+        time.sleep(1)
+        assert w.tab.value("#p") == "", "the hidden field was filled"
+        assert not w.seen("fill"), "the password was asked for"
+        w.tab.click("#go")
+        time.sleep(0.6)
+        w.tab.click("#p")
+        wait(lambda: len(rows(w.tab)) == 2, what="the list on the revealed field")
+        assert name in rows(w.tab)[0], "picked %s, listed %r" % (name, rows(w.tab))
+        w.tab.shot("patterns-hidden-step-" + kind)
+        w.tab.press(name)
+        wait(lambda: w.tab.value("#p") == passwords[name], what="password filled")
+        assert w.tab.value("#u") == name
+
+    problems.case("clipped", lambda: run("clipped"))
+    problems.case("aside", lambda: run("aside"))
     problems.done()
 
 

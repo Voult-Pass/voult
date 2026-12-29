@@ -17,7 +17,7 @@ function (mode, arg, ...closed) {
   const cut = (v, n = 200) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
   // Generated parts of names differ on every load.
   const stable = (v) => cut(v, 80)
-    .replace(/:r[0-9a-z]+:|«r[0-9a-z]+»|_r_[0-9a-z]+_/g, '#')
+    .replace(/:r[0-9a-z]+:|«r[0-9a-z]+»|_r_[0-9a-z]+_/gi, '#')
     .replace(/\b(?=[A-Za-z0-9]*\d)(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{10,}\b/g, '#')
     .replace(/[0-9a-f]{8,}|\d{2,}/gi, '#');
   const counts = new Map();

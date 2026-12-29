@@ -98,6 +98,16 @@ const PASSWORD =
 /** Server settings, not somewhere to sign in. */
 const SERVER = /(?<![a-z])(smtp|imap|ssid|proxy|hostname|host|port)(?![a-z])/;
 
+/** A link or page for someone who does not know their password. */
+export function recovers(...texts: string[]): boolean {
+  return texts.some((t) => RECOVER.test(words(t)));
+}
+
+/** Whether a button or link says it signs in or up. */
+export function signsIn(text: string): boolean {
+  return LOGIN.test(words(text)) || SIGNUP.test(words(text));
+}
+
 interface Field {
   index: number;
   facts: FieldFacts;
