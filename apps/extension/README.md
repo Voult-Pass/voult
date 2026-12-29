@@ -57,8 +57,9 @@ the second checks the menu without a daemon.
 
 `scripts/test-sites/real_sites.py` checks the extension on some 150 public pages
 (`sites.txt`), with invented logins in a throwaway vault. It loads pages and types;
-it never submits, signs in or gets round a bot check. It needs the network and
-answers that a person wrote down, so it is for use by hand and not for CI. To find
+it never submits, signs in or gets round a bot check. It needs the network, and
+`truth.json` (what should happen on each page) goes out of date as sites change, so
+it is for use by hand and not for CI. To find
 the cause of something on a site, look for the general habit behind it and add that
 to `test_patterns.py`; there are no rules for single sites.
 

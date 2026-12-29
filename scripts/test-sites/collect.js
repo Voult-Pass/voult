@@ -81,6 +81,15 @@ function (mode, arg, ...closed) {
       el.href ? stable(hrefOf(el)) : ''].join('|')),
   }));
 
+  // Some sites serve one of several pages at random: the same field or button
+  // then keeps its name or id and little else.
+  if (mode === 'alike') {
+    const list = arg.startsWith('input|') ? inputs : buttons;
+    if (list.some((i) => i.key === arg)) return arg;
+    const part = (key) => key.split('|').slice(1, 3).join('|');
+    const same = arg.split('|')[2] ? list.filter((i) => part(i.key) === part(arg)) : [];
+    return same.length === 1 ? same[0].key : arg;
+  }
   if (mode === 'input') return inputs.find((i) => i.key === arg)?.el ?? null;
   if (mode === 'button') {
     if (!arg.startsWith('iframe ')) return buttons.find((b) => b.key === arg)?.el ?? null;

@@ -178,6 +178,9 @@ function fromPath(u: URL, page: URL): SsoProvider | null {
 
 // --- Words --------------------------------------------------------------------
 
+/** "X (Twitter)", "X (formerly Twitter)", "X / Twitter", "Twitter/X". */
+const BOTH_NAMES = /(?<![a-z])(?:x ?[(/] ?(?:formerly )?twitter ?\)?|twitter ?[(/] ?x(?![a-z]) ?\)?)/;
+
 /** Buttons that name a provider and do something else. */
 const NOT_SIGN_IN =
   /^(share|tweet|follow|star|fork|view|find us|like|watch|sponsor|visit|download|get it|available|add to|add the|install|invite|pay|buy|checkout|check out|order|donate|import|export|sync|save to|open in|subscribe)(?![a-z])|follow us|share (on|to|via)|on the app store|on google play|(pay|buy|checkout|check out|order|donate) (with|using)/;
@@ -208,7 +211,7 @@ const ENTERPRISE_PHRASE = new RegExp(
 const clean = (s: string) => s.slice(0, 400).replace(/\s+/g, " ").trim().toLowerCase();
 /** Over 60 characters it is prose, not a label. */
 const label = (s: string) => {
-  const t = clean(s).replace(/ \(formerly twitter\)/, "");
+  const t = clean(s).replace(BOTH_NAMES, "twitter");
   return t.length > 60 ? "" : t;
 };
 

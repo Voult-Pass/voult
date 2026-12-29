@@ -9,7 +9,8 @@
     python3 -B scripts/test-sites/real_sites.py report target/sites [OTHER_RUN]
 
 `sites.txt`: `id | kind | url | [held] [open=TEXT]`. `check` also needs
-`truth.json` (--truth, default OUT/truth.json), written by hand from the survey:
+`truth.json` (or --truth FILE), what should happen on each page, written from the
+survey's screenshots. Sites change: look at the page before believing a failure.
 `{id: {"page": "ok|blocked|gone", "fields": {key: "logins|generate|nothing"},
 "providers": {"google": button key}, "rules": {"min", "max", "lower", "upper",
 "digit", "symbol", "symbols_allowed", "no_symbols"}}}`.
@@ -307,7 +308,7 @@ def main():
         return report(args.runs)
     args.out = os.path.abspath(args.out)
     if args.command == "check":
-        args.truth = os.path.abspath(args.truth or os.path.join(args.out, "truth.json"))
+        args.truth = os.path.abspath(args.truth or os.path.join(HERE, "truth.json"))
     pages = chosen(args)
     jobs = 1 if args.shard else max(1, min(args.jobs, len(pages)))
     print("%d pages, %d at a time" % (len(pages), jobs), flush=True)

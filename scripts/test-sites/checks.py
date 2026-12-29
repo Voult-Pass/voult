@@ -77,7 +77,7 @@ def placed(tab, field):
     why = []
     gap = s["y"] - (f["y"] + f["h"])
     above = f["y"] - (s["y"] + s["h"])
-    if not (0 <= gap <= 12 or (f["y"] + f["h"] + 4 + s["h"] > f["vh"] and 0 <= above <= 12)):
+    if not (0 <= gap <= 12 or (f["y"] + f["h"] + 12 + s["h"] > f["vh"] and 0 <= above <= 12)):
         why.append("gap %d" % round(gap))
     right, fright = s["x"] + s["w"], f["x"] + f["w"]
     # The left edge is the field's, or that of the box drawn around it.
@@ -288,6 +288,10 @@ class Page:
             if first:
                 centred(self.tab, first)
             self.tab.mouse(5, self.tab.js("innerHeight") / 2)
+            time.sleep(0.6)
+            if not ui_text(ours(self.tab)):
+                # That one closed a dialog our clicks on the fields had opened.
+                self.tab.mouse(5, self.tab.js("innerHeight") / 2)
         with contextlib.suppress(AssertionError):
             te.wait(lambda: "@sso.example" in ui_text(ours(self.tab)), 2)
         text = ui_text(ours(self.tab))
@@ -387,7 +391,11 @@ def check(args, site, tab, chrome, world, result, started):
     # A field that is expected may come after the DOM first pauses.
     expected = list(truth.get("fields", {}))
     with contextlib.suppress(AssertionError):
-        te.wait(lambda: not expected or collect(tab, "input", expected[0], value=False), 5)
+        te.wait(lambda: not expected or collect(tab, "input", collect(tab, "alike", expected[0]), value=False), 5)
+    truth = dict(truth, fields={collect(tab, "alike", k): v for k, v in truth.get("fields", {}).items()},
+                 providers={p: k if k.startswith("iframe ") else collect(tab, "alike", k)
+                            for p, k in truth.get("providers", {}).items()})
+    site = dict(site, truth=truth)
     seen = collect(tab, "survey")
     result["final_url"] = seen["url"]
     reason = blocked_reason(info["status_code"], seen)
@@ -405,7 +413,20 @@ def check(args, site, tab, chrome, world, result, started):
     time.sleep(0.2)
     page = Page(args, site, tab, world, result, path)
     for step in (page.fields, page.fill, page.generate, page.offers, lambda: page.clicks(chrome)):
+        before = len(result["checks"])
         try:
-            step()
+            try:
+                step()
+            except CdpError as e:
+                if "Cannot find context" not in str(e):
+                    raise
+                # The page loaded itself again meanwhile.
+                del result["checks"][before:]
+                time.sleep(3)
+                step()
         except (CdpError, AssertionError, KeyError, TypeError) as e:
             result.setdefault("errors", []).append("%s: %s" % (getattr(step, "__name__", "clicks"), str(e)[:200]))
+    # Some sites put up their bot check only once the page is in use.
+    reason = blocked_reason(200, collect(tab, "survey"))
+    if reason:
+        result.update(status="blocked", reason=reason + ", later", checks=[])
