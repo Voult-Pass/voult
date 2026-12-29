@@ -46,8 +46,9 @@ python3 -B ../../scripts/test-desktop/test_host.py        # the host on pipes
 
 The second needs `dist/` and `target/debug/{voultd,voult-app,voult-browser-host}`.
 It runs the real host and daemon in a private GNOME session, with `voult-app` for
-the unlock and approval windows. Only "This computer was removed" uses
-`fake_browser_daemon.py`, since that takes a second computer.
+the unlock and approval windows. Only "This computer was removed" and
+`popup_vaults` use `fake_browser_daemon.py`: the first takes a second computer,
+the second checks the menu without a daemon.
 
 ## Rules that must hold
 
@@ -66,6 +67,13 @@ the unlock and approval windows. Only "This computer was removed" uses
   login or a password is saved. So an autofocused field shows suggestions on the
   first click or key, not on load.
 - Locking takes suggestions and save cards off every page.
+- A computer can hold several vaults; the daemon says which is selected. The
+  popup's header switches (`switch_vault`, from our own pages only, which locks
+  one vault and opens the other's unlock window). On `vault_selected` the worker
+  does what it does on a lock, and answers asked for before it are dropped, so
+  nothing of one vault is shown or saved under another. A captured login waits
+  for the vault opened next, and the save card names that vault when there is
+  more than one. Vault names are never logged or stored by the extension.
 - Storage holds `browserSecret` (local) and the folder filter's id (session).
   Nothing else: no titles, usernames, addresses or folder names.
 - Captured passwords live in worker memory: dropped after 30 minutes, gone with

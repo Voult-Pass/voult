@@ -14,7 +14,7 @@ use futures_util::StreamExt;
 use logger::{Logger, Metadata, VoultContext, VoultLogger, metadata};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Child;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use zbus::message::Type;
 use zbus::{Connection, MatchRule, Message, MessageStream, Variant};
 
@@ -43,10 +43,14 @@ enum Request {
 }
 
 impl Windows {
-    /// Reports ended unlock and prompt windows to the engine.
-    pub fn start(engine: mpsc::UnboundedSender<Command>) -> Self {
+    /// Reports ended unlock and prompt windows to the engine. `vault` is the
+    /// name of the selected vault, for the notifications.
+    pub fn start(
+        engine: mpsc::UnboundedSender<Command>,
+        vault: watch::Receiver<Option<String>>,
+    ) -> Self {
         let (requests, queue) = mpsc::unbounded_channel();
-        tokio::spawn(manage(app_path(), engine, queue));
+        tokio::spawn(manage(app_path(), engine, queue, vault));
         Self { requests }
     }
 
@@ -148,12 +152,15 @@ struct Manager {
     in_app: Option<InApp>,
     /// The notification about a computer that asks to join.
     joining: Option<u32>,
+    /// The selected vault's name. Shown, never logged.
+    vault: watch::Receiver<Option<String>>,
 }
 
 async fn manage(
     app: PathBuf,
     engine: mpsc::UnboundedSender<Command>,
     mut requests: mpsc::UnboundedReceiver<Request>,
+    vault: watch::Receiver<Option<String>>,
 ) {
     let (reports, mut reported) = mpsc::unbounded_channel();
     // Only the connection that sent a notification hears its activation token,
@@ -178,6 +185,7 @@ async fn manage(
         bus,
         in_app: None,
         joining: None,
+        vault,
     };
     let mut tokens: HashMap<u32, String> = HashMap::new();
     loop {
@@ -228,9 +236,8 @@ impl Manager {
                 if let Some(old) = self.joining.take() {
                     self.withdraw(old).await;
                 }
-                let body = "A computer wants to join your vault. If that is you, click to unlock \
-                            Voult. If not, ignore this.";
-                self.joining = self.send_notification(body).await;
+                let body = join_body(self.vault.borrow().as_deref());
+                self.joining = self.send_notification(&body).await;
             }
             Request::JoinGone => {
                 if let Some(notification) = self.joining.take() {
@@ -354,7 +361,7 @@ impl Manager {
             Report::Unseen(serial) => {
                 let due = |a: &InApp| a.serial == serial && !a.seen && a.notification.is_none();
                 if self.in_app.as_ref().is_some_and(due) {
-                    let sent = self.send_notification(body(Window::Prompt)).await;
+                    let sent = self.send_notification(&body(Window::Prompt, None)).await;
                     if let Some(asked) = &mut self.in_app {
                         asked.notification = sent;
                     }
@@ -367,7 +374,8 @@ impl Manager {
         let Some(window) = self.running.get(&id).map(|r| r.window) else {
             return;
         };
-        let sent = self.send_notification(body(window)).await;
+        let text = body(window, self.vault.borrow().as_deref());
+        let sent = self.send_notification(&text).await;
         if let Some(running) = self.running.get_mut(&id) {
             running.notification = sent;
         }
@@ -504,12 +512,33 @@ impl Manager {
     }
 }
 
-fn body(window: Window) -> &'static str {
-    match window {
-        Window::Unlock => "Click to unlock Voult.",
-        Window::Prompt => "Voult has a question for you.",
-        Window::Main => "Click to open Voult.",
+fn body(window: Window, vault: Option<&str>) -> String {
+    match (window, vault) {
+        (Window::Unlock, Some(name)) => format!("Click to unlock {}.", plain(name)),
+        (Window::Unlock, None) => "Click to unlock Voult.".to_owned(),
+        (Window::Prompt, _) => "Voult has a question for you.".to_owned(),
+        (Window::Main, _) => "Click to open Voult.".to_owned(),
     }
+}
+
+/// Said when a computer asks to join and the selected vault is locked.
+fn join_body(vault: Option<&str>) -> String {
+    let (joins, unlock) = match vault {
+        Some(name) => (plain(name), plain(name)),
+        None => ("your vault".to_owned(), "Voult".to_owned()),
+    };
+    format!(
+        "A computer wants to join {joins}. If that is you, click to unlock {unlock}. \
+         If not, ignore this."
+    )
+}
+
+/// A vault's name as text in a notification, whose body may be read as markup.
+/// The name may have come from another computer.
+fn plain(name: &str) -> String {
+    name.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
 }
 
 /// Watches one window process until it ends or is replaced.
@@ -591,6 +620,7 @@ mod tests {
             bus: None,
             in_app: None,
             joining: None,
+            vault: watch::channel(None).1,
         };
         tokio::spawn(async move {
             loop {
@@ -622,6 +652,18 @@ mod tests {
             std::fs::read_to_string(&log).unwrap(),
             "--unlock\n--prompt\n"
         );
+    }
+
+    #[test]
+    fn notifications_name_the_vault_as_plain_text() {
+        assert_eq!(body(Window::Unlock, Some("Work")), "Click to unlock Work.");
+        assert_eq!(body(Window::Unlock, None), "Click to unlock Voult.");
+        let asked = join_body(Some("<b>A&B</b>"));
+        assert!(
+            asked.contains("join &lt;b&gt;A&amp;B&lt;/b&gt;."),
+            "{asked}"
+        );
+        assert!(join_body(None).starts_with("A computer wants to join your vault."));
     }
 
     #[tokio::test]

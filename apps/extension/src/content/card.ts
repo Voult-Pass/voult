@@ -14,6 +14,7 @@ const STYLE = `
 .line { display: flex; align-items: center; gap: 12px; padding: 8px 16px; min-height: 48px; }
 .line + .line { border-top: 1px solid #34343a; }
 .line .text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.name { min-width: 0; max-width: 200px; }
 .option {
   display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 4px 14px;
   text-align: left; background: none; border: 0; border-left: 2px solid transparent;
@@ -93,6 +94,13 @@ export function showCard(card: Card, actions: CardActions): void {
   text.append(el("span", "muted ellipsis", card.kind === "sso" ? `Sign in with ${provider}` : card.username || "No username"));
   what.append(tile(site), text);
   body.append(what);
+
+  // There is no choice here: only the open vault can be written to.
+  if (card.vault) {
+    const vault = el("div", "line");
+    vault.append(el("span", "text muted", "Vault"), el("span", "name ellipsis", card.vault));
+    body.append(vault);
+  }
 
   let account = card.accounts?.[0] ?? "";
   if (card.accounts?.length) {

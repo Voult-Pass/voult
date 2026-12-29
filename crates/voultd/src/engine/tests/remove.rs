@@ -105,7 +105,8 @@ fn a_removed_computer_and_a_waiting_browser() {
 fn a_removal_that_fails_or_is_cut_short() {
     let (t, _) = T::created();
     let request = t.remove();
-    let mode = |mode| fs::set_permissions(&t.dir, fs::Permissions::from_mode(mode)).unwrap();
+    let vault = only_vault(&t.dir);
+    let mode = |mode| fs::set_permissions(&vault, fs::Permissions::from_mode(mode)).unwrap();
     // Nothing can be deleted: the vault is as it was, though locked.
     mode(0o500);
     assert_eq!(t.code(request.clone()), Code::Storage);
@@ -114,14 +115,18 @@ fn a_removal_that_fails_or_is_cut_short() {
     t.unlock(PASSWORD).unwrap();
 
     // A crash right after the vault file went leaves its side files.
+    let vault = only_vault(&t.dir);
     let T {
-        dir, handle, _temp, ..
+        dir,
+        handle,
+        events,
+        _temp,
+        ..
     } = t;
-    drop(handle);
-    std::thread::sleep(Duration::from_millis(100));
-    fs::remove_file(dir.join("vault.db")).unwrap();
+    stop(handle, events);
+    fs::remove_file(vault.join("vault.db")).unwrap();
     for name in ["vault.db-wal", "vault.db-shm"] {
-        fs::write(dir.join(name), "left over").unwrap();
+        fs::write(vault.join(name), "left over").unwrap();
     }
     let t = start_on(dir, _temp, PROMPT_TTL);
     gone(&t);

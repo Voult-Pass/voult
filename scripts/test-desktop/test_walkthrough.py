@@ -16,6 +16,7 @@ and `Extensions.loadUnpacked` for installing from the store. Walkthroughs run on
 after the other on the same vault, so later ones need `first`.
 """
 
+import glob
 import json
 import os
 import shutil
@@ -437,7 +438,7 @@ def test_second(d, world):
     press(d, "Yes, it matches")
     app.wait_node(d, "Enter your master password", timeout=120)
     shot(d, "2-5-b-password")
-    assert not os.path.exists(os.path.join(data, "vault.db"))
+    assert not glob.glob(os.path.join(data, "vaults", "*", "vault.db"))
     d.type(world["password"])
     d.key("Return")
     app.wait_node(d, "Lock", "button", timeout=60)

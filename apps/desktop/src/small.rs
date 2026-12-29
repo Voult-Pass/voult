@@ -7,20 +7,26 @@ use voult_proto::app::VaultState;
 use crate::daemon::{self, Link};
 use crate::prompts::{Answered, Prompt, PromptView};
 use crate::scene::{self, Art};
+use crate::setup::{centred, near, page, says};
 use crate::theme::{self, color};
-use crate::ui::{self, keys::Back};
+use crate::ui::{self, keys, keys::Back};
 use crate::unlock::UnlockForm;
+use crate::vaults::{self, Look, Switcher};
 
 enum Content {
     Waiting,
     Unlock(Entity<UnlockForm>),
     Prompt(Entity<PromptView>),
+    /// The user switched, from the form here, to a vault that no password opens.
+    Shut(Entity<Switcher>),
 }
 
 pub struct SmallWindow {
     /// Answer a prompt, unlocking first if need be. Otherwise only unlock.
     prompt: bool,
     content: Content,
+    /// Another vault was chosen here.
+    switched: bool,
     /// Beside the form, in the window that only unlocks.
     art: Option<Entity<Art>>,
     answered: bool,
@@ -36,6 +42,7 @@ impl SmallWindow {
         let mut this = Self {
             prompt,
             content: Content::Waiting,
+            switched: false,
             art: (!prompt).then(|| cx.new(|cx| Art::new(window, cx))),
             answered: false,
             _subs: vec![sub],
@@ -47,15 +54,21 @@ impl SmallWindow {
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let session = daemon::session(cx);
         let session = session.read(cx);
+        let vault = session.vault();
         // Answering finishes through `Answered`, not through the status: the
         // daemon reports the request gone before it replies.
         let answering = matches!(&self.content, Content::Prompt(p) if p.read(cx).answering());
         if self.answered || answering {
             return;
         }
+        self.switched |= session.switching;
         let Some(status) = &session.status else {
             if matches!(session.link, Link::Down(_)) {
                 finish(false, window, cx);
+            } else if session.switching {
+                // The form of the vault before goes, with what was typed.
+                self.content = Content::Waiting;
+                cx.notify();
             }
             return;
         };
@@ -64,6 +77,15 @@ impl SmallWindow {
             match status.state {
                 VaultState::Unlocked => return finish(true, window, cx),
                 VaultState::Locked => {}
+                // Only switching from here leads to one, and there is a way back.
+                VaultState::Removed | VaultState::Damaged if self.switched => {
+                    if !matches!(self.content, Content::Shut(_)) {
+                        let switcher = cx.new(|cx| Switcher::new(Look::Door, false, cx));
+                        self.content = Content::Shut(switcher);
+                        cx.notify();
+                    }
+                    return;
+                }
                 _ => return finish(false, window, cx),
             }
         }
@@ -73,7 +95,8 @@ impl SmallWindow {
             return finish(false, window, cx);
         }
         if locked {
-            if !matches!(self.content, Content::Unlock(_)) {
+            // A form of its own for each vault.
+            if !matches!(&self.content, Content::Unlock(f) if f.read(cx).vault() == vault) {
                 self.content = Content::Unlock(cx.new(|cx| UnlockForm::new(window, cx)));
                 cx.notify();
             }
@@ -109,9 +132,21 @@ impl Render for SmallWindow {
             Content::Waiting => None,
             Content::Unlock(form) => Some(form.clone().into_any_element()),
             Content::Prompt(prompt) => Some(prompt.clone().into_any_element()),
+            Content::Shut(switcher) => Some(
+                centred(
+                    "shut",
+                    page("This vault cannot be opened")
+                        .landing()
+                        .child(near(switcher.clone()))
+                        .child(near(says("Open Voult to see why.").text_center())),
+                    window,
+                )
+                .into_any_element(),
+            ),
         };
         let frame = frame
             .key_context("Dialog")
+            .on_action(|action: &keys::SwitchVault, _, cx| vaults::shortcut(action, cx))
             .on_action(|_: &Back, window, cx| finish(false, window, cx));
         let bar = ui::title_bar().close_only();
         // Unlocking is the door. A question is asked in a plain room.

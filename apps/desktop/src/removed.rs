@@ -1,5 +1,6 @@
-//! This computer was removed from the vault: what it still holds can be saved,
-//! and it can start over.
+//! The vaults that cannot be opened: one this computer was removed from, where
+//! what it still holds can be saved and it can start over, and one whose file
+//! cannot be read, which can only be removed.
 
 use gpui::*;
 use voult_proto::app::Request;
@@ -8,11 +9,14 @@ use crate::daemon;
 use crate::settings::common::{Closed, Opened, warning};
 use crate::settings::export::ExportDialog;
 use crate::settings::recovery::RecoveryDialog;
+use crate::settings::remove::RemoveHere;
 use crate::setup::{apart, centred, hugging, near, page, says};
 use crate::theme;
 use crate::ui::{self, DialogFocus};
+use crate::vaults::{self, Look, Switcher};
 
 pub struct RemovedView {
+    switcher: Entity<Switcher>,
     /// The export, or "Take back control".
     dialog: Option<Opened>,
     /// "Start over?"
@@ -31,6 +35,7 @@ impl RemovedView {
         cx.observe(&daemon::session(cx), |_, _, cx| cx.notify())
             .detach();
         Self {
+            switcher: cx.new(|cx| Switcher::new(Look::Door, true, cx)),
             dialog: None,
             confirm: None,
             first,
@@ -124,6 +129,8 @@ impl RemovedView {
 impl Render for RemovedView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let session = daemon::session(cx);
+        // The way to the other vaults, where there are any.
+        let several = session.read(cx).vaults().len() > 1;
         let status = session.read(cx).status.as_ref();
         let undone = status.is_some_and(|s| s.take_back_undone).then(|| {
             near(
@@ -143,13 +150,18 @@ impl Render for RemovedView {
                     )),
             )
         });
-        let content = page("This computer was removed from your vault")
+        let sheet = page("This computer was removed from your vault");
+        // With the switcher on it the page is centred, as the lock screen is.
+        let sheet = if several { sheet.landing() } else { sheet };
+        let said = says(
+            "Voult here can no longer open or sync it. It still holds a copy of what it had. \
+             If you did not remove it, take back control with your recovery file.",
+        );
+        let content = sheet
             .wrap_title(theme::at(340.))
+            .children(several.then(|| near(self.switcher.clone())))
             .children(undone)
-            .child(near(says(
-                "Voult here can no longer open or sync it. It still holds a copy of what it had. \
-                 If you did not remove it, take back control with your recovery file.",
-            )))
+            .child(near(if several { said.text_center() } else { said }))
             .child(apart(
                 ui::button("export-held", "Export what it holds…")
                     .door()
@@ -180,5 +192,75 @@ impl Render for RemovedView {
             .child(centred("removed", content, window))
             .children(self.dialog.as_ref().map(Opened::view))
             .children(self.question(cx))
+    }
+}
+
+/// A vault whose file cannot be read.
+pub struct DamagedView {
+    switcher: Entity<Switcher>,
+    /// "Remove from this computer".
+    remove: Option<Opened>,
+    first: FocusHandle,
+}
+
+impl DamagedView {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let first = cx.focus_handle();
+        let switcher = cx.new(|cx| Switcher::new(Look::Door, true, cx));
+        // The way elsewhere has the keyboard, not the button that deletes.
+        if daemon::session(cx).read(cx).vaults().len() > 1 {
+            let button = switcher.read(cx).button();
+            button.focus(window, cx);
+        } else {
+            first.focus(window, cx);
+        }
+        cx.observe(&daemon::session(cx), |_, _, cx| cx.notify())
+            .detach();
+        Self {
+            switcher,
+            remove: None,
+            first,
+        }
+    }
+}
+
+impl Render for DamagedView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let several = daemon::session(cx).read(cx).vaults().len() > 1;
+        let name = vaults::selected_name(cx);
+        let content = page("This vault cannot be read")
+            // Centred, as the lock screen it stands in for.
+            .landing()
+            .wrap_title(theme::at(240.))
+            // Which one: the switcher names it, or a line does.
+            .children(several.then(|| near(self.switcher.clone())))
+            .children(
+                name.filter(|_| !several)
+                    .map(|name| near(says(format!("Vault: {name}")).text_center())),
+            )
+            .child(near(
+                says("Another computer or your recovery file may still have it.").text_center(),
+            ))
+            // Only asks. The button that deletes is in the question.
+            .child(apart(
+                ui::button("remove-vault", "Remove from this computer\u{2026}")
+                    .careful()
+                    .tall()
+                    .full()
+                    .focus(&self.first)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.remove = Some(Opened::open(
+                            |this: &mut Self| &mut this.remove,
+                            window,
+                            cx,
+                            RemoveHere::new,
+                        ));
+                        cx.notify();
+                    })),
+            ));
+        div()
+            .size_full()
+            .child(centred("damaged", content, window))
+            .children(self.remove.as_ref().map(Opened::view))
     }
 }

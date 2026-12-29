@@ -27,6 +27,9 @@ import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts/test-daemon"))
+from daemon import vault_db, vault_dbs  # noqa: E402
+
 BIN = ROOT / "target/debug"
 PASSWORD = "correct-horse-battery-7Q"
 SECOND = "staple-orbit-lantern-4Z"
@@ -227,12 +230,13 @@ def start_join(new, old):
 
 
 def join(new, old):
+    here = vault_dbs(new.dir / "data")
     start_join(new, old)
     new.cli("join", "confirm")
     old.cli("allow")
     wait("password asked", lambda: new.joining().get("step") == "password", 90)
     assert new.state() == "none"
-    assert not (new.dir / "data/vault.db").exists()
+    assert vault_dbs(new.dir / "data") == here
     new.refused("WrongPassword", "join", "finish", passwords=["not-the-password"])
     assert new.state() == "none"
     new.cli("join", "finish", passwords=[PASSWORD])
@@ -377,7 +381,7 @@ def folder_scenarios(base):
     b.refused("NotMember", "mailbox", f"folder:{shared}")
     b.cli("start-over")
     assert b.state() == "none"
-    assert not list((b.dir / "data").glob("vault.db*"))
+    assert not list((b.dir / "data").rglob("vault.db*"))
 
     print("the number does not match, then refused")
     for file in shared.glob("*.join.*"):
@@ -387,7 +391,7 @@ def folder_scenarios(base):
     a.cli("deny")
     wait("refused", lambda: b.joining().get("reason") == "refused", 30)
     b.cli("join", "cancel")
-    assert b.state() == "none" and not (b.dir / "data/vault.db").exists()
+    assert b.state() == "none" and not vault_dbs(b.dir / "data")
 
     print("giving up is noticed at once")
     start_join(b, a)
@@ -445,7 +449,7 @@ def killed_while_joining(base):
         b.start()
         state = b.state()
         if state == "none":
-            assert not (b.dir / "data/vault.db").exists(), step
+            assert not vault_dbs(b.dir / "data"), step
         else:
             assert state == "locked", (step, state)
             b.unlock()

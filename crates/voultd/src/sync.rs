@@ -294,13 +294,14 @@ impl Runtime {
                 device,
                 name,
                 mailbox,
+                skip,
                 attempt,
             } => {
                 let source = match (mailbox, &self.running) {
                     (false, _) => Some(join::Source::Network(self.options.lan)),
                     (true, running) => running
                         .as_ref()
-                        .map(|r| join::Source::Mailbox(r.mailbox.clone())),
+                        .map(|r| join::Source::Mailbox(r.mailbox.clone(), skip)),
                 };
                 let (yes, confirmed) = watch::channel(false);
                 let (cancel, cancelled) = oneshot::channel();

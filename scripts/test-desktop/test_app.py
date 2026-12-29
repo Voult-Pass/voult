@@ -210,12 +210,17 @@ class Daemon:
             if trashed:
                 c.request({"do": "trash", "items": trashed})
 
+    def unlock(self):
+        """Unlocks the selected vault, as a client does: by its id."""
+        vault = self.request({"do": "status"})["vault_id"]
+        return self.request({"do": "unlock", "vault": vault, "password": PASSWORD})
+
     def recovery_pdf(self):
         """A recovery file this locked daemon accepts. A real one checks it as
         soon as it is chosen, so it is made through it; leaves it locked."""
         if self.kind != "real":
             return b"%PDF VOULT-RECOVERY-V2"
-        self.request({"do": "unlock", "password": PASSWORD})
+        self.unlock()
         with Connection(self.direct) as c:  # the one that asked commits it
             made = c.request({"do": "prepare_recovery_file", "old": None})
             c.request({"do": "commit_recovery_file"})
@@ -253,7 +258,7 @@ class Daemon:
             if cmd == "lock":
                 return self.request({"do": "lock"})
             if cmd == "unlock":
-                return self.request({"do": "unlock", "password": PASSWORD})
+                return self.unlock()
             raise Skip(cmd)
         with socket.socket(socket.AF_UNIX) as s:
             s.connect(os.path.join(self.run, "fake.sock"))
@@ -814,7 +819,7 @@ def test_unlock_window(d, run):
     d.key("Escape")
     assert app.wait(10) == 1
     app = daemon.app("--unlock", title="Unlock Voult")
-    daemon.request({"do": "unlock", "password": PASSWORD})
+    daemon.unlock()
     assert app.wait(10) == 0
 
 
@@ -863,11 +868,11 @@ def test_prompt_dialog(d, run):
     daemon.app()
     wait_node(d, "Lock", "button")
     daemon.control("join")
-    wait_node(d, "MacBook wants to join")
+    wait_node(d, "Add MacBook to Sam's vault?")
     d.screenshot(OUT + "/join-dialog.png")
     time.sleep(0.9)  # Allow arms half a second after the window has focus
     click(d, "Allow", "button")
-    gone(d, "MacBook wants to join")
+    gone(d, "Add MacBook to Sam's vault?")
     assert daemon.seen("answer_join") == [{"do": "answer_join", "allow": True}]
 
 
@@ -928,19 +933,19 @@ def test_lock_with_dialog(d, run):
     for lock in (lambda: d.key("ctrl+l"), lambda: daemon.control("lock")):
         wait_node(d, "Lock", "button")
         daemon.control("join")
-        wait_node(d, "MacBook wants to join")
+        wait_node(d, "Add MacBook to Sam's vault?")
         lock()
         wait_node(d, "Master password")
         assert daemon.state() == "locked"
-        gone(d, "MacBook wants to join")
+        gone(d, "Add MacBook to Sam's vault?")
         time.sleep(0.3)
         d.type(PASSWORD)
         d.key("Return")
         d.wait(lambda: daemon.state() == "unlocked", 5)
         # The request is still pending, so it is shown again.
-        wait_node(d, "MacBook wants to join")
+        wait_node(d, "Add MacBook to Sam's vault?")
         daemon.control("join_gone")
-        gone(d, "MacBook wants to join")
+        gone(d, "Add MacBook to Sam's vault?")
 
 
 def test_search_released(d, run):
@@ -968,7 +973,7 @@ def test_long_name(d, run):
     daemon = run("unlocked", "--join-prompt", fake=True)
     app = daemon.app("--prompt", title="Voult request")
     daemon.control("join", device_name="W" * 300 + "\nsecond line")
-    short = "W" * 40 + "\u2026 wants to join"
+    short = "Add " + "W" * 40 + "\u2026 to Sam's vault?"
     wait_node(d, short)
     d.screenshot(OUT + "/join-long.png")
     time.sleep(0.6)

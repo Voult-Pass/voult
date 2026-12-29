@@ -1,4 +1,5 @@
-//! Folders and the other places, with the sync line at the foot. Folders are made, renamed and removed here.
+//! The vault switcher, folders and the other places, with the sync line at the
+//! foot. Folders are made, renamed and removed here.
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
@@ -14,6 +15,7 @@ use crate::settings::common::Follow;
 use crate::shell::{Nav, Place};
 use crate::theme::{self, color};
 use crate::ui::{self, DialogFocus, DropdownMenu as _, PopupMenuItem};
+use crate::vaults::{Look, Switcher};
 
 enum Ask {
     /// A new folder, or the one being renamed.
@@ -32,6 +34,7 @@ enum Ask {
 
 pub struct Sidebar {
     nav: Entity<Nav>,
+    switcher: Entity<Switcher>,
     ask: Option<(DialogFocus, Ask)>,
     /// A request from the dialog is on its way.
     busy: bool,
@@ -67,6 +70,7 @@ impl Sidebar {
         ];
         Self {
             nav,
+            switcher: cx.new(|cx| Switcher::new(Look::Sidebar, true, cx)),
             ask: None,
             busy: false,
             dialogs: 0,
@@ -294,6 +298,17 @@ impl Sidebar {
 /// From one row's top to the next one's: the same everywhere.
 const BETWEEN: Rems = theme::at(4.);
 
+/// A window too low for the rows above and below the folders: then they all
+/// scroll together.
+fn low(window: &Window) -> bool {
+    window.viewport_size().height < window.rem_size() * 24.
+}
+
+/// A part of the sidebar's column.
+fn part(row: impl IntoElement) -> Div {
+    div().flex().flex_col().flex_none().child(row)
+}
+
 impl Sidebar {
     /// A folder's row. The open one carries its menu inside it.
     fn folder(&self, i: usize, folder: &FolderRow, window: &Window, cx: &mut Context<Self>) -> Div {
@@ -421,8 +436,34 @@ impl Render for Sidebar {
             );
             folders.push(div().flex().flex_col().flex_none().child(new));
         }
-        let folders = self.follow.parts(folders, window, cx);
-        div()
+        // The vault on top, set apart from the places in it.
+        let top = part(self.switcher.clone()).pb(theme::at(8.));
+        let all = self.entry(
+            "all",
+            "items",
+            "All items",
+            ready.then_some(list.items.len()),
+            Place::All,
+            cx,
+        );
+        let sync = sync.map(|sync| self.sync_line(&sync));
+        let trash = self.entry(
+            "trash",
+            "trash",
+            "Trash",
+            ready.then_some(list.trash.len()),
+            Place::Trash,
+            cx,
+        );
+        let settings = self.entry(
+            "settings",
+            "settings",
+            "Settings",
+            None,
+            Place::Settings(Section::Locking),
+            cx,
+        );
+        let column = div()
             .flex()
             .flex_col()
             .flex_none()
@@ -431,15 +472,24 @@ impl Render for Sidebar {
             .px(theme::at(10.))
             .pt_1()
             .pb_2()
-            .gap(BETWEEN)
-            .child(self.entry(
-                "all",
-                "items",
-                "All items",
-                ready.then_some(list.items.len()),
-                Place::All,
-                cx,
-            ))
+            .gap(BETWEEN);
+        if low(window) {
+            let mut parts = vec![top, part(all)];
+            parts.extend(folders);
+            parts.extend(sync.map(part));
+            parts.extend([part(trash), part(settings)]);
+            let parts = self.follow.parts(parts, window, cx);
+            return column
+                .id("sidebar")
+                .overflow_y_scroll()
+                .track_scroll(&self.follow.scroll)
+                .children(parts)
+                .into_any_element();
+        }
+        let folders = self.follow.parts(folders, window, cx);
+        column
+            .child(top)
+            .child(all)
             .child(
                 // The folders scroll between "All items" and the foot.
                 div()
@@ -468,22 +518,9 @@ impl Render for Sidebar {
                     )
                     .vertical_scrollbar(&self.follow.scroll),
             )
-            .children(sync.map(|sync| self.sync_line(&sync)))
-            .child(self.entry(
-                "trash",
-                "trash",
-                "Trash",
-                ready.then_some(list.trash.len()),
-                Place::Trash,
-                cx,
-            ))
-            .child(self.entry(
-                "settings",
-                "settings",
-                "Settings",
-                None,
-                Place::Settings(Section::Locking),
-                cx,
-            ))
+            .children(sync)
+            .child(trash)
+            .child(settings)
+            .into_any_element()
     }
 }

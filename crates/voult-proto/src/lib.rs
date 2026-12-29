@@ -58,13 +58,18 @@ pub enum ServerMessage<T> {
 }
 
 /// Sent to subscribers. Browser clients get only `Locked`, `Unlocked`,
-/// `VaultChanged` and `BrowserApproved`.
+/// `VaultChanged`, `VaultSelected` and `BrowserApproved`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum Event {
     Locked,
     Unlocked,
     VaultChanged,
+    /// Another vault is selected, or none. Everything known about the one before
+    /// is void: read the state again.
+    VaultSelected,
+    /// `Status.vaults` changed.
+    VaultsChanged,
     SyncStatus(app::SyncStatus),
     JoinRequest(app::JoinPrompt),
     /// The join prompt was answered, expired or withdrawn.
@@ -137,9 +142,12 @@ mod tests {
             Event::Locked,
             Event::Unlocked,
             Event::VaultChanged,
+            Event::VaultSelected,
+            Event::VaultsChanged,
             Event::SyncStatus(SyncStatus::default()),
             Event::JoinRequest(JoinPrompt {
                 session: "s".into(),
+                vault_name: "Work".into(),
                 device_name: "Laptop".into(),
                 number: "123456".into(),
                 expires_ms: 1,

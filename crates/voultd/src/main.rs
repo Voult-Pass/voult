@@ -6,6 +6,7 @@ mod engine;
 #[cfg(test)]
 mod fake_engine;
 mod harden;
+mod hub;
 mod manifests;
 mod server;
 mod signals;
@@ -32,8 +33,8 @@ const LOG: VoultLogger = Logger::create(VoultContext::Daemon);
 #[global_allocator]
 static ALLOCATOR: alloc::Wiping<std::alloc::System> = alloc::Wiping(std::alloc::System);
 
-/// How long quitting waits for the engine to confirm the lock. It may be in the
-/// middle of an Argon2 derivation.
+/// How long quitting waits for the engines to confirm the lock. One may be in
+/// the middle of an Argon2 derivation.
 const QUIT_LOCK_WAIT: Duration = Duration::from_secs(20);
 
 /// How often it is checked that the runtime directory still exists.
@@ -107,22 +108,28 @@ fn run() -> Result<(), String> {
         .build()
         .map_err(|e| format!("cannot start the runtime: {e}"))?;
     let result = runtime.block_on(async {
-        let (handle, link, effects) =
-            engine::start(data_dir).map_err(|e| format!("cannot open the vault store: {e}"))?;
-        tokio::spawn(sync::run(link, sync::Options::from_env()));
-        serve(runtime_dir, &lock, handle, effects).await
+        // Each engine, of a vault or of a new one, syncs on its own.
+        let options = sync::Options::from_env();
+        let tasks = tokio::runtime::Handle::current();
+        let net = Box::new(move |_, link| {
+            tasks.spawn(sync::run(link, options.clone()));
+        });
+        let (handle, effects, selected) =
+            hub::start(data_dir, net).map_err(|e| format!("cannot open the vault store: {e}"))?;
+        serve(runtime_dir, &lock, handle, effects, selected).await
     });
     // Do not wait for blocking helpers: everything that had to finish has.
     runtime.shutdown_background();
     result
 }
 
-/// Everything around the engine, until a signal or `Quit`.
+/// Everything around the engines, until a signal or `Quit`.
 async fn serve(
     runtime_dir: PathBuf,
     lock: &File,
     handle: Handle,
     mut effects: mpsc::UnboundedReceiver<Effect>,
+    selected: watch::Receiver<Option<String>>,
 ) -> Result<(), String> {
     let mut term = signal(SignalKind::terminate()).map_err(|e| e.to_string())?;
     let mut int = signal(SignalKind::interrupt()).map_err(|e| e.to_string())?;
@@ -133,7 +140,7 @@ async fn serve(
     let (idle_limit, idle_seen) =
         watch::channel(Some(voult_proto::app::Settings::default().idle_minutes).flatten());
     signals::start(handle.clone(), idle_seen, activity_seen);
-    let windows = windows::Windows::start(handle.commands.clone());
+    let windows = windows::Windows::start(handle.commands.clone(), selected);
     let clipboard = clipboard::Clipboard::start();
     let server = Arc::new(server::Server::new(handle.clone(), activity));
     let accepting = tokio::spawn(server.clone().serve(listener));

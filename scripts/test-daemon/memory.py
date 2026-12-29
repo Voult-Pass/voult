@@ -21,6 +21,9 @@ Every kind of session that handles keys ends in a lock and a scan: creating,
 unlocking, changing the password, replacing the recovery file, a forgotten
 password, taking back control, joining (both sides) and restoring.
 
+Last, a second vault is added next to the first, and switching to it must leave
+nothing of the first behind.
+
 Positive controls: each session must show the computer's local root and signing
 key while unlocked. In order of strength, further: a secret found while the daemon holds it
 in the normal course of use; one found in the daemon's read buffer while a request
@@ -35,7 +38,7 @@ import sys
 from pathlib import Path
 
 import scenario
-from daemon import ROOT, WORK, Refused
+from daemon import ROOT, WORK, Refused, complete
 
 sys.path.insert(0, str(ROOT / "scripts/test-lan"))
 import lan  # noqa: E402
@@ -45,8 +48,9 @@ ENV = ("VOULT_LOG_LEVEL=debug "
        "DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent "
        "DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent VOULT_APP=/nonexistent "
        "VOULT_TRAY=/nonexistent")
-# Keys the daemon keeps in memory while locked, by plan 5.3.
-ALLOWED = {"device-net"}
+# Kept in memory while locked: the network key (plan 5.3), and the names of the
+# vaults, which the lock screen shows.
+ALLOWED = {"device-net", "vault name", "new vault name", "second vault name"}
 
 
 def boot(work):
@@ -128,6 +132,7 @@ class Guest:
         return out.strip()
 
     def request(self, role, do, body):
+        body = complete(lambda do: self.ask(role, do), do, body)
         self.send(role, json.dumps({"do": do, **body}))
         return json.loads(self.answer(role))["reply"]["result"]
 
@@ -242,6 +247,7 @@ class Guest:
             self.learn(keys)
         if hold:
             do, body = hold
+            body = complete(lambda do: self.ask("app", do), do, body)
             self.send("app", "!partial " + json.dumps({"do": do, **body}))
             assert self.answer("app").startswith("partial")
             self.vm.run("sleep 0.2")
@@ -403,6 +409,33 @@ def mailbox_sessions(a, b, c, found, recovery):
     return done, c
 
 
+def switch_session(world, found, password):
+    """Vault A open, then another one selected: nothing of A may stay."""
+    world.ask("app", "unlock", password=password)
+    first = world.ask("app", "status")["vault_id"]
+    # Now, while the data directory holds one vault for the tool to open.
+    world.learn(password)
+    found["master password of the second vault"] = "Mstr7-gT3hVc68NdQy-Razorbill"
+    world.ask("app", "select_vault", vault=None)
+    made = world.ask("app", "prepare_vault", name=found.new("second vault name", "Vlt3"),
+                     device_name=found.new("second device name", "Dev4"),
+                     password=found["master password of the second vault"])
+    assert made["file"]
+    world.ask("app", "commit_setup")
+    world.ask("app", "select_vault", vault=first)
+    unlock_and_use(world, found, password)
+    held = {hit[0].split(" (")[0] for hit in world.scan("before switching, unlocked")}
+    missing = {"local-root", "device-sign"} - held
+    assert not missing, f"the scan cannot see {missing} while unlocked"
+    other = next(v["id"] for v in world.ask("app", "status")["vaults"] if v["id"] != first)
+    world.ask("app", "select_vault", vault=other)
+    assert world.ask("app", "status")["state"] == "locked"
+    first_scan = world.scan("switched to another vault, locked")
+    world.vm.run("sleep 5")
+    return ("switched to another vault",
+            first_scan + world.scan("switched to another vault, locked, 5 s later"))
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("binaries", nargs="?", default=ROOT / "target/release")
@@ -437,6 +470,8 @@ def main():
             c = Guest(vm, found, "c", 7, shared=world)
             sessions, last = mailbox_sessions(world, b, c, found, recovery)
             after_lock += sessions
+        # The restored vault has the password given at the restore.
+        after_lock.append(switch_session(last, found, MASTER_5 if args.mailbox else MASTER_4))
 
         # The scan itself: everything it looks for, planted in the locked daemon.
         blob = b"\n".join(data for _, _, data in last.needles().values())

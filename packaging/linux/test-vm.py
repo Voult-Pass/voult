@@ -64,7 +64,9 @@ check "the unit verifies" as alice systemd-analyze --user --man=no verify /usr/l
 # alice runs the service; bob's daemon was started the way the app starts it.
 check "alice starts the service" as alice systemctl --user start voultd.service
 as bob setsid voultd >/tmp/bob.log 2>&1 &
-for i in $(seq 100); do as alice voult-cli status >/dev/null 2>&1 && as bob voult-cli status >/dev/null 2>&1 && break; sleep 0.2; done
+# `generate`, which the daemon before the upgrade and the one after it both answer
+# in a form this voult-cli reads.
+for i in $(seq 100); do as alice voult-cli generate >/dev/null 2>&1 && as bob voult-cli generate >/dev/null 2>&1 && break; sleep 0.2; done
 for u in alice bob; do
     check "$u makes a vault" with_password $u create --name V --device D --recovery-file /home/$u/recovery.pdf
 done
@@ -90,6 +92,7 @@ for u in alice bob; do
     check "$u's daemon runs as the service" grep -q voultd.service /proc/$pid/cgroup
     check "$u's vault is locked" bash -c "runuser -u $u -- env XDG_RUNTIME_DIR=/run/user/\$(id -u $u) voult-cli status | grep -qi '\"locked\"'"
 done
+check "alice's vault is in a directory of its own" bash -c '! ls /home/alice/.local/share/voult/vault.db && ls /home/alice/.local/share/voult/vaults/*/vault.db'
 check "alice unlocks" with_password alice unlock
 as alice voult-cli list >/tmp/list
 missing=0
@@ -98,7 +101,7 @@ check "no acknowledged write is lost ($missing missing)" test $missing = 0
 as alice voult-cli lock >/dev/null
 
 # What the vault holds, not the database file: the daemon may still write to it.
-data() { sha256sum /home/alice/recovery.pdf /home/bob/recovery.pdf; ls /home/alice/.local/share/voult/vault.db /home/bob/.local/share/voult/vault.db; }
+data() { sha256sum /home/alice/recovery.pdf /home/bob/recovery.pdf; ls /home/alice/.local/share/voult/vaults/*/vault.db /home/bob/.local/share/voult/vaults/*/vault.db; }
 check "both vaults are on disk" data
 data >/tmp/data.before
 check "remove" apt-get remove -y voult
@@ -107,7 +110,7 @@ check "removal says the data stays" grep -q 'vaults were NOT deleted' /tmp/remov
 check "removal stops the daemons" bash -c '! pgrep -x voultd && ! pgrep -x voult-tray'
 check "removal takes the programs" bash -c '! ls /usr/bin/voult* /usr/lib/systemd/user/voultd.service /usr/lib/systemd/user/graphical-session.target.wants/voultd.service 2>/dev/null | grep .'
 check "data is untouched after removal" bash -c "$(declare -f data); data | diff /tmp/data.before -"
-db_hash() { sha256sum /home/alice/.local/share/voult/* /home/bob/.local/share/voult/*; }
+db_hash() { find /home/alice/.local/share/voult /home/bob/.local/share/voult -type f | sort | xargs sha256sum; }
 db_hash >/tmp/db.before
 check "purge" apt-get purge -y voult
 cp /tmp/check.out /tmp/purge.out

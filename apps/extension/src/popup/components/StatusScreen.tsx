@@ -32,7 +32,8 @@ const SCREENS: Record<Exclude<Status, "unlocked">, Screen> = {
     action: { label: "Ask again", message: { popup: "retry" } },
   },
   no_vault: {
-    title: "Set up Voult first",
+    // True for the first vault and for another one being added.
+    title: "Finish setting up",
     text: "Choose a master password in the Voult app.",
     action: { label: "Open Voult", message: { popup: "open_app" } },
   },
@@ -50,11 +51,14 @@ const SCREENS: Record<Exclude<Status, "unlocked">, Screen> = {
 
 export function StatusScreen({
   status,
+  vault,
   busy,
   error,
   run,
 }: {
   status: Exclude<Status, "unlocked">;
+  /** The selected vault's name, when known. */
+  vault: string | null;
   busy: boolean;
   error: string | null;
   run: (message: PopupMessage) => void;
@@ -63,7 +67,7 @@ export function StatusScreen({
   return (
     <main className="status">
       <Lock size={24} aria-hidden="true" />
-      <h1>{title}</h1>
+      <h1>{status === "locked" && vault !== null ? `${vault} is locked` : title}</h1>
       <p>{text}</p>
       {action && (
         <button

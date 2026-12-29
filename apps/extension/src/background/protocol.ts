@@ -10,6 +10,13 @@ export interface SsoSignIn {
   account: string;
 }
 
+export type VaultId = string; // lowercase hex
+
+export interface VaultName {
+  id: VaultId;
+  name: string;
+}
+
 export interface Login {
   item: ItemId;
   title: string;
@@ -33,6 +40,8 @@ export type Request =
   | { do: "connect"; secret: string; browser: string }
   | { do: "state" }
   | { do: "request_unlock" }
+  /** Selects another vault, which locks this one, then asks for its password. */
+  | { do: "switch_vault"; vault: VaultId }
   | { do: "logins_for"; origin: string }
   | { do: "fill"; item: ItemId; origin: string }
   | { do: "link_origin"; item: ItemId; origin: string }
@@ -75,7 +84,14 @@ export type SaveOffer =
 
 /** The `with` of each reply, by the request that earns it. */
 export interface Replies {
-  state: { state: DaemonState; clear_clipboard_seconds: number };
+  state: {
+    state: DaemonState;
+    clear_clipboard_seconds: number;
+    /** Empty, like `selected` null, until this browser is approved. */
+    vaults: VaultName[];
+    /** Null also while a new vault is being added in the app. */
+    selected: VaultId | null;
+  };
   logins: Login[];
   credentials: { username: string; password: string };
   search: { items: Login[]; more: boolean };
@@ -96,7 +112,7 @@ export type ErrorCode =
   | "not_member" | "not_found" | "invalid" | "needs_approval" | "recovery_file"
   | "sign_in" | "offline" | "busy" | "storage" | "internal";
 
-export type DaemonEvent = "locked" | "unlocked" | "vault_changed" | "browser_approved";
+export type DaemonEvent = "locked" | "unlocked" | "vault_changed" | "vault_selected" | "browser_approved";
 
 export type ServerMessage =
   | { reply: { id: number; result: { Ok: Reply } | { Err: { code: ErrorCode; message: string } } } }

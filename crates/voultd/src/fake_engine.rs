@@ -24,6 +24,7 @@ async fn engine(
                 match request {
                     Request::Status => {
                         answer = Reply::Status(Status {
+                            vaults: Vec::new(),
                             state: if unlocked {
                                 VaultState::Unlocked
                             } else {
@@ -125,6 +126,7 @@ async fn engine(
                 let _ = done.send(());
             }
             Command::Closed(_) | Command::WindowClosed(_) | Command::Peer { .. } => {}
+            Command::Unused { .. } => {}
         }
     }
 }
@@ -146,8 +148,15 @@ fn daemon() {
         let (events, _) = broadcast::channel(64);
         let (effects, effect_queue) = mpsc::unbounded_channel();
         tokio::spawn(engine(queue, events.clone(), effects));
-        crate::serve(dir, &lock, Handle { commands, events }, effect_queue)
-            .await
-            .unwrap();
+        let selected = tokio::sync::watch::channel(None).1;
+        crate::serve(
+            dir,
+            &lock,
+            Handle { commands, events },
+            effect_queue,
+            selected,
+        )
+        .await
+        .unwrap();
     });
 }

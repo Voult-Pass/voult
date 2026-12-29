@@ -90,7 +90,9 @@ async fn a_join_outlasts_a_failure_at_each_call() {
             mailbox.add(&name, bytes);
             fault(&mailbox, at, applied);
 
-            let mut new = join::start(mailbox.clone(), [5; 16]).await.unwrap();
+            let mut new = join::start(mailbox.clone(), [5; 16], &Default::default())
+                .await
+                .unwrap();
             send(&mut new, &said([5; 16], "hello")).await;
             let mut answered = HashSet::new();
             let (hello, mut existing) = loop {
@@ -143,7 +145,9 @@ async fn a_join_outlasts_a_failure_at_each_call() {
 async fn joining(mailbox: &Arc<Mem>, session: u8) -> (join::Channel<Mem>, join::Channel<Mem>) {
     let tag = "0".repeat(16);
     mailbox.add(&format!("v1.{tag}.{:016x}.{:032x}.pack", 1, 1), Vec::new());
-    let mut new = join::start(mailbox.clone(), [session; 16]).await.unwrap();
+    let mut new = join::start(mailbox.clone(), [session; 16], &Default::default())
+        .await
+        .unwrap();
     new.send(&said([session; 16], "hello")).await.unwrap();
     let (_, existing) = join::answer(mailbox.clone(), &tag, &mut HashSet::new())
         .await

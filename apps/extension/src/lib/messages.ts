@@ -1,7 +1,7 @@
 // chrome.runtime messages: page scripts and the popup to the worker, and the
 // worker to one document. Types only, so the content script stays import-free.
 
-import type { FolderRow, ItemId, Login, SsoProvider } from "../background/protocol.ts";
+import type { FolderRow, ItemId, Login, SsoProvider, VaultId, VaultName } from "../background/protocol.ts";
 
 export type Status =
   | "connecting"
@@ -48,6 +48,8 @@ export interface Card {
   folder: string | null;
   provider?: SsoProvider;
   accounts?: string[];
+  /** The vault it would be saved to; only when there is more than one. */
+  vault?: string;
 }
 
 export interface Done {
@@ -78,6 +80,8 @@ export type PopupMessage =
   | { popup: "start" }
   | { popup: "retry" }
   | { popup: "unlock" }
+  /** From our own pages only, like every popup message. */
+  | { popup: "switch"; vault: VaultId }
   | { popup: "open_app" }
   | { popup: "lock" }
   | { popup: "list"; text: string }
@@ -93,6 +97,8 @@ export interface PopupStatus {
   status: Status;
   clearSeconds: number;
   folder: string | null;
+  vaults: VaultName[];
+  selected: VaultId | null;
 }
 
 export interface PopupList {

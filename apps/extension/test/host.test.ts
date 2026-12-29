@@ -73,11 +73,17 @@ test("a request times out; unlocking waits for the user", async (t) => {
   let unlockSettled = false;
   const unlock = host.request({ do: "request_unlock" }, "done");
   unlock.catch(() => (unlockSettled = true));
+  // Switching opens the same window.
+  const switching = host.request({ do: "switch_vault", vault: "a" }, "done");
+  let switchSettled = false;
+  switching.catch(() => (switchSettled = true));
   t.mock.timers.tick(10_000);
   await assert.rejects(slow, code("timeout"));
   assert.equal(unlockSettled, false);
+  assert.equal(switchSettled, false);
   t.mock.timers.tick(5 * 60_000);
   await assert.rejects(unlock, code("timeout"));
+  await assert.rejects(switching, code("timeout"));
 });
 
 test("daemon_down fails what is waiting", async (t) => {

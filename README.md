@@ -11,13 +11,15 @@ A password manager for Linux that keeps your logins on your own computers. There
 - Computers on the same network sync directly. For computers that are never on together, Voult can leave encrypted changes in your own Google Drive or Dropbox. The provider cannot read them.
 - A recovery file, saved when you create the vault, opens it if you forget the master password.
 
+A computer can hold several separate vaults, for example Personal and Work, each with its own password, recovery file and computers. One is open at a time: switching to another locks the first.
+
 It stores logins and notes in folders, fills logins in Chrome-based browsers, keeps password history, and imports from Chrome, Bitwarden and 1Password. It does not do one-time codes or passkeys. There is no macOS, Windows or phone app.
 
 ## What it protects against, and what it cannot
 
 | Somebody who | Can |
 |---|---|
-| Copies the disk of a powered-off or locked computer | Only try to guess your master password. Each guess is deliberately slow (Argon2id) |
+| Copies the disk of a powered-off or locked computer | Only try to guess your master password. Each guess is deliberately slow (Argon2id). They can read the names of your vaults, nothing inside them |
 | Gets into your Drive or Dropbox | See file sizes and times, delete or hold back files. Not read or forge them |
 | Has your recovery file and your Drive, Dropbox or disk | Read your vault |
 | Is on the same network | See that Voult is there. Not connect |

@@ -1,11 +1,14 @@
-//! On-disk storage. One SQLite file per computer, holding encrypted frames and
-//! this computer's sealed keys. See `crates/voultd/DESIGN.md` sections 1 to 3.
+//! On-disk storage. One SQLite file per vault, holding encrypted frames and
+//! this computer's sealed keys, and one `computer.db` for what belongs to the
+//! computer. See `crates/voultd/DESIGN.md` sections 1 to 3.
 //!
 //! Every method that writes returns only after the data is durable.
 
 #![forbid(unsafe_code)]
 
+mod adopt;
 mod browsers;
+mod computer;
 mod db;
 mod frames;
 mod keys;
@@ -24,6 +27,9 @@ use voult_core::{FrameHash, VaultId};
 pub const MAX_PENDING_PER_PEER: usize = 10_000;
 /// And their size. All of them are loaded with every change that arrives.
 pub const MAX_PENDING_BYTES_PER_PEER: usize = 32 * 1024 * 1024;
+
+pub use adopt::adopt;
+pub use computer::{Computer, VaultRow, delete_vault_dir, vault_dir, vault_dirs};
 
 const LOG: VoultLogger = Logger::create(VoultContext::Store);
 
@@ -80,7 +86,7 @@ impl Store {
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(e.into()),
         };
-        db::remove_leftovers(dir)?;
+        db::remove_leftovers(dir, db::TMP_FILE)?;
         let path = dir.join(db::DB_FILE);
         if !path.try_exists()? {
             return Ok(None);
@@ -117,7 +123,7 @@ impl Store {
         if path.try_exists()? {
             return Err(std::io::Error::from(ErrorKind::AlreadyExists).into());
         }
-        db::remove_leftovers(dir)?;
+        db::remove_leftovers(dir, db::TMP_FILE)?;
 
         // Dropped on every early return, taking the half-made files with it.
         let mut cleanup = db::Cleanup::new(dir.join(db::TMP_FILE));
@@ -184,6 +190,13 @@ impl Store {
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Closes after moving the write-ahead log into the file. Whether that
+    /// worked is for the caller to check.
+    pub(crate) fn close(self) -> Result<(), StoreError> {
+        self.checkpoint();
+        self.db.close().map_err(|(_, e)| e.into())
     }
 
     /// Moves the write-ahead log into the database and empties it, so replaced

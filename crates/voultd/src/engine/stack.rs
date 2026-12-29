@@ -9,7 +9,7 @@ const DEPTH: usize = 512 * 1024;
 
 /// Zeroes the `DEPTH` bytes of stack under the caller's frame.
 #[inline(never)]
-pub(super) fn wipe_below() {
+pub(crate) fn wipe_below() {
     let mut area = MaybeUninit::<[u8; DEPTH]>::uninit();
     // SAFETY: writes `DEPTH` bytes into a local of that size. `explicit_bzero`
     // is not removed by the optimiser although nothing reads them.

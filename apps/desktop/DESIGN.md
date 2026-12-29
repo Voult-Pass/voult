@@ -12,6 +12,8 @@ One main window at a time: the first process listens on `$XDG_RUNTIME_DIR/voult/
 
 When the vault is locked, the main window shows the unlock form in place. When it locks while open, every view that held vault content is dropped, along with its strings, before the next frame.
 
+**Several vaults** (plan `multiple-vaults.md`, 8). One is selected at a time; the switcher (`vaults.rs`) is at the top of the sidebar, under the title of the lock screen and in the unlock window. In a window too low for it, the lock screen puts it after the form, so that the password field stays in view. The rule that keeps one vault's content off another's screen (`daemon.rs`): leaving drops the session and every view as a lock does, before `SelectVault` is sent, and views are kept only while both the vault id and the state stay the same. A switch made by another client is handled the same when its event comes. `Unlock` carries the id of the vault its form was made for. Switching with unsaved changes asks first. "Add a vault" is setup with **Back**; closing the window there selects the vault before.
+
 ## 2. Structure
 
 | Module | Role |
@@ -21,9 +23,11 @@ When the vault is locked, the main window shows the unlock form in place. When i
 | `startup.rs` | What opening Voult does, and whether it starts at login |
 | `scene/` | The door: the logo in scrambled text beside the unlock and first-run forms |
 | `ui/` | Small shared pieces: window frame with title bar, `TextField`, `SecretField`, buttons, switch, slider, rows, dialog, toast, empty state, menu, motion, and the centred column that scrolls and follows the keyboard |
-| `unlock.rs`, `setup.rs`, `prompts.rs` | Unlock, first run, join and browser prompts |
+| `unlock.rs`, `setup/`, `prompts.rs` | Unlock, first run and adding a vault, join and browser prompts |
+| `vaults.rs` | The switcher, its menu, `Ctrl+1` to `Ctrl+8` |
+| `removed.rs` | A vault this computer was removed from, or one that cannot be read |
 | `items/` | Sidebar, list, the sheet with details, editor and history, trash, merge |
-| `settings/` | One page per category, devices, recovery file, import, export |
+| `settings/` | One page per category, devices, recovery file, import, export. Categories are in two groups: This computer, and the vault by its name |
 
 Views never talk to the socket themselves and never keep a secret longer than it is visible. `SecretField` follows plan 11.4. `TextField` may use gpui-component's input (non-secret text only).
 

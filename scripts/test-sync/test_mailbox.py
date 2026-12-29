@@ -26,6 +26,8 @@ from pathlib import Path
 
 import test_two_daemons as two
 from test_two_daemons import BIN, NAMES, PASSWORD, ROOT, SECOND, Computer, create, join, settle, wait
+# `test_two_daemons` has put their directory on the path.
+from daemon import Client, vault_db
 
 WORK = Path("/tmp/claude-1000/voult/finish-s")
 
@@ -112,6 +114,79 @@ def pair(base, cloud):
     synced(a)
     synced(b)
     return a, b, recovery
+
+
+@contextmanager
+def adding_a_vault(computer):
+    """Selects the place for a new vault. The daemon drops it again once the
+    connection that asked has closed with nothing written, and every `voult-cli`
+    call is a connection of its own, so this one stays open meanwhile."""
+    client = Client(computer.env())
+    client.ask("select_vault", vault=None)
+    try:
+        yield
+    finally:
+        client.close()
+
+
+def vaults(computer):
+    return {v["name"]: v for v in json.loads(computer.cli("vaults"))}
+
+
+# -- several vaults
+
+def several(base):
+    """Two vaults in one account: each syncs, each is restored from its own
+    recovery file, the joining computer gets the one that is open on the old one,
+    and a vault that is there already is not taken again."""
+    second, work_recovery = "YarrowVault", base / "work-recovery.pdf"
+    two.SECRETS.append(second)
+    with fake_cloud() as (cloud, control):
+        a, b, recovery = pair(base, cloud)
+
+        a.cli("create", "--new", "--name", second, "--device", NAMES["a"],
+              "--recovery-file", str(work_recovery), passwords=[PASSWORD])
+        two.SECRETS.append(two.recovery_text(work_recovery))
+        a.add("Wagtail", "pw-wagtail")
+        a.sign_in()
+        synced(a)
+        mine = vaults(a)
+        assert [v["selected"] for v in mine.values()] == [False, True], mine
+
+        print("  the other computer gets the vault that is open")
+        with adding_a_vault(b):
+            b.sign_in()
+            prompt = two.start_join(b, a)
+            assert prompt["vault_name"] == second
+            b.cli("join", "confirm")
+            a.cli("allow")
+            wait("password asked", lambda: b.joining().get("step") == "password", 90)
+            b.cli("join", "finish", passwords=[PASSWORD])
+        assert b.titles() == ["Wagtail"] and len(vaults(b)) == 2
+        synced(b)
+        # And the first one, on both, is synced still.
+        for computer in (a, b):
+            first = next(v for name, v in vaults(computer).items() if name != second)
+            computer.cli("select", first["id"])
+            computer.unlock()
+            assert computer.titles() == ["Alderney"]
+            synced(computer)
+        assert restored(base, cloud, recovery) == ["Alderney"]
+        assert restored(base, cloud, work_recovery, "check2") == ["Wagtail"]
+
+        print("  a vault that is here already is not taken again")
+        before = sorted((b.dir / "data").glob("vaults/*"))
+        with adding_a_vault(b):
+            b.sign_in()
+            b.refused("VaultExists", "restore-vault", "--recovery-file", str(recovery),
+                      "--device", NAMES["b"], passwords=[PASSWORD])
+            # Both are left out, so there is nothing to ask.
+            b.cli("join", "start", "--mailbox", "--device", NAMES["b"])
+            wait("nothing to join", lambda: b.joining().get("reason") == "no_vault_found", 90)
+            b.cli("join", "cancel")
+        assert sorted((b.dir / "data").glob("vaults/*")) == before
+        a.stop()
+        b.stop()
 
 
 # -- M6
@@ -375,7 +450,7 @@ def frames_of(files):
 
 def stored_frames(computer, scratch):
     """The frames in a stopped computer's database, as packs."""
-    db = sqlite3.connect(f"file:{computer.dir / 'data/vault.db'}?mode=ro", uri=True)
+    db = sqlite3.connect(f"file:{vault_db(computer.dir / 'data')}?mode=ro", uri=True)
     path = scratch / f"{computer.name}.stored"
     path.write_bytes(b"VLTP\x01" + b"".join(
         struct.pack("<I", len(row)) + row for (row,) in db.execute("SELECT bytes FROM frames")))
@@ -572,7 +647,8 @@ def old_copy(base):
         b.stop()
 
 
-SCENARIOS = {f.__name__: f for f in (apart, killed, wiped, expired, removed, mutual, old_copy)}
+SCENARIOS = {f.__name__: f
+             for f in (several, apart, killed, wiped, expired, removed, mutual, old_copy)}
 
 
 def one(name):

@@ -39,7 +39,7 @@ from collections import Counter
 from pathlib import Path
 
 from daemon import (ROOT, WORK, Client, Gone, Refused, environment, isolate, start, stop,
-                    text)
+                    text, vault_db, vault_dbs)
 
 BATCH = 200  # the daemon's import batch (engine/transfer.rs)
 PER_GENERATION = 10
@@ -58,9 +58,10 @@ def require(condition, message):
 def integrity(data):
     """`PRAGMA integrity_check` on a copy, so the daemon's own recovery still runs."""
     with tempfile.TemporaryDirectory(dir=WORK) as copy_dir:
+        at = vault_db(data).parent
         for name in ("vault.db", "vault.db-wal", "vault.db-shm"):
-            if (data / name).exists():
-                shutil.copy(data / name, copy_dir)
+            if (at / name).exists():
+                shutil.copy(at / name, copy_dir)
         db = sqlite3.connect(f"{copy_dir}/vault.db")
         rows = db.execute("PRAGMA integrity_check").fetchall()
         db.close()
@@ -176,7 +177,7 @@ class Generation:
             pass
         self.dead()
         client.close()
-        if (self.data / "vault.db").exists():
+        if vault_dbs(self.data):
             integrity(self.data)
 
         client = self.launch()

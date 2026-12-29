@@ -120,6 +120,9 @@ class Client:
         return json.loads(self._exactly(struct.unpack("<I", self._exactly(4))[0]))
 
     def send(self, do, **fields):
+        if do == "unlock" and "vault" not in fields:
+            # The selected one. The stand-in engine has none and takes any.
+            fields["vault"] = self.ask("status")["vault_id"] or "0" * 64
         self.next += 1
         self._send({"id": self.next, "body": {"do": do, **fields}})
         return self.next

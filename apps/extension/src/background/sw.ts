@@ -6,8 +6,8 @@
 import { Host, HostError, type PortLike } from "./host.ts";
 import { cachedIcons, type Site } from "./icons.ts";
 import { TabMemory } from "./memory.ts";
-import type { DaemonEvent, HostControl, ItemId, Login } from "./protocol.ts";
-import { browserName, inFolder } from "../lib/display.ts";
+import type { DaemonEvent, HostControl, ItemId, Login, VaultId, VaultName } from "./protocol.ts";
+import { browserName, inFolder, vaultName } from "../lib/display.ts";
 import { fits, MAX_ACCOUNT, MAX_FOLDER_ID, MAX_ORIGIN, MAX_PASSWORD, MAX_USERNAME } from "../lib/limits.ts";
 import {
   CHANGED,
@@ -33,6 +33,15 @@ let status: Status = "connecting";
 /** The daemon was greeted before it had a vault, so it could not ask to allow us. */
 let askedTooEarly = false;
 let clearSeconds = 30;
+/** As the daemon last listed them; empty until this browser is approved. */
+let vaults: VaultName[] = [];
+/** Null until read, and while a new vault is being added. */
+let selected: VaultId | null = null;
+/**
+ * Goes up whenever the vault closes: a lock, a switch, a lost daemon. What was
+ * asked for before that belongs to the vault of then, and is not passed on.
+ */
+let epoch = 0;
 /** Sites already looked for among Chrome's icons. Forgotten on lock. */
 const tried = new Set<string>();
 const tabs = new TabMemory();
@@ -61,6 +70,21 @@ const host = new Host(() => chrome.runtime.connectNative(HOST) as unknown as Por
   control: onControl,
   event: onEvent,
 });
+
+/** Everything taken from the open vault leaves the worker and every page. */
+function forget(): void {
+  epoch++;
+  tried.clear();
+  tabs.forgetChosen();
+  closeAll();
+  void chrome.storage.session.remove("folder");
+}
+
+/** Throws if the vault was closed since `asked`, so an old answer goes nowhere. */
+function sameVault(asked: number): void {
+  // "disconnected" says nothing about the daemon's state, so `note` leaves it.
+  if (asked !== epoch) throw new HostError("disconnected", "The vault was closed.");
+}
 
 function setStatus(next: Status): void {
   if (status === next) return;
@@ -110,6 +134,13 @@ async function readState(): Promise<void> {
   try {
     const reply = await host.request({ do: "state" }, "state");
     clearSeconds = reply.clear_clipboard_seconds;
+    // A switch whose event never arrived, as over a restart of the daemon.
+    if (selected !== null && reply.selected !== selected) forget();
+    // A worker that was stopped during a switch still holds the other vault's
+    // folder. A lock clears it anyway.
+    else if (reply.state === "locked") void chrome.storage.session.remove("folder");
+    vaults = reply.vaults;
+    selected = reply.selected;
     setStatus(reply.state);
   } catch (e) {
     note(e);
@@ -150,6 +181,7 @@ async function current(): Promise<Status> {
 function onControl(message: HostControl["host"]): void {
   if (message === "daemon_down") {
     setStatus("daemon_down");
+    epoch++;
     tabs.forgetChosen();
     closeAll();
     greeted();
@@ -168,11 +200,16 @@ function onControl(message: HostControl["host"]): void {
 function onEvent(event: DaemonEvent): void {
   if (event === "locked") {
     setStatus("locked");
-    tabs.forgetChosen();
-    closeAll();
-    void chrome.storage.session.remove("folder");
+    forget();
     // Removal from the vault arrives as a lock too: ask which this was.
     void readState();
+  } else if (event === "vault_selected") {
+    // As on a lock. The one now selected is closed until the daemon says more.
+    setStatus("locked");
+    forget();
+    // Not named until read, so that `readState` does not forget twice.
+    selected = null;
+    void readState().then(changed);
   } else if (event === "unlocked" && askedTooEarly) {
     // The vault has just been made: greeting again is what raises the question.
     greeting = greet();
@@ -189,11 +226,12 @@ function onEvent(event: DaemonEvent): void {
 }
 
 /** Gives the daemon the icons Chrome already has for `sites`. Never worth an error. */
-async function keepIcons(sites: Site[]): Promise<void> {
+async function keepIcons(sites: Site[], asked = epoch): Promise<void> {
   try {
     for (let i = 0; i < sites.length; i += ICONS) {
       const icons = await cachedIcons(sites.slice(i, i + ICONS));
-      if (status !== "unlocked") return;
+      // The sites of one vault must not be written into another.
+      if (status !== "unlocked" || asked !== epoch) return;
       if (Object.keys(icons).length) await host.request({ do: "save_icons", icons }, "done");
     }
   } catch (e) {
@@ -207,11 +245,16 @@ async function keepIcons(sites: Site[]): Promise<void> {
  * remembers; the others get theirs from `learnIcon` when they are next used.
  */
 async function findIcons(): Promise<void> {
+  const asked = epoch;
   try {
     const missing = (await host.request({ do: "missing_icons" }, "origins")).filter((o) => !tried.has(o));
+    sameVault(asked);
     // Before the first wait: every icon kept brings another `vault_changed`.
     for (const origin of missing) tried.add(origin);
-    await keepIcons(missing.map((origin) => ({ origin, pages: [`${origin}/`, `${origin}/login`] })));
+    await keepIcons(
+      missing.map((origin) => ({ origin, pages: [`${origin}/`, `${origin}/login`] })),
+      asked,
+    );
   } catch (e) {
     note(e);
   }
@@ -248,6 +291,27 @@ async function unlock(): Promise<boolean> {
   }
   await readState();
   return status === "unlocked";
+}
+
+/** Why a switch did not happen, as opposed to the unlock window being dismissed. */
+const REFUSED = ["busy", "not_found", "storage"];
+
+async function switchVault(vault: VaultId): Promise<void> {
+  if (vault === selected) return;
+  let refused: HostError | undefined;
+  try {
+    // Answers once the user has unlocked it, or dismissed the window.
+    await host.request({ do: "switch_vault", vault }, "done");
+  } catch (e) {
+    if (e instanceof HostError && REFUSED.includes(e.code)) refused = e;
+    else note(e);
+  }
+  await readState();
+  if (!refused) return;
+  // The list may be out of date, as after "not found".
+  changed();
+  // The popup shows the daemon's message.
+  throw refused;
 }
 
 async function folderFilter(): Promise<string | null> {
@@ -297,6 +361,7 @@ async function activeTarget(): Promise<Target | null> {
  * is honoured only for a login the daemon itself ranks as related.
  */
 async function fill(target: Target, item: ItemId, link: boolean, usernameOnly: boolean): Promise<Done> {
+  const asked = epoch;
   const login = (await host.request({ do: "logins_for", origin: target.origin }, "logins")).find(
     (l) => l.item === item,
   );
@@ -308,15 +373,18 @@ async function fill(target: Target, item: ItemId, link: boolean, usernameOnly: b
   } catch {
     return { ok: false, message: "The page changed. Nothing was filled." };
   }
+  sameVault(asked);
   if (login.rank === "related") {
     await host.request({ do: "link_origin", item, origin: target.origin }, "done");
   }
   if (usernameOnly) {
     // The password is not requested until the page asks for it.
+    sameVault(asked);
     tabs.set(target.tab, "chosen", { item, username: login.username });
     await send(target, { do: "fill", username: login.username, password: null });
   } else {
     const creds = await host.request({ do: "fill", item, origin: target.origin }, "credentials");
+    sameVault(asked);
     // Addressed to the document: if it is gone, Chrome delivers to nothing.
     await send(target, { do: "fill", username: creds.username, password: creds.password });
     tabs.delete(target.tab, "chosen");
@@ -328,7 +396,9 @@ async function suggest(target: Target): Promise<Suggestions> {
   const now = await current();
   if (now === "locked") return { state: "locked" };
   if (now !== "unlocked") return { state: "none" };
+  const asked = epoch;
   const logins = await loginsFor(target.origin);
+  sameVault(asked);
   const chosen = tabs.get(target.tab, "chosen")?.item;
   logins.sort((a, b) => Number(b.item === chosen) - Number(a.item === chosen));
   const items = logins.filter((l) => l.rank === "related").map((l) => l.item);
@@ -356,9 +426,14 @@ async function destinations(): Promise<Pick<Card, "folders" | "folder">> {
 
 /** What this document should offer to save, if anything. */
 async function card(target: Target, midChoice: boolean): Promise<Card | null> {
+  const asked = epoch;
+  // Named on the card when there is a choice of where it could have gone.
+  const vault = vaults.length > 1 ? (vaultName(vaults, selected) ?? undefined) : undefined;
   const submitted = tabs.get(target.tab, "submitted");
   if (submitted?.origin === target.origin) {
     const offer = await host.request({ do: "check_login", ...submitted }, "save_offer");
+    // "Nothing to save" in one vault must not drop it for the next.
+    sameVault(asked);
     if (offer.offer === "nothing") {
       tabs.delete(target.tab, "submitted");
       return null;
@@ -371,22 +446,28 @@ async function card(target: Target, midChoice: boolean): Promise<Card | null> {
       );
       where.folder = login?.folder ?? null;
     }
-    return { kind: offer.offer, origin: target.origin, username: submitted.username, ...where };
+    // Folders and the offer must be of the vault the card names.
+    sameVault(asked);
+    return { kind: offer.offer, origin: target.origin, username: submitted.username, vault, ...where };
   }
   const click = tabs.get(target.tab, "sso");
   if (click?.origin === target.origin && !midChoice) {
     const offer = await host.request({ do: "check_sso", origin: click.origin, provider: click.provider }, "sso_offer");
+    sameVault(asked);
     if (!offer.offer) {
       tabs.delete(target.tab, "sso");
       return null;
     }
+    const where = await destinations();
+    sameVault(asked);
     return {
       kind: "sso",
       origin: target.origin,
       username: "",
       provider: click.provider,
       accounts: offer.accounts.slice(0, 8),
-      ...(await destinations()),
+      vault,
+      ...where,
     };
   }
   return null;
@@ -510,7 +591,9 @@ async function answerPage(msg: PageMessage, target: Target, sender: chrome.runti
 async function fillBest(target: Target): Promise<void> {
   const now = await current();
   if (now !== "unlocked" && !(now === "locked" && (await unlock()))) return;
+  const asked = epoch;
   const logins = await loginsFor(target.origin);
+  sameVault(asked);
   const chosen = tabs.get(target.tab, "chosen")?.item;
   const exact = logins.filter((l) => l.rank === "exact" && l.has_password);
   // Only an unambiguous exact match fills by itself.
@@ -520,7 +603,8 @@ async function fillBest(target: Target): Promise<void> {
 }
 
 async function popupStatus(): Promise<PopupStatus> {
-  return { status, clearSeconds, folder: await folderFilter() };
+  const folder = await folderFilter();
+  return { status, clearSeconds, folder, vaults, selected };
 }
 
 async function search(text: string): Promise<Login[]> {
@@ -557,6 +641,9 @@ async function answerPopup(msg: PopupMessage): Promise<unknown> {
     case "unlock":
       await unlock();
       break;
+    case "switch":
+      await switchVault(msg.vault);
+      break;
     case "open_app":
       await host.request({ do: "open_app" }, "done");
       break;
@@ -569,24 +656,32 @@ async function answerPopup(msg: PopupMessage): Promise<unknown> {
       else await chrome.storage.session.set({ folder: msg.folder });
       break;
     case "list": {
+      const asked = epoch;
       const target = await activeTarget();
       const [items, folders, matches] = await Promise.all([
         search(msg.text),
         host.request({ do: "folders" }, "folders"),
         target ? host.request({ do: "logins_for", origin: target.origin }, "logins") : [],
       ]);
+      sameVault(asked);
       return { items, folders: folders.folders, matches, origin: target?.origin ?? null } satisfies PopupList;
     }
     case "icons": {
+      const asked = epoch;
       const icons: Record<string, string> = {};
       for (let i = 0; i < msg.origins.length; i += ICONS) {
         const origins = msg.origins.slice(i, i + ICONS);
         Object.assign(icons, await host.request({ do: "icons", origins }, "icons"));
       }
+      sameVault(asked);
       return icons;
     }
-    case "reveal":
-      return { password: await host.request({ do: "reveal", item: msg.item, field: "password" }, "secret") };
+    case "reveal": {
+      const asked = epoch;
+      const password = await host.request({ do: "reveal", item: msg.item, field: "password" }, "secret");
+      sameVault(asked);
+      return { password };
+    }
     case "copied":
       await host.request({ do: "copied", text: msg.text }, "done");
       return { ok: true } satisfies Done;

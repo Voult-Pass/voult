@@ -14,15 +14,17 @@ use std::process::ExitCode;
 use serde_json::Value;
 use voult_core::generator::Options;
 use voult_core::items;
-use voult_proto::app::{ExportKind, Input, Provider, Reply, Request, VaultState};
+use voult_proto::app::{ExportKind, Input, Provider, Reply, Request, Status, VaultState};
 use voult_proto::{Envelope, MAX_APP, Role, ServerMessage, Text, client};
 
 const USAGE: &str = "\
 voult-cli [--password-fd N] <command>
 
   status | lock | quit | watch
-  create --name NAME --device NAME --recovery-file PATH
-  unlock
+  vaults                      (the vaults on this computer)
+  select ID|new               (new: only lasts while this command runs; use --new)
+  create --name NAME --device NAME --recovery-file PATH [--new]
+  unlock                      (the selected vault)
   passwd
   reset-password --recovery-file PATH
   recovery-file --out PATH [--old PATH]
@@ -35,13 +37,13 @@ voult-cli [--password-fd N] <command>
   folders [add NAME | rename ID NAME | trash ID]
   devices [rename ID NAME | remove ID]
   move ID... --folder ID|none
-  join start --device NAME [--mailbox] | join confirm | cancel | finish
+  join start --device NAME [--mailbox] [--new] | join confirm | cancel | finish
   nearby on|off               (lets another computer on this network join)
   allow | deny                (answers the computer that asks to join)
   mailbox drive|dropbox|folder:PATH|disconnect   (folder: debug builds)
   mailbox-code                (reads the pasted code like a password)
   sync
-  restore-vault --recovery-file PATH --device NAME [--partial]
+  restore-vault --recovery-file PATH --device NAME [--partial] [--new]
   take-back --recovery-file PATH [--keep ID]... [--history ID]...
   take-back-choices           (on a removed computer, asks the password)
   dismiss-undone              (\"Take back control\" was undone: seen)
@@ -53,6 +55,9 @@ voult-cli [--password-fd N] <command>
                               (a .voult export needs its recovery file)
   export PATH [--csv]
   raw JSON                    (any request, e.g. '{\"do\":\"sync_now\"}')
+
+create, restore-vault and join start work on an empty computer; with --new they
+add another vault next to the ones there.
 
 Passwords are prompted for, or read one per line from --password-fd in the order
 the command asks for them.";
@@ -148,6 +153,20 @@ impl Daemon {
         voult_proto::read(&mut self.stream, MAX_APP)
             .map_err(|e| e.to_string())?
             .ok_or_else(|| "voultd closed the connection".to_owned())
+    }
+
+    fn status(&mut self) -> Result<Status> {
+        match self.ask(Request::Status)? {
+            Reply::Status(status) => Ok(status),
+            _ => Err("expected a status".to_owned()),
+        }
+    }
+
+    /// The place for a new vault. The daemon drops it again if the connection
+    /// that asked closes with nothing written, so the command that fills it
+    /// has to ask.
+    fn new_vault(&mut self) -> Result<()> {
+        self.ask(Request::SelectVault { vault: None }).map(drop)
     }
 
     fn ask(&mut self, request: Request) -> Result<Reply> {
@@ -286,9 +305,40 @@ fn run(mut args: Args) -> Result<()> {
         "status" => Request::Status,
         "lock" => Request::Lock,
         "quit" => Request::Quit,
-        "unlock" => Request::Unlock {
-            password: secrets.read("Master password")?,
-        },
+        "unlock" => {
+            args.done()?;
+            let status = daemon.status()?;
+            let vault = status.vault_id.ok_or("no vault is selected")?;
+            Request::Unlock {
+                vault,
+                password: secrets.read("Master password")?,
+            }
+        }
+        "vaults" => {
+            args.done()?;
+            let status = daemon.status()?;
+            let rows: Vec<Value> = status
+                .vaults
+                .iter()
+                .map(|vault| {
+                    serde_json::json!({
+                        "id": vault.id,
+                        "name": vault.name,
+                        "state": vault.state,
+                        "selected": status.vault_id == Some(vault.id),
+                    })
+                })
+                .collect();
+            return print(&rows);
+        }
+        "select" => {
+            let which = args.next("an id or new")?;
+            let vault = match which.as_str() {
+                "new" => None,
+                _ => Some(id(which)?),
+            };
+            Request::SelectVault { vault }
+        }
         "list" => Request::List,
         "show" => Request::Item {
             item: id(args.next("an id")?)?,
@@ -377,10 +427,19 @@ fn run(mut args: Args) -> Result<()> {
             }
         }
         "join" => match args.next("start, confirm, cancel or finish")?.as_str() {
-            "start" => Request::StartJoin {
-                mailbox: args.flag("--mailbox"),
-                device_name: args.required("--device")?,
-            },
+            "start" => {
+                let new = args.flag("--new");
+                let mailbox = args.flag("--mailbox");
+                let device_name = args.required("--device")?;
+                args.done()?;
+                if new {
+                    daemon.new_vault()?;
+                }
+                Request::StartJoin {
+                    mailbox,
+                    device_name,
+                }
+            }
             "confirm" => Request::ConfirmJoin,
             "cancel" => Request::CancelJoin,
             "finish" => Request::FinishJoin {
@@ -396,9 +455,7 @@ fn run(mut args: Args) -> Result<()> {
             },
         },
         "allow" | "deny" => {
-            let Reply::Status(status) = daemon.ask(Request::Status)? else {
-                return Err("expected a status".to_owned());
-            };
+            let status = daemon.status()?;
             let prompt = status.join.ok_or("no computer is asking to join")?;
             print(&prompt)?;
             Request::AnswerJoin {
@@ -435,8 +492,12 @@ fn run(mut args: Args) -> Result<()> {
             let file = read_file(&args.required("--recovery-file")?)?;
             let device_name = args.required("--device")?;
             let partial = args.flag("--partial");
+            let new = args.flag("--new");
             args.done()?;
             let password = secrets.new_one("New password")?;
+            if new {
+                daemon.new_vault()?;
+            }
             // Setup belongs to this connection, as for `create`.
             daemon.ask(Request::PrepareRestore {
                 file,
@@ -464,9 +525,7 @@ fn run(mut args: Args) -> Result<()> {
             }
         }
         "take-back-choices" => {
-            let Reply::Status(status) = daemon.ask(Request::Status)? else {
-                return Err("expected a status".to_owned());
-            };
+            let status = daemon.status()?;
             let removed = status.state == VaultState::Removed;
             Request::TakeBackChoices {
                 password: removed
@@ -512,8 +571,12 @@ fn run(mut args: Args) -> Result<()> {
             let name = args.required("--name")?;
             let device_name = args.required("--device")?;
             let path = args.required("--recovery-file")?;
+            let new = args.flag("--new");
             args.done()?;
             let password = secrets.new_one("Master password")?;
+            if new {
+                daemon.new_vault()?;
+            }
             // Setup belongs to this connection, and nothing is written until the
             // recovery file is safely on disk.
             let file = daemon.ask(Request::PrepareVault {

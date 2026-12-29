@@ -20,6 +20,7 @@ mod startup;
 mod theme;
 mod ui;
 mod unlock;
+mod vaults;
 
 use std::io::Write as _;
 use std::sync::atomic::{AtomicI32, Ordering};

@@ -71,7 +71,7 @@ async fn start() -> Running {
                     assert_ne!(reason, LockReason::Quit);
                     let _ = done.send(());
                 }
-                Command::WindowClosed(_) => {}
+                Command::WindowClosed(_) | Command::Unused { .. } => {}
             }
         }
     });
@@ -150,6 +150,7 @@ async fn replies_arrive_out_of_order_and_closing_is_reported() {
             &mut client,
             1,
             Request::Unlock {
+                vault: voult_core::VaultId([0; 32]),
                 password: Text::new("x"),
             },
         );
@@ -218,6 +219,14 @@ async fn a_browser_can_only_send_browser_requests() {
         assert!(matches!(
             answer(&mut host),
             ServerMessage::Event(Event::Locked)
+        ));
+        // That another vault is selected, it must know; the list with its
+        // names, it asks for.
+        events.send(Event::VaultsChanged).unwrap();
+        events.send(Event::VaultSelected).unwrap();
+        assert!(matches!(
+            answer(&mut host),
+            ServerMessage::Event(Event::VaultSelected)
         ));
         // Over the browser limit: the connection is closed, not buffered.
         host.write_all(&u32::try_from(MAX_BROWSER + 1).unwrap().to_le_bytes())
@@ -451,8 +460,9 @@ async fn a_connection_with_32_requests_in_flight_is_not_read_further() {
     blocking(move || {
         let mut client = hello(&path, Role::App);
         for id in 0..MAX_IN_FLIGHT as u64 {
+            let vault = voult_core::VaultId([0; 32]);
             let password = Text::new("x");
-            ask(&mut client, id, Request::Unlock { password });
+            ask(&mut client, id, Request::Unlock { vault, password });
         }
         ask(&mut client, 100, Request::Status);
         client

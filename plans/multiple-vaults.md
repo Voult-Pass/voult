@@ -1,6 +1,6 @@
 # Several vaults on one computer
 
-Status: ready to build. Decisions were settled with the user on 2026-12-29.
+Status: built (section 13 says what differs and what is still open). Decisions were settled with the user on 2026-12-29.
 
 Base: a new branch `feat/multiple-vaults` on top of `feat/desktop-ui-stormglass` (PR 21). The daemon, protocol, tray and extension are identical on both branches today; only `apps/desktop` and `packaging/linux` differ. Line numbers below are for `f4bda30`, and for app files `5cb567f` (marked SG).
 
@@ -99,7 +99,7 @@ Changes inside `crates/voultd/src/engine/`:
 
 ### 3.2 The hub
 
-New `crates/voultd/src/hub/{mod,browsers,switch,adopt}.rs`. It runs on its own thread with a current-thread Tokio runtime, like the engine, because it writes to SQLite. It has the same `Handle` as the engine today, so `server.rs`, `signals.rs` and `fake_engine.rs` keep talking to one thing. It holds no keys. Passwords and secrets pass through it as `Text`, which is wiped on drop, as they pass through `server.rs` now.
+New `crates/voultd/src/hub/{mod,browsers,switch}.rs`. It runs on its own thread with a current-thread Tokio runtime, like the engine, because it writes to SQLite. It has the same `Handle` as the engine today, so `server.rs`, `signals.rs` and `fake_engine.rs` keep talking to one thing. It holds no keys. Passwords and secrets pass through it as `Text`, which is wiped on drop, as they pass through `server.rs` now.
 
 State: the slots (engine handle, vault id, name, last known `VaultState`), `selected: Slot`, `previous: Option<VaultId>`, the draft if there is one, the open `computer.db`, browser connections, and `switching: Option<Switch>`.
 
@@ -167,7 +167,7 @@ CREATE TABLE browsers (...);     -- moved from vault.db unchanged
 
 ### 4.1 Adopting the existing vault (temporary)
 
-`hub/adopt.rs`, run at start while `daemon.lock` is held, if `<data>/vault.db` exists:
+`voult_store::adopt`, run by the hub at start while `daemon.lock` is held, if `<data>/vault.db` exists:
 
 1. Open it and read its vault id. Copy its browsers and settings to `computer.db`. Repeating this does no harm.
 2. Close it, which moves the write-ahead log into the file. If a non-empty `-wal` file is left, stop and log an error; the vault stays where it is.
@@ -213,7 +213,7 @@ pub struct VaultName { pub id: VaultId, pub name: String }
 
 `Unlock` names its vault so that a password typed for one is never tried on another, if the popup switched in between. A mismatch is `Code::NotFound`.
 
-`voult-cli` gets `vaults` and `select ID|new`; `unlock` uses the selected vault.
+`voult-cli` gets `vaults` and `select ID`; `create`, `restore-vault` and `join start` take `--new` to add one; `unlock` uses the selected vault.
 
 ---
 
@@ -314,8 +314,8 @@ Browser storage gets nothing new.
 
 | File | What |
 |---|---|
-| `crates/voultd/src/hub/{mod,browsers,switch,adopt}.rs`, `hub/tests.rs` | Section 3 |
-| `crates/voult-store/src/computer.rs`, `tests/computer.rs` | Section 4 |
+| `crates/voultd/src/hub/{mod,browsers,switch}.rs`, `hub/tests.rs` | Section 3 |
+| `crates/voult-store/src/{computer,adopt}.rs`, `tests/computer.rs` | Section 4 |
 | `apps/desktop/src/vaults.rs` | Switcher |
 | `apps/extension/src/popup/components/VaultMenu.tsx` | Popup menu |
 | `scripts/test-daemon/vaults.py`, `scripts/test-desktop/test_vaults.py` | End-to-end tests |
@@ -400,7 +400,7 @@ Switcher, shortcuts, lock screen, setup as "Add a vault", grouped settings, reco
 - [ ] Logs of the whole test run contain no vault name.
 - [ ] Memory of the daemon with 8 locked vaults of 1,000 items each is measured and written into the daemon's DESIGN.
 - [ ] `AGENTS.md`, DESIGN files, README and the main plan say what the code does.
-- [ ] Once the user's own computers have been upgraded, and before the first public release: delete `hub/adopt.rs` and its test.
+- [ ] Once the user's own computers have been upgraded, and before the first public release: delete `crates/voult-store/src/adopt.rs`, its call in the hub and its tests.
 
 ---
 
@@ -412,3 +412,13 @@ Switcher, shortcuts, lock screen, setup as "Add a vault", grouped settings, reco
 | Several refresh tokens of one Google or Dropbox account stay valid side by side | A vault that loses its sign-in already shows "Sign in again"; the others go on |
 | Eight mailbox loops stay within the providers' rate limits: every 60 s for the open vault, every 5 min for the others | `RateLimited` already waits as told. If it happens in practice, raise the pace of locked vaults to 15 min |
 | Stormglass is merged as it is now | Only section 8 is affected. M0, M1 and M3 do not depend on it |
+
+---
+
+## 13. What differs from the plan
+
+- **Adoption is in `voult-store`**, since it needs the old tables. If the old vault cannot be moved and there is no other, the daemon does not start: the app would otherwise offer setup over it. An adopted `vault.db` keeps its old `browsers` table and settings, which nothing reads.
+- **`VaultEntry.opened`** says whether a vault was unlocked since the daemon started, for "Syncs after you unlock it".
+- **A draft belongs to the connections that take part in the setup**, not only to the one that asked for it. A browser cannot switch away from it (`Code::Busy`). A join goes on without its window; if it then fails, the vault before is selected.
+- **The engine reports two more things**: `Entry` (its state in the list) and `Ended` (its thread stopped, also by a panic). A vault whose engine stopped is `Damaged` until the next start.
+- **The lock screen has no switcher while there is one vault.** A second one is added from the sidebar.

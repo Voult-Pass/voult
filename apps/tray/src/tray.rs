@@ -7,15 +7,44 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use ksni::menu::{MenuItem, StandardItem};
 use logger::{Logger, Metadata, VoultContext, VoultLogger};
-use voult_proto::app::{Provider, Request, SyncState, SyncStatus, VaultState};
+use voult_proto::app::{Provider, Request, Status, SyncState, SyncStatus, VaultState};
 use voult_proto::{Envelope, write};
 
 use crate::icon;
 
 pub const LOG: VoultLogger = Logger::create(VoultContext::Tray);
 
-/// All the tray keeps of the daemon's status: nothing from inside the vault.
-pub type View = (VaultState, SyncStatus);
+/// All the tray keeps of the daemon's status: nothing from inside a vault and no
+/// vault's name, since a desktop can read what the tray shows.
+pub struct View {
+    /// Of the selected vault, like `sync`.
+    state: VaultState,
+    sync: SyncStatus,
+    /// A vault that is not selected needs the user.
+    other_needs_attention: bool,
+}
+
+impl From<Status> for View {
+    fn from(status: Status) -> Self {
+        let selected = status.vault_id;
+        Self {
+            state: status.state,
+            sync: status.sync,
+            other_needs_attention: status
+                .vaults
+                .iter()
+                .any(|vault| vault.attention && Some(vault.id) != selected),
+        }
+    }
+}
+
+impl View {
+    /// Whether the selected vault itself needs the user.
+    fn selected_needs_attention(&self) -> bool {
+        matches!(self.state, VaultState::Removed | VaultState::Damaged)
+            || self.sync.state == SyncState::SignInNeeded
+    }
+}
 
 /// Set apart so a refused status is not taken for a refused menu action.
 pub const STATUS_ID: u64 = 0;
@@ -107,20 +136,26 @@ impl VoultTray {
     }
 
     fn state(&self) -> Option<VaultState> {
-        self.view.as_ref().map(|(state, _)| *state)
+        self.view.as_ref().map(|view| view.state)
     }
 
     fn needs_attention(&self) -> bool {
-        matches!(&self.view, Some((state, sync)) if *state == VaultState::Removed || sync.state == SyncState::SignInNeeded)
+        self.view
+            .as_ref()
+            .is_some_and(|view| view.selected_needs_attention() || view.other_needs_attention)
     }
 
     fn sync_text(&self) -> Option<String> {
-        match &self.view {
-            Some((VaultState::Removed, _)) => Some("This computer was removed".into()),
-            Some((VaultState::Locked | VaultState::Unlocked, sync)) => {
-                Some(sync_line(sync, now_ms()))
-            }
-            _ => None,
+        let view = self.view.as_ref()?;
+        // What is wrong with the vault in front is said first.
+        if view.other_needs_attention && !view.selected_needs_attention() {
+            return Some("Another vault needs attention".into());
+        }
+        match view.state {
+            VaultState::Removed => Some("This computer was removed".into()),
+            VaultState::Damaged => Some("This vault cannot be read".into()),
+            VaultState::Locked | VaultState::Unlocked => Some(sync_line(&view.sync, now_ms())),
+            VaultState::None => None,
         }
     }
 
@@ -273,7 +308,100 @@ fn sync_line(sync: &SyncStatus, now_ms: u64) -> String {
 
 #[cfg(test)]
 mod tests {
+    use voult_core::VaultId;
+    use voult_proto::app::VaultEntry;
+
     use super::*;
+
+    fn status(state: VaultState, sync: SyncState, others: &[bool]) -> Status {
+        let entry = |id: u8, attention| VaultEntry {
+            id: VaultId([id; 32]),
+            name: "Quartz".into(),
+            added_ms: 0,
+            state: VaultState::Locked,
+            attention,
+            opened: true,
+        };
+        // The selected one is flagged too: it must not count as another.
+        let mut vaults = vec![entry(0, true)];
+        vaults.extend(others.iter().zip(1..).map(|(&flag, id)| entry(id, flag)));
+        Status {
+            vaults,
+            state,
+            locked_by: None,
+            vault_id: Some(VaultId([0; 32])),
+            vault_name: Some("Quartz".into()),
+            this_device: None,
+            recovery_file_lost: false,
+            recovery_made_ms: None,
+            sync: SyncStatus {
+                state: sync,
+                ..Default::default()
+            },
+            join: None,
+            joining: None,
+            browser: None,
+            notices: Vec::new(),
+            take_back_undone: false,
+        }
+    }
+
+    /// Everything a desktop can read from the tray.
+    fn shown(tray: &VoultTray) -> String {
+        use ksni::Tray;
+        let labels: Vec<String> = tray
+            .menu()
+            .iter()
+            .filter_map(|item| match item {
+                MenuItem::Standard(item) => Some(item.label.clone()),
+                _ => None,
+            })
+            .collect();
+        format!("{}|{}", labels.join(","), tray.tool_tip().description)
+    }
+
+    fn tray(state: VaultState, sync: SyncState, others: &[bool]) -> VoultTray {
+        VoultTray::new(Some(status(state, sync, others).into()), None)
+    }
+
+    #[test]
+    fn other_vaults_are_never_named() {
+        use VaultState::{Locked, Unlocked};
+        let quiet = tray(Locked, SyncState::NotBackedUp, &[false, false]);
+        assert!(!quiet.needs_attention());
+        assert_eq!(
+            shown(&quiet),
+            "Open Voult,Unlock…,Not backed up,Quit Voult|Locked · Not backed up"
+        );
+
+        let other = tray(Unlocked, SyncState::Synced, &[false, true]);
+        assert!(other.needs_attention());
+        assert_eq!(
+            shown(&other),
+            "Open Voult,Lock,Another vault needs attention,Quit Voult\
+             |Unlocked · Another vault needs attention"
+        );
+        // A new vault being added says it too.
+        assert_eq!(
+            tray(VaultState::None, SyncState::NotBackedUp, &[true]).sync_text(),
+            Some("Another vault needs attention".into())
+        );
+        // The vault in front comes first.
+        assert_eq!(
+            tray(Locked, SyncState::SignInNeeded, &[true]).sync_text(),
+            Some("Sign in to Drive again".into())
+        );
+    }
+
+    #[test]
+    fn a_damaged_vault_offers_no_lock() {
+        let damaged = tray(VaultState::Damaged, SyncState::NotBackedUp, &[]);
+        assert!(damaged.needs_attention());
+        assert_eq!(
+            shown(&damaged),
+            "Open Voult,This vault cannot be read,Quit Voult|This vault cannot be read"
+        );
+    }
 
     #[test]
     fn sync_lines() {

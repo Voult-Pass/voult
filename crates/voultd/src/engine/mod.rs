@@ -1,7 +1,9 @@
-//! The engine: one thread that owns the store and the vault (DESIGN section 4).
+//! The engine: one thread that owns one vault and its store (DESIGN section 4).
+//! An engine without a vault is where a new one is made: the draft.
 //!
-//! Everything else talks to it through [`Handle`]. It never touches sockets,
-//! D-Bus, windows or timers; it asks the runtime for those with [`Effect`]s.
+//! Only the hub (`crate::hub`) talks to it. It never touches sockets, D-Bus,
+//! windows or timers; it asks for those with [`Effect`]s, which reach the hub
+//! in one ordered channel with everything else it says ([`Report`]).
 
 mod app;
 mod browser;
@@ -11,26 +13,25 @@ mod ledger;
 mod link;
 mod recovery;
 mod remove;
-mod stack;
+pub(crate) mod stack;
 mod sync;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod transfer;
 
-use std::collections::HashMap;
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use logger::{Logger, Metadata, VoultContext, VoultLogger, metadata};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
-use tokio::time::Instant;
-use voult_core::PrincipalId;
 use voult_core::crypto::PasswordRecord;
 use voult_core::frame::Frame;
 use voult_core::graph::Graph;
 use voult_core::ops::{Op, Value};
 use voult_core::vault::{Vault, VaultError};
-use voult_proto::app::{LockedBy, Notice, Settings, VaultState};
+use voult_core::{PrincipalId, VaultId};
+use voult_proto::app::{Joining, LockedBy, Notice, Settings, VaultState};
 use voult_proto::{Code, Error, Event};
 use voult_store::{LocalKeys, Store, StoreError};
 
@@ -40,9 +41,6 @@ pub(crate) use recovery::incomplete;
 pub(crate) use sync::Peer;
 
 const LOG: VoultLogger = Logger::create(VoultContext::Vault);
-
-/// Unanswered "Allow this browser?" prompts end after this long.
-const PROMPT_TTL: Duration = Duration::from_secs(120);
 
 /// Jobs run ahead of a command that is waiting.
 const MAX_REPORTS_FIRST: usize = 64;
@@ -68,6 +66,8 @@ pub enum LockReason {
     ScreenLock,
     Sleep,
     Quit,
+    /// Another vault was selected.
+    Switched,
 }
 
 /// Something the engine wants the runtime to do.
@@ -131,65 +131,140 @@ pub(crate) enum Command {
         reason: LockReason,
         done: oneshot::Sender<()>,
     },
+    /// From the hub to a draft engine: whether it holds nothing worth keeping,
+    /// no vault and no join under way. Asked here so that it is answered after
+    /// everything sent before it.
+    Unused {
+        reply: oneshot::Sender<bool>,
+    },
 }
 
+/// The way to the daemon for the socket, the windows and D-Bus: the hub's.
 #[derive(Clone)]
 pub struct Handle {
     pub(crate) commands: mpsc::UnboundedSender<Command>,
     pub(crate) events: broadcast::Sender<Event>,
 }
 
-/// Starts the engine thread on the data directory. The [`NetLink`] is for the
-/// sync runtime.
-pub fn start(
-    data_dir: PathBuf,
-) -> Result<(Handle, NetLink, mpsc::UnboundedReceiver<Effect>), StoreError> {
-    start_with(data_dir, PROMPT_TTL)
+/// What an engine tells the hub, in the order it happens.
+pub(crate) enum Report {
+    Event(Event),
+    Effect(Effect),
+    /// The vault that is here and its name. Sent when it is written, before
+    /// that is answered, and whenever the name is found to be another.
+    Here {
+        vault: VaultId,
+        name: String,
+    },
+    /// Its files were deleted.
+    Gone,
+    /// What the list of vaults shows of this one. `attention`: something other
+    /// than the state needs the user.
+    Entry {
+        state: VaultState,
+        attention: bool,
+    },
+    /// The thread has ended and everything it held is dropped.
+    Ended,
 }
 
-pub(crate) fn start_with(
-    data_dir: PathBuf,
-    prompt_ttl: Duration,
-) -> Result<(Handle, NetLink, mpsc::UnboundedReceiver<Effect>), StoreError> {
-    let disk = match Store::open(&data_dir)? {
-        Some(store) => Some(Disk::load(store)?),
-        None => {
-            // A removal that a crash cut short.
-            remove::clear_beside(&data_dir);
-            None
+/// An engine's end of the hub's channel of reports.
+#[derive(Clone)]
+pub(crate) struct Reporter {
+    /// Tells the engines apart; a vault's id is not known before it is made.
+    pub serial: u64,
+    pub to: mpsc::UnboundedSender<(u64, Report)>,
+}
+
+impl Reporter {
+    fn send(&self, report: Report) {
+        // No hub any more means that everything ends.
+        let _ = self.to.send((self.serial, report));
+    }
+}
+
+/// What the hub gives an engine.
+pub(crate) struct Host {
+    /// The data directory. The vault is in a directory of its own below it.
+    pub root: PathBuf,
+    pub reports: Reporter,
+    /// The settings belong to the computer and are written by the hub.
+    pub settings: watch::Receiver<Settings>,
+    /// The vaults on this computer: none of them is made a second time.
+    pub here: watch::Receiver<BTreeSet<VaultId>>,
+}
+
+/// A running engine. It ends when `commands` is dropped.
+pub(crate) struct Started {
+    pub commands: mpsc::UnboundedSender<Command>,
+    /// For its sync runtime.
+    pub link: NetLink,
+    pub state: VaultState,
+    /// Closed once the thread has ended and dropped all it held.
+    pub alive: watch::Receiver<()>,
+}
+
+/// Says that an engine's thread has ended, also by a panic. A local of the
+/// thread, outside the engine's future: dropped after it, so the keys are gone
+/// by then.
+struct Ended {
+    reports: Reporter,
+    _alive: watch::Sender<()>,
+}
+
+impl Drop for Ended {
+    fn drop(&mut self) {
+        self.reports.send(Report::Ended);
+    }
+}
+
+/// Starts the thread of one engine: on the vault `on`, or a draft. Opening a
+/// vault reads and checks its whole log, on the caller's thread.
+pub(crate) fn start(host: Host, on: Option<VaultId>) -> Result<Started, StoreError> {
+    let disk = match on {
+        Some(vault) => {
+            let gone = || StoreError::Damaged("there is no vault file");
+            let store =
+                Store::open(&voult_store::vault_dir(&host.root, vault))?.ok_or_else(gone)?;
+            if store.vault_id()? != vault {
+                return Err(StoreError::Damaged("the file holds another vault"));
+            }
+            Some(Disk::load(store)?)
         }
+        None => None,
     };
     let (commands, mut queue) = mpsc::unbounded_channel();
     let (jobs, mut job_queue) = mpsc::unbounded_channel::<sync::Job>();
-    let (events, _) = broadcast::channel(64);
-    let (effects, effect_queue) = mpsc::unbounded_channel();
     let (net_commands, net_queue) = mpsc::unbounded_channel();
     let peers = watch::Sender::new(voult_sync::Peers::default());
     let wanted = watch::Sender::new(Wanted::default());
     let (peers_seen, wanted_seen) = (peers.subscribe(), wanted.subscribe());
+    let (alive, alive_seen) = watch::channel(());
+    let reports = host.reports.clone();
+    let mut settings_changed = host.settings.clone();
     let mut engine = Engine {
         net: link::Net::new(net_commands, peers, wanted),
         inviting: join::Inviting::default(),
         joining: None,
         join_attempts: 0,
-        dir: data_dir,
+        dir: host.root,
         disk,
         locked_by: None,
-        events: events.clone(),
-        effects,
+        reports: host.reports,
+        settings: host.settings,
+        here: host.here,
+        told_name: None,
+        told_entry: None,
         setup: None,
         told_lost: false,
-        browsers: HashMap::new(),
-        programs: HashMap::new(),
-        prompt: None,
-        refusals: Vec::new(),
-        unlocking: Vec::new(),
-        prompt_ttl,
         #[cfg(test)]
         fail_writes: false,
         #[cfg(test)]
         writes_left: None,
     };
+    let state = engine.vault_state();
+    // The hub learns this from what is returned here.
+    engine.told_entry = Some((state, false));
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_time()
         .build()?;
@@ -198,14 +273,18 @@ pub(crate) fn start_with(
         // Room for the handlers below the part that `wipe_below` writes.
         .stack_size(4 << 20)
         .spawn(move || {
+            let _ended = Ended {
+                reports,
+                _alive: alive,
+            };
             runtime.block_on(async move {
                 let mut jobs_open = true;
+                let mut settings_open = true;
                 loop {
                     engine.publish();
                     // Whatever was just done, a command, a report or a lock,
                     // left nothing on this thread's stack.
                     stack::wipe_below();
-                    let expires = engine.prompt.as_ref().map(|p| p.expires);
                     tokio::select! {
                         command = queue.recv() => match command {
                             Some(command) => {
@@ -225,22 +304,28 @@ pub(crate) fn start_with(
                             Some(job) => job(&mut engine),
                             None => jobs_open = false,
                         },
-                        () = tokio::time::sleep_until(expires.unwrap_or_else(Instant::now)),
-                            if expires.is_some() => engine.end_prompt(),
+                        // Only `publish` has anything to do about it.
+                        changed = settings_changed.changed(), if settings_open => {
+                            settings_open = changed.is_ok();
+                        }
                         () = tokio::time::sleep(Duration::from_millis(500)),
                             if engine.inviting.busy() => engine.join_tick(),
                     }
                 }
             });
         })?;
-    let handle = Handle { commands, events };
     let link = NetLink {
         peer: Peer { jobs },
         commands: net_queue,
         peers: peers_seen,
         wanted: wanted_seen,
     };
-    Ok((handle, link, effect_queue))
+    Ok(Started {
+        commands,
+        link,
+        state,
+        alive: alive_seen,
+    })
 }
 
 /// The vault on this computer.
@@ -349,25 +434,21 @@ pub(crate) struct Engine {
     /// This computer asking to join, while it has no vault.
     joining: Option<join::NewJoin>,
     join_attempts: u64,
+    /// The data directory, not the vault's own.
     dir: PathBuf,
     /// `None` until a vault exists.
     disk: Option<Disk>,
     /// Why the vault was locked, while it is. Not kept across a restart.
     locked_by: Option<LockedBy>,
-    events: broadcast::Sender<Event>,
-    effects: mpsc::UnboundedSender<Effect>,
+    reports: Reporter,
+    settings: watch::Receiver<Settings>,
+    here: watch::Receiver<BTreeSet<VaultId>>,
+    /// What the hub was last told with `Here` and `Entry`.
+    told_name: Option<String>,
+    told_entry: Option<(VaultState, bool)>,
     setup: Option<recovery::Setup>,
     /// `recovery_file_lost` as last announced.
     told_lost: bool,
-    /// Connections that said `Connect`, approved or not.
-    browsers: HashMap<ConnId, browser::Client>,
-    /// The program behind each browser connection.
-    programs: HashMap<ConnId, String>,
-    prompt: Option<browser::Prompt>,
-    refusals: Vec<Instant>,
-    /// `RequestUnlock`s waiting for the unlock window.
-    unlocking: Vec<(ConnId, BrowserReply)>,
-    prompt_ttl: Duration,
     #[cfg(test)]
     fail_writes: bool,
     /// Appends that still succeed before every later one is refused.
@@ -386,26 +467,25 @@ impl Engine {
                 request,
                 reply,
             } => self.request(conn, request, reply),
-            Command::Browser {
-                conn,
-                request,
-                reply,
-            } => self.browser(conn, request, reply),
-            Command::Peer { conn, program } => {
-                self.programs.insert(conn, program);
+            Command::Browser { request, reply, .. } => {
+                let _ = reply.send(self.browser(request));
             }
             Command::Closed(conn) => self.closed(conn),
-            Command::WindowClosed(Window::Unlock) => {
-                for (_, reply) in self.unlocking.drain(..) {
-                    let _ = reply.send(Err(locked()));
-                }
-            }
-            // A dismissed prompt window is not a refusal; the browser may ask again.
-            Command::WindowClosed(Window::Prompt) => self.end_prompt(),
-            Command::WindowClosed(Window::Main) => {}
+            // Both are the hub's business.
+            Command::Peer { .. } | Command::WindowClosed(_) => {}
             Command::Lock { reason, done } => {
                 self.lock(reason);
+                // Told before it is confirmed: the hub must not see the next
+                // vault open while this one still counts as open.
+                self.publish();
                 let _ = done.send(());
+            }
+            Command::Unused { reply } => {
+                let joining = self
+                    .joining
+                    .as_ref()
+                    .is_some_and(|j| !matches!(j.progress, Joining::Failed { .. }));
+                let _ = reply.send(self.disk.is_none() && !joining);
             }
         }
     }
@@ -443,17 +523,53 @@ impl Engine {
         }
     }
 
-    fn emit(&self, event: Event) {
-        let gone = matches!(event, Event::BrowserRequestGone | Event::JoinRequestGone);
-        if gone && self.prompt.is_none() && self.inviting.prompt.is_none() {
+    fn emit(&mut self, event: Event) {
+        let gone = matches!(event, Event::JoinRequestGone);
+        if gone && self.inviting.prompt.is_none() {
             self.effect(Effect::PromptGone);
         }
-        // No subscriber is not an error.
-        let _ = self.events.send(event);
+        // The hub has the new state by the time a client can act on the event.
+        if matches!(event, Event::Locked | Event::Unlocked) {
+            self.tell_entry();
+        }
+        self.reports.send(Report::Event(event));
     }
 
     fn effect(&self, effect: Effect) {
-        let _ = self.effects.send(effect);
+        self.reports.send(Report::Effect(effect));
+    }
+
+    /// The vault that is here, told before anything else about it.
+    fn tell_here(&mut self, vault: VaultId, name: String) {
+        if self.told_name.as_ref() != Some(&name) {
+            self.told_name = Some(name.clone());
+            self.reports.send(Report::Here { vault, name });
+        }
+    }
+
+    /// The name can only be read while unlocked.
+    fn tell_name(&mut self) {
+        if let Some(Disk {
+            phase: Phase::Unlocked(open),
+            ..
+        }) = &self.disk
+        {
+            let (vault, name) = (open.vault.id(), items::vault_name(open.vault.state()));
+            self.tell_here(vault, name);
+        }
+    }
+
+    fn tell_entry(&mut self) {
+        // A draft is no entry of the list.
+        if self.disk.is_none() {
+            return;
+        }
+        let entry = (self.vault_state(), self.sign_in_needed());
+        if self.told_entry != Some(entry) {
+            self.told_entry = Some(entry);
+            let (state, attention) = entry;
+            self.reports.send(Report::Entry { state, attention });
+        }
     }
 
     fn closed(&mut self, conn: ConnId) {
@@ -468,15 +584,6 @@ impl Engine {
             open.rotation.take_if(|r| r.conn == conn);
             open.import.take_if(|i| i.conn == conn);
         }
-        self.unlocking.retain(|(c, _)| *c != conn);
-        self.browsers.remove(&conn);
-        self.programs.remove(&conn);
-        if let Some(prompt) = &mut self.prompt
-            && prompt.conns.remove(&conn)
-            && prompt.conns.is_empty()
-        {
-            self.end_prompt();
-        }
     }
 
     /// Drops every key and all plaintext. Harmless when already locked.
@@ -488,7 +595,6 @@ impl Engine {
             self.end_inviting();
         }
         self.setup = None;
-        self.end_prompt();
         let Some(disk) = &mut self.disk else { return };
         if !matches!(disk.phase, Phase::Unlocked(_)) {
             return;
@@ -502,6 +608,7 @@ impl Engine {
             LockReason::Idle => Some(LockedBy::Idle),
             LockReason::ScreenLock => Some(LockedBy::Screen),
             LockReason::Sleep => Some(LockedBy::Sleep),
+            LockReason::Switched => Some(LockedBy::Switched),
             LockReason::Quit => None,
         };
         self.join_locked();
@@ -536,15 +643,7 @@ impl Engine {
     }
 
     fn settings(&self) -> Settings {
-        let stored = self.disk.as_ref().map(|d| d.store.state("settings"));
-        match stored {
-            Some(Ok(Some(settings))) => settings,
-            Some(Err(error)) => {
-                LOG.warn(format!("cannot read settings: {error}"), Metadata::new());
-                Settings::default()
-            }
-            _ => Settings::default(),
-        }
+        *self.settings.borrow()
     }
 
     /// Whether a test asked for store writes to fail.
@@ -630,7 +729,7 @@ impl Engine {
     }
 }
 
-fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
@@ -652,34 +751,34 @@ fn password_record(password: &str) -> Result<PasswordRecord, Error> {
     })
 }
 
-fn fail(code: Code, message: impl Into<String>) -> Error {
+pub(crate) fn fail(code: Code, message: impl Into<String>) -> Error {
     Error {
         code,
         message: message.into(),
     }
 }
 
-fn invalid(message: impl Into<String>) -> Error {
+pub(crate) fn invalid(message: impl Into<String>) -> Error {
     fail(Code::Invalid, message)
 }
 
-fn no_vault() -> Error {
+pub(crate) fn no_vault() -> Error {
     fail(Code::NoVault, "There is no vault on this computer yet.")
 }
 
-fn locked() -> Error {
+pub(crate) fn locked() -> Error {
     fail(Code::Locked, "Voult is locked.")
 }
 
-fn removed() -> Error {
+pub(crate) fn removed() -> Error {
     fail(Code::NotMember, "This computer was removed from the vault.")
 }
 
-fn not_found() -> Error {
+pub(crate) fn not_found() -> Error {
     fail(Code::NotFound, "That no longer exists.")
 }
 
-fn storage(error: &StoreError) -> Error {
+pub(crate) fn storage(error: &StoreError) -> Error {
     LOG.error(error, Metadata::new());
     fail(Code::Storage, "Voult could not read or save your vault.")
 }

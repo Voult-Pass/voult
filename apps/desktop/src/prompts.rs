@@ -12,6 +12,7 @@ use crate::daemon;
 use crate::settings::common::{Follow, warning};
 use crate::theme::{self, color};
 use crate::ui::{self, DialogFocus};
+use crate::vaults;
 
 /// An Allow that can be pressed the instant it appears catches stray input.
 const ARM_AFTER: Duration = Duration::from_millis(500);
@@ -211,7 +212,12 @@ impl PromptView {
 
     fn title(&self) -> String {
         match &self.prompt {
-            Prompt::Join(p) => format!("{} wants to join", ui::short_name(&p.device_name)),
+            // Which vault it would get is the thing to check.
+            Prompt::Join(p) => format!(
+                "Add {} to {}?",
+                ui::short_name(&p.device_name),
+                ui::short_name(&vaults::display_name(&p.vault_name))
+            ),
             // The name is the asker's own word, so it is not the question.
             Prompt::Browser(_) => "Allow a browser to use Voult?".into(),
         }

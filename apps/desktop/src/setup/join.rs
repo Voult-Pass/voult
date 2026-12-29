@@ -53,6 +53,10 @@ fn failure(reason: JoinFailure, through: Option<Provider>) -> &'static str {
             "No computer was found. On the other one, open Voult, go to Devices, choose Add a \
              computer, and check both are on the same network."
         }
+        JoinFailure::AlreadyHere => {
+            "This vault is already on this computer. On your other computer, open the one you \
+             want to add, then try again."
+        }
         JoinFailure::Offline => "Voult could not reach it. Check your connection and try again.",
     }
 }
@@ -233,7 +237,9 @@ impl JoinView {
             .and_then(|s| s.sync.mailbox);
         let column = page("Add this computer")
             .way_out(back_button().on_click(cx.listener(|this, _, _, cx| this.cancel(cx))))
-            .child(near(says("Your other computer has to say yes.")))
+            .child(near(says(
+                "On your other computer, open the vault you want to add. It has to say yes.",
+            )))
             .child(apart(field("This computer's name", &self.device_name)))
             // Right under the name, which is what it is mostly about.
             .children(self.error.clone().map(|e| near(ui::error_line(e))))
@@ -307,7 +313,9 @@ impl JoinView {
                 .wrap_title(theme::at(320.))
                 .way_out(cancel(cx))
                 .child(near(says(match self.through {
-                    Some(_) => "Open Voult on your other computer and unlock it.",
+                    Some(_) => {
+                        "Open Voult on your other computer and unlock the vault you want to add."
+                    }
                     None => {
                         "On the other computer, open Voult, go to Devices and choose Add a \
                          computer."

@@ -62,7 +62,7 @@ fn run() {
                 ..
             })) => {
                 asking = false;
-                let view = Some((status.state, status.sync));
+                let view = Some(tray::View::from(status));
                 match &handle {
                     Some(handle) => drop(handle.update(|tray| tray.view = view)),
                     None => match start(view, &stream) {

@@ -10,6 +10,7 @@ use crate::daemon;
 use crate::startup::Choice;
 use crate::theme;
 use crate::ui::{self, Stop};
+use crate::vaults;
 
 /// Idle lock in minutes.
 const IDLE: [u32; 6] = [1, 5, 15, 30, 60, 240];
@@ -356,7 +357,7 @@ impl SettingsScreen {
         vec![
             row(
                 "Name",
-                "Shown on all your computers.",
+                format!("Shown on all your computers. {}", vaults::NAME_IS_SEEN),
                 div()
                     .flex()
                     .gap_2()

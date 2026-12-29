@@ -7,7 +7,7 @@ use flate2::Compression;
 use flate2::write::{DeflateEncoder, ZlibEncoder};
 
 use super::*;
-use crate::recovery::FILE_NAME;
+use crate::recovery::file_name;
 
 const KEY: &str = "000G-40R4-0M30-E209-185G-R38E-1W81-24GK";
 const OTHER_KEY: &str = "1111-2222-3333-4444-5555-6666-7777-8888";
@@ -154,8 +154,23 @@ fn a_hostile_name_cannot_add_a_second_payload() {
 }
 
 #[test]
-fn file_name_is_constant() {
-    assert_eq!(FILE_NAME, "voult-recovery-kit.pdf");
+fn file_name_carries_the_vault_name_and_cannot_leave_the_folder() {
+    assert_eq!(file_name("Work"), "voult-recovery-Work.pdf");
+    assert_eq!(file_name("  Família 2 "), "voult-recovery-Família 2.pdf");
+    assert_eq!(file_name(""), "voult-recovery.pdf");
+    assert_eq!(file_name(" \t "), "voult-recovery.pdf");
+    assert_eq!(file_name("../../etc"), "voult-recovery----..-etc.pdf");
+    assert_eq!(file_name(".hidden"), "voult-recovery--hidden.pdf");
+    assert_eq!(
+        file_name("a\\b\nc\0d\u{202e}e"),
+        "voult-recovery-a-b-c-d-e.pdf"
+    );
+    // Bounded in characters and in bytes, never cutting one in half.
+    let long = file_name(&"a".repeat(500));
+    assert_eq!(long.len(), "voult-recovery-.pdf".len() + 64);
+    let wide = file_name(&"\u{1f511}".repeat(500));
+    assert_eq!(wide.len(), "voult-recovery-.pdf".len() + 200);
+    assert!(wide.len() < 255);
 }
 
 // -- round trip -------------------------------------------------------------

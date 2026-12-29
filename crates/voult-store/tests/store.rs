@@ -17,8 +17,7 @@ use voult_core::testkit::{identity, recovery_secret};
 use voult_core::vault::Vault;
 use voult_core::{FrameHash, VaultId};
 use voult_store::{
-    ApprovedBrowser, LocalKeys, MAX_PENDING_BYTES_PER_PEER, MAX_PENDING_PER_PEER, NewVault, Store,
-    StoreError,
+    LocalKeys, MAX_PENDING_BYTES_PER_PEER, MAX_PENDING_PER_PEER, NewVault, Store, StoreError,
 };
 
 const PASSWORD: &str = "correct horse";
@@ -766,33 +765,6 @@ fn state() {
 }
 
 #[test]
-fn browsers() {
-    let f = Fixture::new();
-    let mut store = f.create().unwrap();
-    assert!(store.browsers().unwrap().is_empty());
-    let browser = |id: &str, name: &str, at| ApprovedBrowser {
-        id: id.to_owned(),
-        secret_hash: [3; 32],
-        name: name.to_owned(),
-        approved_ms: at,
-    };
-    store.approve_browser(&browser("b", "Brave", 2)).unwrap();
-    store.approve_browser(&browser("a", "Chrome", 4)).unwrap();
-    store.approve_browser(&browser("b", "Chromium", 3)).unwrap();
-    let listed = store.browsers().unwrap();
-    let names: Vec<&str> = listed.iter().map(|b| b.name.as_str()).collect();
-    assert_eq!(names, ["Chromium", "Chrome"]); // oldest approval first
-    assert_eq!(listed[0].secret_hash, [3; 32]);
-    store.remove_browser("a").unwrap();
-    store.remove_browser("missing").unwrap();
-    assert_eq!(store.browsers().unwrap().len(), 1);
-    f.raw()
-        .execute("UPDATE browsers SET secret_hash = x'00'", [])
-        .unwrap();
-    assert_damaged(store.browsers());
-}
-
-#[test]
 fn damaged_frames() {
     let mut f = Fixture::new();
     let mut store = f.create().unwrap();
@@ -839,7 +811,6 @@ fn damaged_file_is_an_error() {
             let _ = store.frames();
             let _ = store.unlock(PASSWORD);
             let _ = store.pending();
-            let _ = store.browsers();
         }
     };
 
