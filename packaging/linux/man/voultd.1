@@ -8,5 +8,5 @@ voultd \- the Voult daemon, the only process that holds the vault
 Started at login by the systemd user service \fIvoultd.service\fR, or by the app.
 It starts locked. The vault is in \fI~/.local/share/voult\fR.
 .PP
-To stop it starting at login, run
-.BR "systemctl \-\-user mask voultd.service" .
+To stop it starting at login, turn off "Start Voult when I log in" in Settings.
+The service then does nothing while \fI~/.config/voult/no\-autostart\fR exists.

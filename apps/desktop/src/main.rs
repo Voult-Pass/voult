@@ -1,5 +1,6 @@
-//! The Voult app: `voult-app` (main window), `voult-app --unlock` and
-//! `voult-app --prompt`. See DESIGN.md.
+//! The Voult app: `voult-app` (main window), `voult-app --launch` (the app menu:
+//! the main window unless the user wants only the tray), `voult-app --unlock`
+//! and `voult-app --prompt`. See DESIGN.md.
 
 #![forbid(unsafe_op_in_unsafe_fn)]
 
@@ -15,6 +16,7 @@ mod settings;
 mod setup;
 mod shell;
 mod small;
+mod startup;
 mod theme;
 mod ui;
 mod unlock;
@@ -56,10 +58,16 @@ fn main() {
     let mut args = std::env::args().skip(1);
     let mode = match (args.next().as_deref(), args.next()) {
         (None, _) => Mode::Main,
+        (Some("--launch"), None) => {
+            if startup::stay_in_tray() {
+                return;
+            }
+            Mode::Main
+        }
         (Some("--unlock"), None) => Mode::Unlock,
         (Some("--prompt"), None) => Mode::Prompt,
         _ => {
-            eprintln!("usage: voult-app [--unlock | --prompt]");
+            eprintln!("usage: voult-app [--launch | --unlock | --prompt]");
             std::process::exit(2);
         }
     };

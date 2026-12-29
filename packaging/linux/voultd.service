@@ -3,6 +3,9 @@ Description=Voult password manager daemon
 Documentation=man:voultd(1)
 PartOf=graphical-session.target
 After=graphical-session.target
+# "Start Voult when I log in" is off (apps/desktop/src/startup.rs). The app then
+# starts the daemon itself.
+ConditionPathExists=!%E/voult/no-autostart
 # A daemon that the app started first holds the lock: stop retrying soon.
 StartLimitIntervalSec=60
 StartLimitBurst=4

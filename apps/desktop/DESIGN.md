@@ -8,6 +8,8 @@ Plan sections 11 and 5.2 to 7.5 say what the app does; this file says how it is 
 
 One main window at a time: the first process listens on `$XDG_RUNTIME_DIR/voult/app.sock` (0600). A second `voult-app` sends its `XDG_ACTIVATION_TOKEN` there and exits; the first one brings its window forward with that token, or opens one if it has none. The socket carries nothing else. If the daemon is not running, the app starts it (`voultd` next to the app binary, or `VOULT_DAEMON`), detached, and waits up to 5 s.
 
+`voult-app --launch` is what the app menu runs. If the user turned off "Open the window when I open Voult", it starts the daemon and tray and exits (`startup.rs`). It opens the window anyway if there is no vault, no daemon or no tray on this desktop. The tray, notifications and a plain `voult-app` always open it. This choice and "Start Voult when I log in" are marker files in `$XDG_CONFIG_HOME/voult` (`no-window`, `no-autostart`), because they are needed before a daemon or password; the systemd unit checks the second.
+
 When the vault is locked, the main window shows the unlock form in place. When it locks while open, every view that held vault content is dropped, along with its strings, before the next frame.
 
 ## 2. Structure

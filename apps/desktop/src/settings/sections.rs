@@ -7,6 +7,7 @@ use voult_proto::app::{Request, Settings, SyncState, SyncStatus};
 use super::common::{actions, entry, muted, provider_name, row, row_with, ruled, section, warning};
 use super::{Section, SettingsScreen, export, import, password, recovery, remove};
 use crate::daemon;
+use crate::startup::Choice;
 use crate::theme;
 use crate::ui::{self, Stop};
 
@@ -166,6 +167,7 @@ impl SettingsScreen {
                 Some(settings) => self.locking(settings, window, cx),
                 None => Vec::new(),
             },
+            Section::Startup => self.startup_page(cx),
             Section::Password => self.password_page(window, cx),
             Section::Sync => self.sync_page(cx),
             Section::Browsers => {
@@ -264,6 +266,35 @@ impl SettingsScreen {
             clear,
         );
         vec![toggle, idle, ruled().pt(theme::at(24.)).child(clear)]
+    }
+
+    fn startup_page(&self, cx: &mut Context<Self>) -> Vec<Div> {
+        let (window, login) = (self.opens_window, self.starts_at_login);
+        let open = "Open the window when I open Voult";
+        let start = "Start Voult when I log in";
+        vec![
+            toggle_row(
+                open,
+                "When this is off, opening Voult from the app menu only puts it in the tray. \
+                 The tray icon opens the window.",
+                ui::switch(
+                    "open-window",
+                    open,
+                    window,
+                    cx.listener(move |this, _, _, cx| this.choose(Choice::Window, !window, cx)),
+                ),
+            ),
+            toggle_row(
+                start,
+                "Also after a restart. It starts locked, in the tray, without its window.",
+                ui::switch(
+                    "start-at-login",
+                    start,
+                    login,
+                    cx.listener(move |this, _, _, cx| this.choose(Choice::Login, !login, cx)),
+                ),
+            ),
+        ]
     }
 
     fn password_page(&self, window: &Window, cx: &mut Context<Self>) -> Vec<Div> {

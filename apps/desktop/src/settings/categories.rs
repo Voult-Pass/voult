@@ -13,6 +13,7 @@ use crate::ui;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Section {
     Locking,
+    Startup,
     Password,
     Sync,
     Devices,
@@ -21,8 +22,9 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Locking,
+        Self::Startup,
         Self::Password,
         Self::Sync,
         Self::Devices,
@@ -33,6 +35,7 @@ impl Section {
     pub fn title(self) -> &'static str {
         match self {
             Self::Locking => "Locking",
+            Self::Startup => "Startup",
             Self::Password => "Password and recovery",
             Self::Sync => "Sync and backup",
             Self::Devices => "Devices",
@@ -54,6 +57,7 @@ impl Section {
     pub fn about(self) -> &'static str {
         match self {
             Self::Locking => "When Voult shuts by itself, and how long a copied password stays.",
+            Self::Startup => "How Voult opens, and whether it is there when you log in.",
             Self::Password => "The two things that open your vault.",
             Self::Sync => "How your computers stay the same, and where a copy is kept.",
             Self::Devices => "The computers that hold your vault.",
@@ -65,6 +69,7 @@ impl Section {
     fn icon(self) -> &'static str {
         match self {
             Self::Locking => "clock",
+            Self::Startup => "power",
             Self::Password => "shield",
             Self::Sync => "cloud",
             Self::Devices => "devices",

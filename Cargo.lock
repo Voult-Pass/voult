@@ -8351,6 +8351,7 @@ dependencies = [
  "serde_json",
  "voult-core",
  "voult-proto",
+ "zbus 6.8.0",
  "zeroize",
 ]
 

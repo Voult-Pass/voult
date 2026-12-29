@@ -15,6 +15,7 @@ mod sections;
 
 use gpui::*;
 use gpui_component::input::{InputEvent, InputState};
+use logger::Metadata;
 use voult_proto::Event;
 use voult_proto::app::{Browser, Reply, Request, Settings};
 
@@ -23,7 +24,9 @@ pub use devices::{DevicesEvent, DevicesScreen};
 
 use self::common::{Closed, Follow, Opened, actions, page, page_title, provider_name};
 use self::mailbox::{Connected, MailboxConnect};
+use crate::LOG;
 use crate::daemon;
+use crate::startup::Choice;
 use crate::ui::{self, DialogFocus};
 
 /// The question before something is taken away.
@@ -41,6 +44,8 @@ pub struct SettingsScreen {
     /// What the field was filled with, to follow a rename made elsewhere.
     name_shown: String,
     settings: Option<Settings>,
+    opens_window: bool,
+    starts_at_login: bool,
     /// The settings as they were when first read, which the sliders keep a
     /// place for.
     loaded: Option<Settings>,
@@ -91,6 +96,8 @@ impl SettingsScreen {
             name,
             name_shown,
             settings: None,
+            opens_window: Choice::Window.is_on(),
+            starts_at_login: Choice::Login.is_on(),
             loaded: None,
             browsers: None,
             never: Vec::new(),
@@ -233,6 +240,21 @@ impl SettingsScreen {
             }
         })
         .detach();
+        cx.notify();
+    }
+
+    /// Kept on this computer, beside the vault: the daemon has no part in it.
+    fn choose(&mut self, choice: Choice, on: bool, cx: &mut Context<Self>) {
+        if let Err(error) = choice.set(on) {
+            LOG.error(
+                format_args!("cannot save {choice:?}: {error}"),
+                Metadata::new(),
+            );
+            ui::toast(cx, format!("Not saved. {error}"));
+        }
+        // What is really stored, also after a failure.
+        self.opens_window = Choice::Window.is_on();
+        self.starts_at_login = Choice::Login.is_on();
         cx.notify();
     }
 

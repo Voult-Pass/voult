@@ -36,6 +36,21 @@ pub fn claim() -> Claim {
     }
 }
 
+/// Tells an app that is running, if there is one, to come forward.
+pub fn forward() -> bool {
+    let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR") else {
+        return false;
+    };
+    UnixStream::connect(PathBuf::from(runtime).join("voult/app.sock"))
+        .and_then(send_token)
+        .is_ok()
+}
+
+fn send_token(mut other: UnixStream) -> std::io::Result<()> {
+    let token = std::env::var("XDG_ACTIVATION_TOKEN").unwrap_or_default();
+    other.write_all(token.as_bytes())
+}
+
 fn try_claim() -> std::io::Result<Claim> {
     let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR") else {
         return Ok(Claim::Unavailable);
@@ -47,9 +62,8 @@ fn try_claim() -> std::io::Result<Claim> {
     if lock.try_lock().is_err() {
         // The holder may still be binding.
         for _ in 0..50 {
-            if let Ok(mut other) = UnixStream::connect(&path) {
-                let token = std::env::var("XDG_ACTIVATION_TOKEN").unwrap_or_default();
-                other.write_all(token.as_bytes())?;
+            if let Ok(other) = UnixStream::connect(&path) {
+                send_token(other)?;
                 return Ok(Claim::Forwarded);
             }
             std::thread::sleep(Duration::from_millis(20));

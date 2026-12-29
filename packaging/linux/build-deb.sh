@@ -63,7 +63,7 @@ install -Dm644 "$here/dev.voult.app.desktop" "$pkg/usr/share/applications/dev.vo
 install -Dm644 "$here/voult.svg" "$pkg/usr/share/icons/hicolor/scalable/apps/voult.svg"
 install -Dm644 "$here/voultd.service" "$pkg/usr/lib/systemd/user/voultd.service"
 # Enabled for every user by the package itself; it goes when the package goes.
-# A user opts out with `systemctl --user mask voultd.service`.
+# A user opts out in Settings (the unit's ConditionPathExists).
 mkdir -p "$pkg/usr/lib/systemd/user/graphical-session.target.wants"
 ln -s ../voultd.service "$pkg/usr/lib/systemd/user/graphical-session.target.wants/voultd.service"
 
