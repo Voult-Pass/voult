@@ -33,7 +33,7 @@ pub fn colours(pixels: &[[u8; 3]], width: usize) -> Vec<u8> {
     }
     let mut line = vec![0; row_size];
     for row in pixels.chunks_exact(width).rev() {
-        for ([r, g, b], at) in row.iter().zip(line.chunks_exact_mut(3)) {
+        for ([r, g, b], at) in row.iter().zip(line.as_chunks_mut::<3>().0) {
             at.copy_from_slice(&[*b, *g, *r]);
         }
         out.extend_from_slice(&line);

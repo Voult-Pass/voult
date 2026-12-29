@@ -29,7 +29,7 @@ pub fn column(id: impl Into<ElementId>, width: Rems) -> Column {
 
 impl Column {
     /// Where it begins in a window with room, in parts of the height.
-    pub fn from_top(mut self, part: f32) -> Self {
+    pub fn starting_at(mut self, part: f32) -> Self {
         self.from_top = part;
         self
     }

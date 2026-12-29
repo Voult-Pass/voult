@@ -142,7 +142,7 @@ pub(crate) fn centred(id: &'static str, sheet: Sheet, window: &Window) -> ui::Co
     let title = ui::door_title(sheet.title).when_some(sheet.wrap, |t, width| t.max_w(width));
     if sheet.landing {
         return ui::column(id, DOOR_WIDTH)
-            .from_top(0.27)
+            .starting_at(0.27)
             .child(
                 div()
                     .flex()

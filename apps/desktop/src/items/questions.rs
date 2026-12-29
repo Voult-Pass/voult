@@ -171,12 +171,14 @@ impl ItemsScreen {
     }
 }
 
+type Answer = Box<dyn Fn(&mut Window, &mut App)>;
+
 /// The answer that changes nothing. It takes the keyboard when the question
 /// appears, so that a stray Enter cannot delete anything.
 #[derive(IntoElement)]
 struct Safe {
     label: &'static str,
-    answer: Box<dyn Fn(&mut Window, &mut App)>,
+    answer: Answer,
 }
 
 impl RenderOnce for Safe {
