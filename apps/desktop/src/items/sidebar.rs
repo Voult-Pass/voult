@@ -1,4 +1,4 @@
-//! Folders and the other places. Folders are made, renamed and removed here.
+//! Folders and the other places, with the sync line at the foot. Folders are made, renamed and removed here.
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
@@ -6,13 +6,13 @@ use gpui_component::input::{InputEvent, InputState};
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::tooltip::Tooltip;
 use voult_core::FolderId;
-use voult_proto::app::{FolderRow, Reply, Request};
+use voult_proto::app::{FolderRow, Provider, Reply, Request, SyncState, SyncStatus};
 
 use crate::daemon::{self, Listing};
 use crate::settings::Section;
 use crate::settings::common::Follow;
 use crate::shell::{Nav, Place};
-use crate::theme;
+use crate::theme::{self, color};
 use crate::ui::{self, DialogFocus, DropdownMenu as _, PopupMenuItem};
 
 enum Ask {
@@ -335,6 +335,58 @@ impl Sidebar {
             .child(row)
             .children(menu)
     }
+
+    /// How the backup stands, in line with the rows around it. It leads to the
+    /// sync settings.
+    fn sync_line(&self, sync: &SyncStatus) -> impl IntoElement + use<> {
+        let provider = match sync.mailbox {
+            Some(Provider::Drive) => "Drive",
+            Some(Provider::Dropbox) => "Dropbox",
+            _ => "the backup folder",
+        };
+        let (text, warn): (SharedString, bool) = match sync.state {
+            SyncState::NotBackedUp => ("Not backed up".into(), false),
+            SyncState::Synced => match sync.last_ms {
+                Some(ms) => (format!("Synced {}", ui::ago(ms)).into(), false),
+                None => ("Synced".into(), false),
+            },
+            SyncState::Syncing => ("Syncing…".into(), false),
+            SyncState::Waiting => (format!("Waiting for {provider}").into(), false),
+            SyncState::SignInNeeded => (format!("Sign in to {provider} again").into(), true),
+        };
+        let nav = self.nav.clone();
+        let tone = color(if warn { theme::WARN } else { theme::MUTED });
+        let full = text.clone();
+        div()
+            .id("sync-line")
+            .role(Role::Button)
+            .aria_label(text.clone())
+            .tab_index(0)
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(theme::at(10.))
+            .h(theme::CONTROL_HEIGHT)
+            .px(theme::at(10.))
+            .rounded(theme::RADIUS)
+            .text_size(theme::SMALL)
+            .text_color(tone)
+            .cursor_pointer()
+            .hover(|s| s.bg(color(theme::PANE)).text_color(color(theme::TEXT)))
+            .focus_visible(ui::focus_ring)
+            // The longer ones are cut off in a narrow sidebar.
+            .when(text.chars().count() > 16, |d| {
+                d.tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
+            })
+            .on_click(move |_, _, cx| {
+                nav.update(cx, |nav, cx| nav.go(Place::Settings(Section::Sync), cx))
+            })
+            .child(ui::icon(
+                if warn { "triangle-alert" } else { "cloud" },
+                tone,
+            ))
+            .child(div().flex_1().min_w_0().truncate().child(text))
+    }
 }
 
 impl Render for Sidebar {
@@ -343,6 +395,7 @@ impl Render for Sidebar {
         let session = session.read(cx);
         let ready = session.listing == Listing::Ready;
         let list = session.list.clone();
+        let sync = session.status.as_ref().map(|s| s.sync.clone());
         let unfiled = list.items.iter().filter(|i| i.folder.is_none()).count();
         let mut folders: Vec<Div> = list
             .folders
@@ -415,6 +468,7 @@ impl Render for Sidebar {
                     )
                     .vertical_scrollbar(&self.follow.scroll),
             )
+            .children(sync.map(|sync| self.sync_line(&sync)))
             .child(self.entry(
                 "trash",
                 "trash",

@@ -1,4 +1,4 @@
-//! The unlocked window: title bar with the sync line and Lock, the sidebar, and
+//! The unlocked window: title bar with Lock, the sidebar, and
 //! the raised pane with the screen it points at. In Settings the sidebar turns
 //! into the list of its categories.
 
@@ -8,7 +8,7 @@ use gpui::prelude::FluentBuilder as _;
 use gpui::*;
 use gpui_component::input::{InputEvent, InputState};
 use logger::Metadata;
-use voult_proto::app::{Notice, Provider, SyncState, SyncStatus};
+use voult_proto::app::Notice;
 
 use super::{Nav, Place, unsaved};
 use crate::LOG;
@@ -200,58 +200,7 @@ impl Shell {
             .update(cx, |items, cx| items.focus_list(window, cx));
     }
 
-    /// Narrow windows have room for its icon and a few words of it at most.
-    fn sync_line(&self, sync: &SyncStatus, narrow: bool) -> impl IntoElement + use<> {
-        let provider = match sync.mailbox {
-            Some(Provider::Drive) => "Drive",
-            Some(Provider::Dropbox) => "Dropbox",
-            _ => "the backup folder",
-        };
-        let (text, warn): (String, bool) = match sync.state {
-            SyncState::NotBackedUp => ("Not backed up".into(), false),
-            SyncState::Synced => match sync.last_ms {
-                Some(ms) => (format!("Synced {}", ui::ago(ms)), false),
-                None => ("Synced".into(), false),
-            },
-            SyncState::Syncing => ("Syncing…".into(), false),
-            SyncState::Waiting => (format!("Waiting for {provider}"), false),
-            SyncState::SignInNeeded => (format!("Sign in to {provider} again"), true),
-        };
-        let nav = self.nav.clone();
-        let tone = color(if warn { theme::WARN } else { theme::MUTED });
-        div()
-            .id("sync-line")
-            .role(Role::Button)
-            .aria_label(text.clone())
-            .tab_index(0)
-            .flex()
-            .flex_none()
-            .when(narrow, |d| d.max_w(theme::at(190.)))
-            .items_center()
-            .gap_2()
-            .h(theme::CONTROL_HEIGHT)
-            .px_3()
-            .rounded(theme::RADIUS)
-            .text_size(theme::SMALL)
-            .text_color(tone)
-            .cursor_pointer()
-            .hover(|s| s.bg(color(theme::LIFT)).text_color(color(theme::TEXT)))
-            .focus_visible(ui::focus_ring)
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(move |_, _, cx| {
-                nav.update(cx, |nav, cx| nav.go(Place::Settings(Section::Sync), cx))
-            })
-            .child(ui::icon(
-                if warn { "triangle-alert" } else { "cloud" },
-                tone,
-            ))
-            .child(div().min_w_0().truncate().child(text))
-    }
-
-    fn title_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let tight = theme::tight(window);
-        let session = daemon::session(cx);
-        let sync = session.read(cx).status.as_ref().map(|s| s.sync.clone());
+    fn title_bar(&self) -> impl IntoElement + use<> {
         // Everything here but the window's own buttons; a dialog covers it.
         let bar = div()
             .relative()
@@ -262,21 +211,8 @@ impl Shell {
             .items_center()
             .gap_1()
             .child(crate::scene::mark(theme::at(20.)))
-            .child(
-                div()
-                    .pl(theme::at(6.))
-                    .flex_1()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("Voult"),
-            )
-            .children(sync.map(|sync| self.sync_line(&sync, tight)))
-            .child(
-                match tight {
-                    true => ui::icon_button("lock", "lock", "Lock"),
-                    false => ui::button("lock", "Lock").icon("lock").ghost(),
-                }
-                .on_click(|_, _, cx| daemon::lock(cx)),
-            )
+            .child(div().flex_1())
+            .child(ui::icon_button("lock", "lock", "Lock").on_click(|_, _, cx| daemon::lock(cx)))
             .when(ui::dialog_open(), |bar| {
                 // Over the title bar's own padding too.
                 bar.child(
@@ -355,7 +291,7 @@ impl Shell {
 }
 
 impl Render for Shell {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let screen: AnyElement = match self.nav.read(cx).place {
             Place::Settings(Section::Devices) => self.devices.clone().into_any_element(),
             Place::Settings(_) => self.settings.clone().into_any_element(),
@@ -395,7 +331,7 @@ impl Render for Shell {
             .flex()
             .flex_col()
             .size_full()
-            .child(self.title_bar(window, cx))
+            .child(self.title_bar())
             .child(
                 div().flex().flex_1().min_h_0().child(sidebar).child(
                     div()
