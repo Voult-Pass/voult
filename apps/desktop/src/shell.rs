@@ -1,9 +1,8 @@
 //! The main window: which view fills it for the vault's state, and the unlocked
-//! shell (title bar with search, sync line and Lock; sidebar; screen).
+//! shell (title bar with sync line and Lock; sidebar; the pane with the screen).
 //!
 //! Locking replaces the shell, which drops every view that held vault content.
 
-use gpui::prelude::FluentBuilder as _;
 use gpui::*;
 use gpui_component::WindowExt as _;
 use voult_core::FolderId;
@@ -12,6 +11,8 @@ use voult_proto::app::{Request, VaultState};
 use crate::daemon::{self, Link};
 use crate::prompts::{Prompt, PromptView};
 use crate::removed::RemovedView;
+use crate::scene::{self, Art};
+use crate::settings::Section;
 use crate::setup::Setup;
 use crate::ui::{self, DialogFocus};
 use crate::unlock::UnlockForm;
@@ -27,19 +28,32 @@ pub enum Place {
     Folder(FolderId),
     Unfiled,
     Trash,
-    Devices,
-    Settings,
+    Settings(Section),
 }
 
 /// Shared by the sidebar and the screens; observe it, change it with `go`.
 pub struct Nav {
     pub place: Place,
+    /// Where leaving Settings goes back to.
+    vault: Place,
 }
 
 impl Nav {
     pub fn go(&mut self, place: Place, cx: &mut Context<Self>) {
         self.place = place;
+        if !matches!(place, Place::Settings(_)) {
+            self.vault = place;
+        }
         cx.notify();
+    }
+
+    pub fn in_settings(&self) -> bool {
+        matches!(self.place, Place::Settings(_))
+    }
+
+    /// Out of Settings, to the list the user came from.
+    pub fn back_to_vault(&mut self, cx: &mut Context<Self>) {
+        self.go(self.vault, cx);
     }
 }
 
@@ -84,6 +98,8 @@ pub struct MainWindow {
     prompt: Option<Entity<PromptView>>,
     /// "Discard your changes?"
     closing: Option<DialogFocus>,
+    /// The storm beside the form, while there is a door.
+    art: Option<Entity<Art>>,
     _subs: [Subscription; 3],
     /// Watches the setup steps while they are the content.
     _setup: Option<Subscription>,
@@ -114,6 +130,7 @@ impl MainWindow {
             content: Content::Waiting,
             prompt: None,
             closing: None,
+            art: None,
             _subs: [sub, asked, front],
             _setup: None,
         };
@@ -164,7 +181,14 @@ impl MainWindow {
                     Content::Removed(cx.new(|cx| RemovedView::new(window, cx)))
                 }
             };
+            // In the vault nothing is left of it.
+            if matches!(self.content, Content::Shell(_)) {
+                self.art = None;
+            }
             cx.notify();
+        }
+        if self.art.is_none() && !matches!(self.content, Content::Shell(_)) {
+            self.art = Some(cx.new(|cx| Art::new(window, cx)));
         }
         self.sync_prompt(window, cx);
     }
@@ -263,19 +287,13 @@ impl Render for MainWindow {
         // The frame first: it starts the count of this frame's static texts.
         let frame = ui::frame(window, cx);
         let body = self.standalone(cx);
+        let outside = !matches!(self.content, Content::Shell(_));
         frame
             // The shell has its own title bar.
-            .when(!matches!(self.content, Content::Shell(_)), |d| {
-                d.child(
-                    ui::title_bar().child(
-                        div()
-                            .flex_1()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("Voult"),
-                    ),
-                )
+            .child(match outside {
+                true => scene::door(self.art.as_ref(), ui::title_bar(), body, window),
+                false => div().flex().flex_col().size_full().child(body),
             })
-            .child(div().flex().flex_col().flex_1().min_h_0().child(body))
             // Above the dialogs of the screens, which are deferred too.
             .children(self.prompt.clone())
             .children(self.discard_dialog(cx))

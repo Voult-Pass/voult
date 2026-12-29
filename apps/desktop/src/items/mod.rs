@@ -1,4 +1,5 @@
-//! Items: the list and details columns, and the questions they ask.
+//! Items: the list over the whole pane, the sheet that slides over it with the
+//! open item or the editor, and the questions they ask.
 //!
 //! The screen lives as long as the unlocked shell, so a lock drops the list
 //! state, the details, the editor and every revealed secret with it.
@@ -24,7 +25,7 @@ use self::editor::{Editor, EditorEvent};
 use self::questions::named;
 use crate::daemon;
 use crate::shell::{self, Nav, Place};
-use crate::theme;
+use crate::theme::{self, color};
 use crate::ui::{self, DialogFocus, keys};
 
 /// What waits until the user has let go of their edits.
@@ -57,10 +58,13 @@ pub struct ItemsScreen {
     reveal: bool,
     detail: Option<(Entity<Detail>, Subscription)>,
     editor: Option<(Entity<Editor>, Subscription)>,
-    /// Narrow windows show one of list and details: the details were asked for.
-    pane_open: bool,
-    /// Holds the keyboard when the details replace the list, so that the keys
-    /// of this screen go on working.
+    /// The selected item was opened: its details lie on the list. An editor is
+    /// always on the sheet.
+    open: bool,
+    /// The row under the pointer shows its actions.
+    hovered: Option<ItemId>,
+    /// Holds the keyboard when the sheet takes the list's place in a small
+    /// window, so that the keys of this screen go on working.
     pane: FocusHandle,
     ask: Option<(DialogFocus, Ask)>,
     _subs: [Subscription; 3],
@@ -101,7 +105,8 @@ impl ItemsScreen {
             reveal: false,
             detail: None,
             editor: None,
-            pane_open: false,
+            open: false,
+            hovered: None,
             pane: cx.focus_handle(),
             ask: None,
             _subs: subs,
@@ -121,6 +126,11 @@ impl ItemsScreen {
                 let sub = cx.subscribe_in(&detail, window, Self::detail_event);
                 (detail, sub)
             });
+        }
+        // A sheet belongs to one item: with none or several selected it is
+        // shut, and does not come back by itself when one is selected again.
+        if one.is_none() {
+            self.open = false;
         }
         cx.notify();
     }
@@ -182,10 +192,19 @@ impl ItemsScreen {
         if self.editor.is_some() {
             return;
         }
-        let Some(view) = self.detail.as_ref().and_then(|(d, _)| {
-            let view = d.read(cx).view.as_ref()?;
-            (!view.trashed).then(|| (view.row.clone(), view.has_notes))
-        }) else {
+        let Some((detail, _)) = &self.detail else {
+            return;
+        };
+        // Pressed right after the item was selected: open when it is here.
+        if detail.read(cx).view.is_none() {
+            return detail.update(cx, |d, _| d.edit_when_loaded());
+        }
+        let Some(view) = detail
+            .read(cx)
+            .view
+            .as_ref()
+            .and_then(|view| (!view.trashed).then(|| (view.row.clone(), view.has_notes)))
+        else {
             return;
         };
         let editor = cx.new(|cx| Editor::new(Some((&view.0, view.1)), None, window, cx));
@@ -207,7 +226,7 @@ impl ItemsScreen {
                 self.close_editor(cx);
             }
             EditorEvent::Saved { item, new } => {
-                self.pane_open = true;
+                self.open = true;
                 self.close_editor(cx);
                 self.reveal = new;
                 self.expect(item, window, cx);
@@ -226,6 +245,7 @@ impl ItemsScreen {
     ) {
         let item = detail.read(cx).item;
         match *event {
+            DetailEvent::Close => self.close_sheet(window, cx),
             DetailEvent::Edit => self.edit(window, cx),
             DetailEvent::Trash => self.remove_selected(window, cx),
             DetailEvent::Restore => self.restore_selected(window, cx),
@@ -257,13 +277,13 @@ impl ItemsScreen {
         }
         self.refilter(window, cx);
         self.expect(item, window, cx);
-        self.pane_open = true;
+        self.open = true;
         self.focus_back(window, cx);
     }
 
     /// To the list, or to the details where only they are on screen.
     fn focus_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match theme::narrow(window) && self.pane_open {
+        match theme::narrow(window) && self.open {
             true => self.pane.focus(window, cx),
             false => self.list.focus(window, cx),
         }
@@ -271,7 +291,8 @@ impl ItemsScreen {
 
     /// Enter in the list: into the details.
     fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.pane_open = self.detail.is_some() || self.editor.is_some();
+        self.open = self.detail.is_some() || self.editor.is_some();
+        cx.notify();
         if let Some((editor, _)) = &self.editor {
             editor.update(cx, |e, cx| e.focus(window, cx));
         } else if let Some((detail, _)) = &self.detail {
@@ -280,19 +301,21 @@ impl ItemsScreen {
     }
 
     /// One step back: out of the editor, the history, the details, the
-    /// selection. Then the shell clears the search.
+    /// selection. Then the shell clears the search. In the search field, what is
+    /// typed there goes first.
     fn back(&mut self, _: &keys::Back, window: &mut Window, cx: &mut Context<Self>) {
-        if self.editor.is_some() {
+        let search = self.search.read(cx);
+        if search.focus_handle(cx).is_focused(window) && !search.value().is_empty() {
+            cx.propagate();
+        } else if self.editor.is_some() {
             if !self.keep_edits(Then::Close, window, cx) {
                 self.close_editor(cx);
                 self.list.focus(window, cx);
             }
         } else if let Some((detail, _)) = self.detail.as_ref().filter(|(d, _)| d.read(cx).history) {
             detail.update(cx, |d, cx| d.close_history(window, cx));
-        } else if theme::narrow(window) && self.pane_open && self.detail.is_some() {
-            self.pane_open = false;
-            self.list.focus(window, cx);
-            cx.notify();
+        } else if self.open && self.detail.is_some() {
+            self.close_sheet(window, cx);
         } else if !self.list.is_focused(window) {
             self.list.focus(window, cx);
         } else if !self.selected.is_empty() {
@@ -304,18 +327,35 @@ impl ItemsScreen {
         }
     }
 
-    fn several(&self, cx: &mut Context<Self>) -> Div {
+    /// The item stays selected, so Enter opens it again.
+    fn close_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open = false;
+        self.list.focus(window, cx);
+        // In a small window the list comes back: with the item in sight.
+        self.show_cursor();
+        cx.notify();
+    }
+
+    /// Whether something lies on the list.
+    fn sheet_open(&self) -> bool {
+        self.editor.is_some() || (self.open && self.selected.len() == 1 && self.detail.is_some())
+    }
+
+    /// What can be done with several rows, under the foot of the list, which
+    /// ends above it: no row is ever hidden behind it.
+    fn several(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let count = self.selected.len();
-        let actions = div().flex().flex_wrap().justify_center().gap_2().pt_2();
+        let actions = div().flex().flex_wrap().justify_center().gap_2();
         let actions = if self.trash_place() {
             actions
                 .child(
                     ui::button("restore-all", "Restore")
+                        .icon("restore")
                         .on_click(cx.listener(|this, _, w, cx| this.restore_selected(w, cx))),
                 )
                 .child(
                     ui::button("purge-all", "Delete for good")
-                        .danger()
+                        .careful()
                         .on_click(cx.listener(|this, _, w, cx| this.remove_selected(w, cx))),
                 )
         } else {
@@ -334,32 +374,95 @@ impl ItemsScreen {
                         .on_click(cx.listener(|this, _, w, cx| this.remove_selected(w, cx))),
                 )
         };
-        ui::empty(
-            format!("{count} items selected"),
-            "Ctrl or Shift and click to change which.",
+        let risen = ui::glide("several", 1., Some(0.), ui::SETTLE, window, cx);
+        div()
+            .flex()
+            .flex_none()
+            .justify_center()
+            .px(theme::at(12.))
+            .py(theme::at(12.))
+            .child(
+                div()
+                    .relative()
+                    .top(theme::at(8. * (1. - risen)))
+                    .opacity(risen)
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_center()
+                    .gap_x_6()
+                    .gap_y_2()
+                    .p(theme::at(10.))
+                    .pl(theme::at(18.))
+                    .rounded(theme::SHEET_RADIUS)
+                    .bg(color(theme::SHEET))
+                    .shadow(theme::shadow())
+                    .child(
+                        ui::text(format!("{count} items selected")).font_weight(FontWeight::MEDIUM),
+                    )
+                    .child(actions),
+            )
+    }
+
+    /// The sheet: over the right of the list, or in its place in a small
+    /// window. It slides in, and out again under the pointer and the keyboard,
+    /// which are back in the list by then.
+    fn sheet(&self, shut: f32, narrow: bool) -> Option<impl IntoElement + use<>> {
+        let content = match (&self.editor, &self.detail) {
+            (Some((editor, _)), _) => editor.clone().into_any_element(),
+            (_, Some((detail, _))) if self.selected.len() == 1 => detail.clone().into_any_element(),
+            _ => return None,
+        };
+        Some(
+            div()
+                .track_focus(&self.pane)
+                .absolute()
+                .bottom(theme::GAP)
+                .map(|d| match narrow {
+                    true => d.top(theme::GAP).left(theme::GAP).right(theme::GAP),
+                    false => d
+                        .top_0()
+                        .right(theme::at(8. - 36. * shut))
+                        .w(theme::SHEET_WIDTH),
+                })
+                .opacity(1. - shut)
+                .when(shut == 0., |d| d.occlude())
+                .flex()
+                .flex_col()
+                .overflow_hidden()
+                .rounded(theme::SHEET_RADIUS)
+                .bg(color(theme::SHEET))
+                .shadow(theme::shadow())
+                .child(content),
         )
-        .child(actions)
     }
 }
 
 impl Render for ItemsScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let narrow = theme::narrow(window);
-        let in_pane = self.editor.is_some()
-            || (self.pane_open && self.selected.len() == 1 && self.detail.is_some());
-        let several = narrow && self.selected.len() > 1;
-        let details = if let Some((editor, _)) = &self.editor {
-            div().size_full().child(editor.clone())
-        } else if self.selected.len() > 1 {
-            self.several(cx)
-        } else if let Some((detail, _)) = &self.detail {
-            div().size_full().child(detail.clone())
+        let open = self.sheet_open();
+        let shut = ui::glide(
+            "sheet",
+            if open { 0. } else { 1. },
+            None,
+            ui::SETTLE,
+            window,
+            cx,
+        );
+        // In a small window it takes the list's place, without moving.
+        let shut = if narrow {
+            f32::from(u8::from(!open))
         } else {
-            ui::empty(
-                "Nothing selected",
-                "Choose an item, or press Ctrl+N for a new one.",
-            )
+            shut
         };
+        let alone = narrow && open;
+        // The window was made small under an open item: the list and the
+        // keyboard's place in it are gone, so the sheet takes the keys.
+        if alone && self.list.is_focused(window) {
+            self.pane.focus(window, cx);
+        }
+        let sheet = (shut < 1.).then(|| self.sheet(shut, narrow)).flatten();
         div()
             .key_context("Items")
             .on_action(cx.listener(Self::back))
@@ -379,36 +482,25 @@ impl Render for ItemsScreen {
                     detail.update(cx, |d, cx| d.copy_username(cx));
                 }
             }))
+            .relative()
             .flex()
-            .when(narrow, |d| d.flex_col())
+            .flex_col()
             .size_full()
-            .when(!narrow || !in_pane, |d| d.child(self.column(window, cx)))
-            .when(!narrow || in_pane || several, |d| {
-                let back = (narrow && self.editor.is_none() && !several).then(|| {
-                    div().flex().px_4().pt_2().child(
-                        ui::button("to-list", "Back to the list")
-                            .ghost()
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.pane_open = false;
-                                this.list.focus(window, cx);
-                                cx.notify();
-                            })),
-                    )
-                });
-                d.child(
-                    div()
-                        .track_focus(&self.pane)
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w_0()
-                        .min_h_0()
-                        // Below the list, the actions take only their height.
-                        .when(several, |d| d.flex_none())
-                        .when(!several, |d| d.h_full())
-                        .children(back)
-                        .child(div().flex().flex_col().flex_1().min_h_0().child(details)),
-                )
-            })
+            .when(!alone, |d| d.child(self.header(window, cx)))
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .when(!alone, |d| {
+                        d.child(
+                            self.column(window, cx)
+                                // Beside the sheet, not under it.
+                                .when(open, |d| d.mr(theme::SHEET_WIDTH + theme::GAP + theme::GAP)),
+                        )
+                    })
+                    .children(sheet),
+            )
     }
 }

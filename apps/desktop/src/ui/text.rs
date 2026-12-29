@@ -32,7 +32,7 @@ pub fn labelled(label: impl Into<SharedString>, control: impl IntoElement) -> Di
     div()
         .flex()
         .flex_col()
-        .gap_1()
+        .gap(theme::at(6.))
         .child(
             div()
                 .text_size(theme::SMALL)
@@ -42,10 +42,12 @@ pub fn labelled(label: impl Into<SharedString>, control: impl IntoElement) -> Di
         .child(control)
 }
 
-/// A single-line field, 32 px high like the other controls. `Input::h` itself
-/// only applies to several lines, and its sizes count in rems (here 13 px).
+/// A single-line field, as high as the other controls. `Input::h` itself only
+/// applies to several lines.
 pub fn input(state: &Entity<InputState>) -> Input {
-    Styled::h(Input::new(state), theme::CONTROL)
+    Styled::h(Input::new(state), theme::CONTROL_HEIGHT)
+        .bg(color(theme::WELL))
+        .text_size(theme::BODY)
 }
 
 /// A labelled single-line field.
@@ -55,5 +57,11 @@ pub fn text_field(label: &'static str, state: &Entity<InputState>) -> Div {
 
 /// A labelled multi-line field.
 pub fn text_area(label: &'static str, state: &Entity<TextareaState>) -> Div {
-    labelled(label, Textarea::new(state).aria_label(label))
+    labelled(
+        label,
+        Textarea::new(state)
+            .aria_label(label)
+            .bg(color(theme::WELL))
+            .text_size(theme::BODY),
+    )
 }

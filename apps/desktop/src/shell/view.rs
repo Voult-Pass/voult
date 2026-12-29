@@ -1,5 +1,6 @@
-//! The unlocked window: title bar with search, sync line and Lock, the sidebar
-//! and the screen it points at.
+//! The unlocked window: title bar with Lock, the sidebar, and
+//! the raised pane with the screen it points at. In Settings the sidebar turns
+//! into the list of its categories.
 
 use std::time::Duration;
 
@@ -7,7 +8,7 @@ use gpui::prelude::FluentBuilder as _;
 use gpui::*;
 use gpui_component::input::{InputEvent, InputState};
 use logger::Metadata;
-use voult_proto::app::{Notice, Provider, SyncState, SyncStatus};
+use voult_proto::app::Notice;
 
 use super::{Nav, Place, unsaved};
 use crate::LOG;
@@ -15,7 +16,7 @@ use crate::daemon;
 use crate::items::{ItemsScreen, Sidebar};
 use crate::settings::common::Opened;
 use crate::settings::export::ExportDialog;
-use crate::settings::{DevicesEvent, DevicesScreen, SettingsScreen};
+use crate::settings::{Categories, DevicesEvent, DevicesScreen, Section, SettingsScreen};
 use crate::theme::{self, color};
 use crate::ui::{self, keys};
 
@@ -25,6 +26,10 @@ pub(super) struct Shell {
     items: Entity<ItemsScreen>,
     devices: Entity<DevicesScreen>,
     settings: Entity<SettingsScreen>,
+    /// The categories of Settings, in place of the sidebar.
+    categories: Entity<Categories>,
+    /// As last drawn, to see that the user has gone from one room to the other.
+    in_settings: bool,
     search: Entity<InputState>,
     focus: FocusHandle,
     /// The export offered by a notice.
@@ -38,7 +43,10 @@ pub(super) struct Shell {
 
 impl Shell {
     pub(super) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let nav = cx.new(|_| Nav { place: Place::All });
+        let nav = cx.new(|_| Nav {
+            place: Place::All,
+            vault: Place::All,
+        });
         let search = ui::input_state(window, cx, "Search", "");
         // What was typed must not outlive a lock; the tests watch for this.
         search.update(cx, |_, cx| {
@@ -49,10 +57,11 @@ impl Shell {
         let items = cx.new(|cx| ItemsScreen::new(nav.clone(), search.clone(), window, cx));
         let devices = cx.new(|cx| DevicesScreen::new(window, cx));
         let settings = cx.new(|cx| SettingsScreen::new(window, cx));
+        let categories = cx.new(|cx| Categories::new(nav.clone(), cx));
         let focus = cx.focus_handle();
         let session = daemon::session(cx);
         let subs = vec![
-            cx.observe(&nav, |_, _, cx| cx.notify()),
+            cx.observe_in(&nav, window, Self::moved),
             cx.observe(&session, |this, _, cx| {
                 this.show_replaced(cx);
                 cx.notify();
@@ -90,6 +99,8 @@ impl Shell {
             items,
             devices,
             settings,
+            categories,
+            in_settings: false,
             search,
             focus,
             export: None,
@@ -101,6 +112,27 @@ impl Shell {
         this
     }
 
+    /// The control that was pressed goes when the rooms change, so the keyboard
+    /// is given a place in the new one.
+    fn moved(&mut self, _: Entity<Nav>, window: &mut Window, cx: &mut Context<Self>) {
+        let place = self.nav.read(cx).place;
+        if let Place::Settings(section) = place {
+            self.settings.update(cx, |s, cx| s.turn_to(section, cx));
+        }
+        let inside = self.nav.read(cx).in_settings();
+        if inside != std::mem::replace(&mut self.in_settings, inside) && !ui::dialog_open() {
+            match inside {
+                true => self
+                    .categories
+                    .update(cx, |categories, cx| categories.focus(window, cx)),
+                false => self
+                    .search
+                    .update(cx, |search, cx| search.focus(window, cx)),
+            }
+        }
+        cx.notify();
+    }
+
     /// Somebody else replaced the recovery file: the computers are shown, once,
     /// unless that would take the user away from something half done.
     fn show_replaced(&mut self, cx: &mut Context<Self>) {
@@ -109,7 +141,7 @@ impl Shell {
         let notice = session.read(cx).notices().into_iter().rfind(replaced);
         if notice.is_some() && notice != self.replaced && !unsaved(cx) && !ui::dialog_open() {
             self.replaced = notice;
-            self.go(Place::Devices, cx);
+            self.go(Place::Settings(Section::Devices), cx);
         }
     }
 
@@ -120,8 +152,9 @@ impl Shell {
     /// What a warning about the vault leads to.
     fn warning_buttons(&self, bar: Div, id: usize, cx: &mut Context<Self>) -> Div {
         bar.child(
-            ui::button(("devices", id), "Show devices")
-                .on_click(cx.listener(|this, _, _, cx| this.go(Place::Devices, cx))),
+            ui::button(("devices", id), "Show devices").on_click(
+                cx.listener(|this, _, _, cx| this.go(Place::Settings(Section::Devices), cx)),
+            ),
         )
         .child(ui::button(("export", id), "Export…").on_click(cx.listener(
             |this, _, window, cx| {
@@ -152,10 +185,10 @@ impl Shell {
         })
     }
 
-    /// Searching from Devices or Settings goes back to the items.
+    /// Searching or adding from Settings goes back to the items.
     fn show_items(&mut self, cx: &mut Context<Self>) {
         self.nav.update(cx, |nav, cx| {
-            if matches!(nav.place, Place::Devices | Place::Settings) {
+            if nav.in_settings() {
                 nav.go(Place::All, cx);
             }
         });
@@ -167,71 +200,7 @@ impl Shell {
             .update(cx, |items, cx| items.focus_list(window, cx));
     }
 
-    /// Narrow windows have room for its icon and a few words of it at most.
-    fn sync_line(&self, sync: &SyncStatus, narrow: bool) -> impl IntoElement + use<> {
-        let provider = match sync.mailbox {
-            Some(Provider::Drive) => "Drive",
-            Some(Provider::Dropbox) => "Dropbox",
-            _ => "the backup folder",
-        };
-        let (text, warn): (String, bool) = match sync.state {
-            SyncState::NotBackedUp => ("Not backed up".into(), false),
-            SyncState::Synced => match sync.last_ms {
-                Some(ms) => (format!("Synced {}", ui::ago(ms)), false),
-                None => ("Synced".into(), false),
-            },
-            SyncState::Syncing => ("Syncing…".into(), false),
-            SyncState::Waiting => (format!("Waiting for {provider}"), false),
-            SyncState::SignInNeeded => (format!("Sign in to {provider} again"), true),
-        };
-        let nav = self.nav.clone();
-        let tone = color(if warn { theme::WARN } else { theme::MUTED });
-        div()
-            .id("sync-line")
-            .role(Role::Button)
-            .aria_label(text.clone())
-            .tab_index(0)
-            .flex()
-            .flex_none()
-            .when(narrow, |d| d.max_w(theme::at(120.)))
-            .items_center()
-            .gap_2()
-            .h(theme::CONTROL)
-            .px_2()
-            .rounded(theme::RADIUS)
-            .text_size(theme::SMALL)
-            .text_color(tone)
-            .cursor_pointer()
-            .hover(|s| s.bg(color(theme::HOVER)).text_color(color(theme::TEXT)))
-            .focus_visible(ui::focus_ring)
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(move |_, _, cx| nav.update(cx, |nav, cx| nav.go(Place::Settings, cx)))
-            .when(warn, |d| d.child(ui::icon("triangle-alert", tone)))
-            .child(div().min_w_0().truncate().child(text))
-    }
-
-    fn title_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let narrow = theme::narrow(window);
-        let session = daemon::session(cx);
-        let sync = session.read(cx).status.as_ref().map(|s| s.sync.clone());
-        let search = div()
-            .when(narrow, |d| d.flex_1().min_w_0())
-            .when(!narrow, |d| d.w(theme::at(304.)).flex_none())
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            // Down moves into the results.
-            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                if event.keystroke.key == "down" {
-                    cx.stop_propagation();
-                    this.focus_results(window, cx);
-                }
-            }))
-            .child(
-                ui::input(&self.search)
-                    .aria_label("Search")
-                    .prefix(ui::icon("search", color(theme::MUTED)))
-                    .cleanable(true)
-                    .h(theme::CONTROL),
-            );
+    fn title_bar(&self) -> impl IntoElement + use<> {
         // Everything here but the window's own buttons; a dialog covers it.
         let bar = div()
             .relative()
@@ -240,35 +209,19 @@ impl Shell {
             .min_w_0()
             .h_full()
             .items_center()
-            .gap_3()
-            .when(!narrow, |bar| {
-                bar.child(
-                    div()
-                        .w(theme::at(184.))
-                        .flex_none()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child("Voult"),
-                )
-            })
-            .child(search)
-            .when(!narrow, |bar| bar.child(div().flex_1()))
-            .children(sync.map(|sync| self.sync_line(&sync, narrow)))
-            .child(
-                match narrow {
-                    true => ui::icon_button("lock", "lock", "Lock"),
-                    false => ui::button("lock", "Lock").icon("lock").ghost(),
-                }
-                .on_click(|_, _, cx| daemon::lock(cx)),
-            )
+            .gap_1()
+            .child(crate::scene::mark(theme::at(20.)))
+            .child(div().flex_1())
+            .child(ui::icon_button("lock", "lock", "Lock").on_click(|_, _, cx| daemon::lock(cx)))
             .when(ui::dialog_open(), |bar| {
-                // Over the title bar's own padding too, which is 1 rem.
+                // Over the title bar's own padding too.
                 bar.child(
                     div()
                         .absolute()
                         .top_0()
                         .bottom_0()
                         .right_0()
-                        .left(rems(-1.))
+                        .left(theme::at(-18.))
                         .occlude()
                         .bg(rgba(ui::SCRIM)),
                 )
@@ -285,7 +238,8 @@ impl Shell {
             ui::notice(ui::RECOVERY_LOST).child(
                 ui::button("new-recovery", "Make a new one").on_click(cx.listener(
                     |this, _, window, cx| {
-                        this.nav.update(cx, |nav, cx| nav.go(Place::Settings, cx));
+                        this.nav
+                            .update(cx, |nav, cx| nav.go(Place::Settings(Section::Password), cx));
                         this.settings
                             .update(cx, |settings, cx| settings.replace_recovery(window, cx));
                     },
@@ -337,13 +291,16 @@ impl Shell {
 }
 
 impl Render for Shell {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let screen: AnyElement = match self.nav.read(cx).place {
-            Place::Devices => self.devices.clone().into_any_element(),
-            Place::Settings => self.settings.clone().into_any_element(),
+            Place::Settings(Section::Devices) => self.devices.clone().into_any_element(),
+            Place::Settings(_) => self.settings.clone().into_any_element(),
             _ => self.items.clone().into_any_element(),
         };
-        let radii = ui::corners(window, cx);
+        let sidebar: AnyElement = match self.in_settings {
+            true => self.categories.clone().into_any_element(),
+            false => self.sidebar.clone().into_any_element(),
+        };
         div()
             .key_context("Shell")
             .track_focus(&self.focus)
@@ -357,33 +314,50 @@ impl Render for Shell {
                 this.items
                     .update(cx, |items, cx| items.new_item(window, cx));
             }))
-            // One step back: an unused Esc clears the search.
+            // One step back: an unused Esc leaves Settings, or clears the search.
             .on_action(cx.listener(|this, _: &keys::Back, window, cx| {
+                if this.nav.read(cx).in_settings() {
+                    return this.nav.update(cx, |nav, cx| nav.back_to_vault(cx));
+                }
                 this.search.update(cx, |search, cx| {
                     search.set_value("", window, cx);
                     search.focus(window, cx);
                 });
                 cx.notify();
             }))
-            .on_action(
-                cx.listener(|this, _: &keys::ShowDevices, _, cx| this.go(Place::Devices, cx)),
-            )
+            .on_action(cx.listener(|this, _: &keys::ShowDevices, _, cx| {
+                this.go(Place::Settings(Section::Devices), cx)
+            }))
             .flex()
             .flex_col()
             .size_full()
-            .child(self.title_bar(window, cx))
-            .children(self.recovery_lost(cx))
-            .children(self.take_back_undone(cx))
-            .children(self.notices(cx))
+            .child(self.title_bar())
             .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_h_0()
-                    .rounded_bl(radii.bottom_left)
-                    .rounded_br(radii.bottom_right)
-                    .child(self.sidebar.clone())
-                    .child(div().flex().flex_1().min_w_0().h_full().child(screen)),
+                div().flex().flex_1().min_h_0().child(sidebar).child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        // Said on the ground, above the pane it is about.
+                        .children(self.recovery_lost(cx))
+                        .children(self.take_back_undone(cx))
+                        .children(self.notices(cx))
+                        .child(
+                            div()
+                                .relative()
+                                .flex()
+                                .flex_1()
+                                .min_h_0()
+                                .mr(theme::GAP)
+                                .mb(theme::GAP)
+                                .rounded(theme::PANE_RADIUS)
+                                .overflow_hidden()
+                                .bg(color(theme::PANE))
+                                .child(screen),
+                        ),
+                ),
             )
             .children(self.sidebar.update(cx, |sidebar, cx| sidebar.dialog(cx)))
             .children(self.items.update(cx, |items, cx| items.dialog(cx)))

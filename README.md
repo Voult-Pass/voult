@@ -45,7 +45,7 @@ gpg --verify SHA256SUMS.asc SHA256SUMS && sha256sum -c SHA256SUMS
 sudo apt install ./voult_*.deb
 ```
 
-Open **Voult** from your applications. It also starts, locked, at each login. On GNOME the tray icon needs the AppIndicator extension. Removing the package keeps your vault in `~/.local/share/voult`.
+Open **Voult** from your applications. It also starts, locked, at each login. Settings, Startup turns that off, and can make opening Voult show only the tray icon. On GNOME the tray icon needs the AppIndicator extension. Removing the package keeps your vault in `~/.local/share/voult`.
 
 ## Browser extension
 

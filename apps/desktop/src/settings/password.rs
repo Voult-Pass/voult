@@ -4,7 +4,7 @@ use gpui::*;
 use voult_proto::Code;
 use voult_proto::app::Request;
 
-use super::common::{Closed, PairEvent, PasswordPair};
+use super::common::{Closed, PairEvent, PasswordPair, muted};
 use crate::daemon;
 use crate::ui::{self, DialogFocus, SecretEvent, SecretField};
 
@@ -14,6 +14,8 @@ pub struct ChangePassword {
     new: Entity<PasswordPair>,
     busy: bool,
     error: Option<SharedString>,
+    /// The error is about the current password, so it is said under it.
+    refused: bool,
     _subs: [Subscription; 2],
 }
 
@@ -44,12 +46,14 @@ impl ChangePassword {
             new,
             busy: false,
             error: None,
+            refused: false,
             _subs: subs,
         }
     }
 
     fn edited(&mut self, cx: &mut Context<Self>) {
         self.error = None;
+        self.refused = false;
         cx.notify();
     }
 
@@ -67,6 +71,7 @@ impl ChangePassword {
         let new = match self.new.read(cx).password(cx) {
             Ok(new) => new,
             Err(why) => {
+                self.refused = false;
                 self.error = Some(why.into());
                 return cx.notify();
             }
@@ -85,7 +90,8 @@ impl ChangePassword {
                     }
                     Err(e) if e.code == Code::WrongPassword => {
                         this.error = Some("That is not your current password.".into());
-                        this.current.update(cx, |f, cx| f.select_all(cx));
+                        this.refused = true;
+                        this.current.update(cx, |f, cx| f.refuse(cx));
                         this.current.focus_handle(cx).focus(window, cx);
                     }
                     Err(e) => {
@@ -104,15 +110,23 @@ impl Render for ChangePassword {
         let empty = self.current.read(cx).is_empty() || self.new.read(cx).is_empty(cx);
         let this = cx.weak_entity();
         let busy = self.busy;
+        let (wrong, other) = match self.refused {
+            true => (self.error.clone(), None),
+            false => (None, self.error.clone()),
+        };
         ui::dialog(&self.focus, "Change master password")
             .on_dismiss(move |_, cx| {
                 if !busy {
                     let _ = this.update(cx, |_, cx| cx.emit(Closed));
                 }
             })
+            .child(muted(
+                "Your other computers take the new one when they next sync.",
+            ))
             .child(self.current.clone())
+            .children(wrong.map(ui::error_line))
             .child(self.new.clone())
-            .children(self.error.clone().map(ui::error_line))
+            .children(other.map(ui::error_line))
             .action(
                 ui::button("cancel", "Cancel")
                     .disabled(busy)

@@ -10,7 +10,7 @@ use voult_core::import::{SkipReason, Source, Unsupported};
 use voult_proto::Bytes;
 use voult_proto::app::{ImportPreview, Reply, Request};
 
-use super::common::{Closed, checkbox, muted, warning};
+use super::common::{Closed, muted, warning};
 use super::files::{just_asked, pick_file, read_recovery};
 use crate::daemon;
 use crate::theme;
@@ -240,30 +240,37 @@ impl ImportDialog {
         cx.notify();
     }
 
+    /// What is in the file: what will come first, what will not after it.
     fn preview(&self, preview: &ImportPreview, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let mut lines = vec![format!(
-            "From {}: {} and {}.",
-            source_name(preview.source),
-            count(preview.logins, "login"),
-            count(preview.notes, "note"),
-        )];
+        let mut lines = vec![
+            ui::text(format!(
+                "From {}: {} and {}.",
+                source_name(preview.source),
+                count(preview.logins, "login"),
+                count(preview.notes, "note"),
+            ))
+            .text_size(theme::SECTION)
+            .font_weight(FontWeight::MEDIUM),
+        ];
         if preview.duplicates > 0 {
-            lines.push(match preview.duplicates {
+            lines.push(ui::text(match preview.duplicates {
                 1 => "1 of them is already in your vault.".into(),
                 n => format!("{n} of them are already in your vault."),
-            });
+            }));
         }
         for (kind, n) in &preview.unsupported {
-            lines.push(format!("{}: {n}, not imported.", unsupported(*kind)));
+            lines.push(muted(format!("{}: {n}, not imported.", unsupported(*kind))));
         }
         if !preview.skipped.is_empty() {
             let rows = count(preview.skipped.len() as u32, "row");
-            lines.push(format!("{rows} skipped:"));
+            lines.push(muted(format!("{rows} skipped:")));
+            let small = |text: String| muted(text).text_size(theme::SMALL).pl_3();
             for (row, reason) in preview.skipped.iter().take(SKIPS_SHOWN) {
-                lines.push(format!("Row {row}: {}", skip_reason(*reason)));
+                lines.push(small(format!("Row {row}: {}", skip_reason(*reason))));
             }
             if preview.skipped.len() > SKIPS_SHOWN {
-                lines.push(format!("and {} more", preview.skipped.len() - SKIPS_SHOWN));
+                let more = preview.skipped.len() - SKIPS_SHOWN;
+                lines.push(small(format!("and {more} more")));
             }
         }
         let list = div()
@@ -272,6 +279,7 @@ impl ImportDialog {
             .on_action(cx.listener(|this, _: &SelectNext, _, cx| this.scroll_by(1., cx)))
             .on_action(cx.listener(|this, _: &SelectPrevious, _, cx| this.scroll_by(-1., cx)))
             .tab_index(0)
+            .rounded(theme::RADIUS)
             .focus_visible(ui::focus_ring)
             .flex()
             .flex_col()
@@ -279,7 +287,7 @@ impl ImportDialog {
             .max_h(theme::at(220.))
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
-            .children(lines.into_iter().map(ui::text));
+            .children(lines);
         div()
             .flex()
             .flex_col()
@@ -341,7 +349,7 @@ impl Render for ImportDialog {
                 let total = self.total(preview);
                 let mut dialog = dialog.children(preview_list);
                 if preview.duplicates > 0 {
-                    dialog = dialog.child(checkbox(
+                    dialog = dialog.child(ui::checkbox(
                         "duplicates",
                         "Import duplicates too",
                         self.include_duplicates,

@@ -346,6 +346,12 @@ def nodes(d):
     return found
 
 
+# The pages of Settings: the word in the list, and the title.
+PAGES = {"Locking": "Locking", "Startup": "Startup", "Password": "Password and recovery",
+         "Sync": "Sync and backup", "Devices": "Devices", "Browsers": "Browsers",
+         "Vault": "Vault"}
+
+
 def find(d, name, role=None):
     return next((n for r, got, n in nodes(d) if got == name and role in (None, r)), None)
 
@@ -372,6 +378,15 @@ def click(d, name, role=None, window="Voult"):
                ".get_buffer_rect(); return {x: r.x, y: r.y}; })()"
                % (json.dumps(window), *[json.dumps(getattr(d, "app_pid", None))] * 2))
     d.click(w["x"] + rect.x + rect.width // 2, w["y"] + rect.y + rect.height // 2)
+
+
+def turn_to(d, page):
+    """Opens a page of Settings by the word in its list, from anywhere."""
+    if not find(d, "Back to vault", "button"):
+        click(d, "Settings", "button")
+        wait_node(d, "Back to vault", "button")
+    click(d, page, "button")
+    wait_node(d, PAGES[page], "label")
 
 
 def names(d):
@@ -560,13 +575,14 @@ def test_keys(d, run):
         d.move(300, 300)
         time.sleep(0.3)
         assert len(daemon.seen("activity")) == 1, daemon.seen("activity")
-    wait_node(d, "Nothing selected")
+    wait_node(d, "No matches")
     d.screenshot(OUT + "/no-match.png")
     d.key("Escape")
     click(d, "Settings", "button")
-    wait_node(d, "Settings", "button")
+    wait_node(d, "Back to vault", "button")
     d.key("ctrl+f")
     d.type("git")
+    wait_node(d, "GitHub, sam@example.com" + (", two versions" if daemon.kind == "fake" else ""))
     d.screenshot(OUT + "/search.png")
     d.key("ctrl+l")
     wait_node(d, "Master password")
@@ -581,9 +597,7 @@ def test_buttons(d, run):
     d.type(PASSWORD)
     click(d, "Unlock", "button")
     wait_node(d, "Lock", "button")
-    # From the search field: sync line, then Lock.
-    d.key("Tab")
-    d.key("Tab")
+    tab_to(d, "Lock")
     d.key("Return")
     wait_node(d, "Master password")
     assert daemon.state() == "locked"
@@ -1005,9 +1019,13 @@ def field_pixels(d, path):
     rect = wait_node(d, "Master password").get_component_iface().get_extents(atspi(d).CoordType.WINDOW)
     w = d.eval("(() => { const r = global.get_window_actors()[0].meta_window.get_buffer_rect();"
                "return {x: r.x, y: r.y}; })()")
-    crop = GdkPixbuf.Pixbuf.new_from_file(path).new_subpixbuf(
-        w["x"] + rect.x, w["y"] + rect.y, rect.width, rect.height)
-    return crop.copy().get_pixels()
+    image = GdkPixbuf.Pixbuf.new_from_file(path)
+    # Row by row: a cropped pixbuf's own bytes still hold what is beside it,
+    # and the picture on the right of the window never rests.
+    data, line, size = image.get_pixels(), image.get_rowstride(), image.get_n_channels()
+    left, top = (w["x"] + rect.x) * size, w["y"] + rect.y
+    return [data[y * line + left:y * line + left + rect.width * size]
+            for y in range(top, top + rect.height)]
 
 
 def test_secret_scroll(d, run):
@@ -1134,7 +1152,7 @@ def test_remove_here_settings(d, run):
     """From Settings, with a mailbox: says what stays instead of warning."""
     daemon = run("unlocked", "--sync", "synced", fake=True)
     daemon.app()
-    click(d, "Settings", "button")
+    turn_to(d, "Vault")
     tab_to(d, "Remove from this computer\u2026")
     d.key("Return")
     wait_node(d, "Your other computers, and what is in Drive or Dropbox, stay as they are. "
@@ -1150,7 +1168,7 @@ def test_never_sites(d, run):
     """The "Never for this site" list, with Remove."""
     daemon = run("unlocked", fake=True)
     daemon.app()
-    click(d, "Settings", "button")
+    turn_to(d, "Browsers")
     tab_to(d, "Remove https://bank.example")
     d.screenshot(OUT + "/never-sites.png")
     d.key("Return")

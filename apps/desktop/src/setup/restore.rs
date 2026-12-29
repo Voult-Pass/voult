@@ -8,11 +8,12 @@ use gpui_component::input::InputState;
 use voult_proto::app::Request;
 use voult_proto::{Bytes, Code};
 
-use super::{Cancelled, centred, page};
+use super::{Cancelled, apart, back_button, centred, field, hugging, near, page, says};
 use crate::daemon;
-use crate::settings::common::{PairEvent, PasswordPair, actions, muted, provider_name};
+use crate::settings::common::{PairEvent, PasswordPair, provider_name};
 use crate::settings::files::{just_asked, pick_file, read_recovery};
 use crate::settings::mailbox::{Connected, MailboxConnect, another_account};
+use crate::theme::{self, color};
 use crate::ui::{self, keys::Back};
 
 pub struct RestoreView {
@@ -45,8 +46,9 @@ impl RestoreView {
     pub fn new(device: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let device_name = ui::input_state(window, cx, "Computer name", &device);
         let mailbox = cx.new(MailboxConnect::new);
-        let password = cx
-            .new(|cx| PasswordPair::new("New master password", "Repeat new password", window, cx));
+        let password = cx.new(|cx| {
+            PasswordPair::new("New master password", "Repeat new password", window, cx).tall(cx)
+        });
         let session = daemon::session(cx);
         let subs = vec![
             cx.observe(&session, |_, _, cx| cx.notify()),
@@ -302,7 +304,7 @@ fn refusal(error: voult_proto::Error) -> SharedString {
 }
 
 impl Render for RestoreView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let session = daemon::session(cx);
         let connected = session
             .read(cx)
@@ -310,14 +312,18 @@ impl Render for RestoreView {
             .as_ref()
             .and_then(|s| s.sync.mailbox);
         let busy = self.busy;
+        let error = self.error.clone().map(|e| near(ui::error_line(e)));
+        let back = back_button()
+            .disabled(busy)
+            .on_click(cx.listener(|this, _, _, cx| this.back(cx)));
         let content =
             if self.found {
-                page("Your vault was found", None)
-                    .child(
-                        muted("Restore it on this computer with your new master password.")
-                            .text_center(),
-                    )
-                    .child(
+                page("Your vault was found")
+                    .child(near(says(
+                        "Restore it on this computer with your new master password.",
+                    )))
+                    .children(error)
+                    .child(apart(
                         ui::button(
                             "commit",
                             if busy {
@@ -326,100 +332,108 @@ impl Render for RestoreView {
                                 "Restore vault"
                             },
                         )
-                        .primary()
+                        .door()
                         .full()
                         .busy(busy)
                         .focus(&self.first)
                         .on_click(cx.listener(|this, _, _, cx| this.commit(cx))),
-                    )
+                    ))
             } else if self.incomplete.is_some() && connected.is_some() {
                 let checking = self.checking.is_some();
-                page("Part of your vault is missing", None)
-                .child(ui::text(
+                page("Part of your vault is missing")
+.wrap_title(theme::at(320.))
+                .child(near(ui::text(
                     "Voult could not read everything from this account. If another computer \
                      still has your vault, open Voult there, let it sync, and try again.",
-                ))
-                .child(ui::text(
+                )))
+                .child(near(says(
                     "If not, you can restore what is here. The missing changes may be lost, and \
                      a computer you removed or a recovery file you replaced may count again.",
-                ))
-                .child(
+                )))
+                .children(error)
+                .child(apart(
                     ui::button("again", if checking { "Checking\u{2026}" } else { "Try again" })
-                        .primary()
+                        .door()
                         .full()
                         .busy(checking)
                         .focus(&self.first)
                         .on_click(cx.listener(|this, _, window, cx| this.try_again(window, cx))),
-                )
-                .child(
+                ))
+                .child(near(
                     ui::button("partial", "Restore what is here")
+                        .tall()
                         .full()
                         .disabled(checking)
                         .on_click(
                             cx.listener(|this, _, window, cx| this.accept_partial(window, cx)),
                         ),
-                )
+                ))
             } else if let Some(provider) = connected {
                 let chosen = self.file.as_ref().map(|(name, _)| name.clone());
                 let checking = self.checking.is_some();
-                let choose = ui::button("choose", "Choose recovery file…")
-                    .full()
-                    .focus(&self.first)
-                    .on_click(cx.listener(|this, _, window, cx| this.choose(window, cx)));
-                let column = page("Open your recovery file", None).child(
-                    muted(format!(
+                let choose = |label: &'static str, cx: &mut Context<Self>| {
+                    ui::button("choose", label)
+                        .name("Choose recovery file…")
+                        .focus(&self.first)
+                        .on_click(cx.listener(|this, _, window, cx| this.choose(window, cx)))
+                };
+                let column = page("Open your recovery file");
+                let column = match chosen {
+                None => column
+                    .child(near(says(format!(
                         "Signed in to {}. Choose your recovery file, or drop it on this window.",
                         provider_name(provider)
+                    ))))
+                    .children(error)
+                    .child(apart(choose("Choose recovery file…", cx).door().full()))
+                    .children(checking.then(|| near(says("Checking the file\u{2026}")))),
+                // The instructions have done their work: the file takes one
+                // row, so that what is left to fill in stays on screen.
+                Some(name) => column
+                    .child(apart(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .px_3()
+                            .h(theme::DOOR_CONTROL)
+                            .rounded(theme::RADIUS)
+                            .bg(color(theme::WELL))
+                            .child(ui::icon("check", color(theme::RING)))
+                            .child(
+                                ui::text(format!("Chosen: {name}"))
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate(),
+                            )
+                            .child(choose("Change", cx).link()),
                     ))
-                    .text_center(),
-                );
-                let column = match chosen {
-                    None => column
-                        .child(choose.primary())
-                        .children(checking.then(|| muted("Checking the file\u{2026}"))),
-                    Some(name) => column
-                        .child(choose)
-                        .child(ui::text(format!("Chosen: {name}")).truncate())
-                        .child(ui::text_field("This computer's name", &self.device_name))
-                        .child(self.password.clone())
-                        .child(
-                            ui::button("restore", if busy { "Looking…" } else { "Continue" })
-                                .primary()
-                                .full()
-                                .disabled(self.password.read(cx).is_empty(cx))
-                                .busy(busy)
-                                .on_click(
-                                    cx.listener(|this, _, window, cx| this.prepare(window, cx)),
-                                ),
-                        ),
-                };
-                column.child(
-                    actions()
-                        .justify_center()
-                        .child(another_account().disabled(busy)),
-                )
+                    .child(near(self.password.clone()))
+                    .children(error)
+                    .child(near(field("This computer's name", &self.device_name)))
+                    .child(near(
+                        ui::button("restore", if busy { "Looking…" } else { "Continue" })
+                            .door()
+                            .full()
+                            .disabled(self.password.read(cx).is_empty(cx))
+                            .busy(busy)
+                            .on_click(cx.listener(|this, _, window, cx| this.prepare(window, cx))),
+                    )),
+            };
+                column.child(near(hugging(another_account().disabled(busy))))
             } else {
-                page("Restore your vault", None)
-                    .child(ui::text(
+                page("Restore your vault")
+                    .child(near(ui::text(
                         "You need your recovery file and the Drive or Dropbox your vault synced \
                      with. First sign in to it.",
-                    ))
-                    .child(self.mailbox.clone())
-                    .child(muted(
+                    )))
+                    .child(apart(self.mailbox.clone()))
+                    .children(error)
+                    .child(apart(says(
                         "If you never connected one and no computer with Voult is left, the vault \
                      cannot be restored.",
-                    ))
+                    )))
             };
-        let content = content
-            .children(self.error.clone().map(ui::error_line))
-            .child(
-                actions().justify_center().child(
-                    ui::button("back", "Back")
-                        .link()
-                        .disabled(busy)
-                        .on_click(cx.listener(|this, _, _, cx| this.back(cx))),
-                ),
-            );
         div()
             .id("restore")
             .key_context("Dialog")
@@ -431,6 +445,6 @@ impl Render for RestoreView {
                 }
             }))
             .size_full()
-            .child(centred("restore-page", content))
+            .child(centred("restore-page", content.way_out(back), window))
     }
 }

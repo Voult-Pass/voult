@@ -1,6 +1,7 @@
-//! Devices and Settings. The shell creates both with `new(window, cx)` when the
-//! vault is unlocked and drops them on lock.
+//! Settings: one page per category, chosen in the sidebar. The shell creates the
+//! screens when the vault is unlocked and drops them on lock.
 
+mod categories;
 pub mod common;
 mod devices;
 pub mod export;
@@ -14,16 +15,18 @@ mod sections;
 
 use gpui::*;
 use gpui_component::input::{InputEvent, InputState};
-use gpui_component::scroll::ScrollableElement as _;
+use logger::Metadata;
 use voult_proto::Event;
 use voult_proto::app::{Browser, Reply, Request, Settings};
 
+pub use categories::{Categories, Section};
 pub use devices::{DevicesEvent, DevicesScreen};
 
-use self::common::{Closed, Follow, Opened, actions, muted, provider_name, section, warning};
+use self::common::{Closed, Follow, Opened, actions, page, page_title, provider_name};
 use self::mailbox::{Connected, MailboxConnect};
+use crate::LOG;
 use crate::daemon;
-use crate::theme::{self, color};
+use crate::startup::Choice;
 use crate::ui::{self, DialogFocus};
 
 /// The question before something is taken away.
@@ -36,10 +39,16 @@ struct Ask {
 }
 
 pub struct SettingsScreen {
+    section: Section,
     name: Entity<InputState>,
     /// What the field was filled with, to follow a rename made elsewhere.
     name_shown: String,
     settings: Option<Settings>,
+    opens_window: bool,
+    starts_at_login: bool,
+    /// The settings as they were when first read, which the sliders keep a
+    /// place for.
+    loaded: Option<Settings>,
     browsers: Option<Vec<Browser>>,
     /// "Never for this site".
     never: Vec<String>,
@@ -59,7 +68,7 @@ impl SettingsScreen {
             .and_then(|s| s.vault_name.clone())
             .unwrap_or_default();
         let name = ui::input_state(window, cx, "Vault name", &name_shown);
-        let mailbox = cx.new(MailboxConnect::new);
+        let mailbox = cx.new(|cx| MailboxConnect::new(cx).on_page());
         let subs = vec![
             cx.observe_in(&session, window, |this, _, window, cx| {
                 this.follow_name(window, cx);
@@ -83,9 +92,13 @@ impl SettingsScreen {
             cx.observe(&mailbox, |_, _, cx| cx.notify()),
         ];
         let mut this = Self {
+            section: Section::Locking,
             name,
             name_shown,
             settings: None,
+            opens_window: Choice::Window.is_on(),
+            starts_at_login: Choice::Login.is_on(),
+            loaded: None,
             browsers: None,
             never: Vec::new(),
             mailbox,
@@ -99,6 +112,16 @@ impl SettingsScreen {
         this.load_browsers(cx);
         this.load_never(cx);
         this
+    }
+
+    /// Which page is shown. Each starts at its top.
+    pub fn turn_to(&mut self, section: Section, cx: &mut Context<Self>) {
+        if self.section != section {
+            self.section = section;
+            self.error = None;
+            self.follow = Follow::default();
+            cx.notify();
+        }
     }
 
     /// Keeps the field in step with the vault, unless the user is typing in it.
@@ -120,7 +143,10 @@ impl SettingsScreen {
             let reply = reply.await;
             let _ = this.update(cx, |this, cx| {
                 match reply {
-                    Ok(Reply::Settings(settings)) => this.settings = Some(settings),
+                    Ok(Reply::Settings(settings)) => {
+                        this.loaded.get_or_insert(settings);
+                        this.settings = Some(settings);
+                    }
                     Ok(_) => {}
                     Err(e) => this.error = Some(e.message.into()),
                 }
@@ -207,12 +233,28 @@ impl SettingsScreen {
         cx.spawn(async move |this, cx| {
             if let Err(e) = reply.await {
                 let _ = this.update(cx, |this, cx| {
-                    ui::toast(cx, e.message);
+                    ui::toast(cx, format!("Not saved. {}", e.message));
+                    // The daemon's value goes back on the control.
                     this.load(cx);
                 });
             }
         })
         .detach();
+        cx.notify();
+    }
+
+    /// Kept on this computer, beside the vault: the daemon has no part in it.
+    fn choose(&mut self, choice: Choice, on: bool, cx: &mut Context<Self>) {
+        if let Err(error) = choice.set(on) {
+            LOG.error(
+                format_args!("cannot save {choice:?}: {error}"),
+                Metadata::new(),
+            );
+            ui::toast(cx, format!("Not saved. {error}"));
+        }
+        // What is really stored, also after a failure.
+        self.opens_window = Choice::Window.is_on();
+        self.starts_at_login = Choice::Login.is_on();
         cx.notify();
     }
 
@@ -301,132 +343,24 @@ impl SettingsScreen {
 
 impl Render for SettingsScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let session = daemon::session(cx);
-        let status = session.read(cx).status.as_ref();
-        let sync = status.map(|s| s.sync.clone());
-        let lost = status.is_some_and(|s| s.recovery_file_lost);
-        let typed = self.name.read(cx).value().trim().to_string();
-        let vault = section("Vault").child(
-            div()
-                .flex()
-                .items_end()
-                .gap_2()
-                .child(ui::text_field("Name", &self.name).flex_1())
-                .child(
-                    ui::button("rename", "Rename")
-                        .disabled(typed.is_empty() || typed == self.name_shown)
-                        .on_click(cx.listener(|this, _, _, cx| this.rename(cx))),
-                ),
-        );
-        let password =
-            section("Master password")
-                .child(muted(
-                    "Your other computers take the new one when they next sync.",
-                ))
-                .child(actions().child(
-                    ui::button("password", "Change master password…").on_click(cx.listener(
-                        |this, _, window, cx| this.open(window, cx, password::ChangePassword::new),
-                    )),
-                ));
-        let replace = ui::button(
-            "replace",
-            if lost {
-                "Make a new recovery file…"
-            } else {
-                "Replace recovery file…"
-            },
-        )
-        .on_click(cx.listener(|this, _, window, cx| {
-            this.open(window, cx, recovery::RecoveryDialog::replace)
-        }));
-        let recovery =
-            section("Recovery file")
-                .child(match lost {
-                    true => warning(ui::RECOVERY_LOST).into_any_element(),
-                    false => muted(
-                        "It opens your vault if you forget your password. Replace it if someone \
-                         else may have seen it.",
-                    )
-                    .into_any_element(),
-                })
-                .child(
-                    actions()
-                        .child(if lost { replace.primary() } else { replace })
-                        .child(ui::button("take-back", "Take back control…").on_click(
-                            cx.listener(|this, _, window, cx| {
-                                this.open(window, cx, recovery::RecoveryDialog::take_back)
-                            }),
-                        )),
-                );
-        let transfer = section("Import and export").child(
-            actions()
-                .child(ui::button("import", "Import…").on_click(cx.listener(
-                    |this, _, window, cx| this.open(window, cx, import::ImportDialog::new),
-                )))
-                .child(ui::button("export", "Export…").on_click(cx.listener(
-                    |this, _, window, cx| this.open(window, cx, export::ExportDialog::new),
-                ))),
-        );
+        let rows = self.rows(window, cx);
         let missing = self.settings.is_none() || self.browsers.is_none();
-        let top = div()
-            .flex()
-            .flex_col()
-            .child(ui::heading("Settings").pb_4())
-            .children(self.error.clone().map(ui::error_line))
-            .children((missing && self.error.is_some()).then(|| {
-                actions().py_2().child(
+        let mut parts = vec![page_title(self.section)];
+        parts.extend(
+            self.error
+                .clone()
+                .map(|e| div().pb_4().child(ui::error_line(e))),
+        );
+        if missing && self.error.is_some() {
+            parts.push(
+                actions().pb_4().child(
                     ui::button("reload", "Try again")
                         .on_click(cx.listener(|this, _, _, cx| this.reload(cx))),
-                )
-            }));
-        let mut parts = vec![top, vault];
-        parts.extend(
-            self.settings
-                .map(|s| self.locking(s, cx))
-                .into_iter()
-                .flatten(),
-        );
-        parts.extend(sync.map(|sync| self.syncing(&sync, cx)));
-        let here = section("This computer")
-            .child(muted(
-                "Delete the vault from this computer, for example before giving it away.",
-            ))
-            .child(
-                actions().child(
-                    ui::button("remove-vault", "Remove from this computer\u{2026}")
-                        .danger()
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.open(window, cx, remove::RemoveHere::new)
-                        })),
                 ),
             );
-        parts.extend([password, recovery, self.browser_list(cx)]);
-        parts.extend(self.never_list(cx));
-        parts.extend([transfer, here]);
-        let parts = self.follow.parts(parts, window, cx);
-        div()
-            .size_full()
-            .bg(color(theme::GROUND))
-            .child(
-                div()
-                    .size_full()
-                    .child(
-                        div()
-                            .id("settings")
-                            .flex()
-                            .flex_col()
-                            .size_full()
-                            .p_6()
-                            .overflow_y_scroll()
-                            .track_scroll(&self.follow.scroll)
-                            .children(
-                                parts
-                                    .into_iter()
-                                    .map(|p| p.flex_none().max_w(theme::at(512.))),
-                            ),
-                    )
-                    .vertical_scrollbar(&self.follow.scroll),
-            )
+        }
+        parts.extend(rows);
+        page("settings", parts, &mut self.follow, window, cx)
             .children(self.question(cx))
             .children(self.dialog.as_ref().map(Opened::view))
     }

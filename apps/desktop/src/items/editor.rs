@@ -12,9 +12,10 @@ use voult_core::{FolderId, ItemId};
 use voult_proto::app::{Input, ItemRow, Reply, Request};
 use voult_proto::{Code, Text};
 
-use super::common::{self, Follow, act};
+use super::common::{self, act};
 use super::generator::{Generator, GeneratorEvent};
 use crate::daemon;
+use crate::settings::common::Follow;
 use crate::shell;
 use crate::ui::{self, SecretEvent, SecretField};
 
@@ -67,7 +68,13 @@ pub struct Editor {
     sso_part: FocusHandle,
     folder: Option<FolderId>,
     saving: bool,
+    /// Why the last save failed; shown above the Save button.
     error: Option<SharedString>,
+    /// Save was pressed on an item with no name; said under the name.
+    name_missing: bool,
+    notes_error: Option<SharedString>,
+    /// The generator's panel has just opened and should be brought into view.
+    reveal_panel: bool,
     follow: Follow,
     _subs: Vec<Subscription>,
 }
@@ -134,14 +141,21 @@ impl Editor {
                 }
                 SecretEvent::Submit => this.save(cx),
             }),
-            cx.subscribe(&generator, |this, _, event, cx| {
-                let GeneratorEvent::Made(made) = event;
-                this.password.update(cx, |field, cx| {
-                    field.set(made.expose(), cx);
-                    field.reveal(true, cx);
-                });
-                this.changed(cx);
-                this.rate(cx);
+            // Its choices and its strength line are drawn as parts of this form.
+            cx.observe(&generator, |_, _, cx| cx.notify()),
+            cx.subscribe(&generator, |this, _, event, cx| match event {
+                GeneratorEvent::Opened => {
+                    this.reveal_panel = true;
+                    cx.notify();
+                }
+                GeneratorEvent::Made(made) => {
+                    this.password.update(cx, |field, cx| {
+                        field.set(made.expose(), cx);
+                        field.reveal(true, cx);
+                    });
+                    this.changed(cx);
+                    this.rate(cx);
+                }
             }),
         ];
         let mut this = Self {
@@ -167,6 +181,9 @@ impl Editor {
             folder: before.folder,
             saving: false,
             error: None,
+            name_missing: false,
+            notes_error: None,
+            reveal_panel: false,
             follow: Follow::default(),
             before,
             _subs: subs,
@@ -217,7 +234,7 @@ impl Editor {
                     Err(error) if error.code == Code::Locked => {}
                     Err(error) => {
                         let why = format!("The notes did not load: {}", error.message);
-                        this.error = Some(why.into());
+                        this.notes_error = Some(why.into());
                         this.notes_failed = true;
                     }
                 }
@@ -362,6 +379,7 @@ impl Editor {
         let dirty = self.dirty(cx);
         shell::set_unsaved(cx, dirty);
         self.error = None;
+        self.name_missing = false;
         cx.notify();
     }
 
@@ -380,7 +398,9 @@ impl Editor {
         }
         let mut fields = self.changes(cx);
         if self.title.read(cx).value().trim().is_empty() {
-            self.error = Some("Give it a name first.".into());
+            self.name_missing = true;
+            // The message is at the top, which may be scrolled away.
+            self.follow.scroll.scroll_to_item(0);
             return cx.notify();
         }
         if self.item.is_none() {

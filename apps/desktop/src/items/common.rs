@@ -2,7 +2,8 @@
 
 use chrono::TimeZone as _;
 use gpui::*;
-use gpui_component::button::Button as Trigger;
+use gpui_component::Side;
+use gpui_component::button::{Button as Trigger, ButtonCustomVariant, ButtonVariants as _};
 use gpui_component::input::InputState;
 use voult_core::FolderId;
 use voult_proto::app::{Reply, Request};
@@ -53,7 +54,9 @@ pub fn folder_name(cx: &App, folder: Option<FolderId>) -> String {
     found.map_or_else(|| "Unfiled".into(), |f| f.name.clone())
 }
 
-/// A button that opens a menu of choices.
+/// A button that opens a menu of choices, looking like our other controls. It
+/// takes the width its parent gives it. The choice whose words the button shows
+/// is ticked in the menu.
 pub fn choose<T: Clone + 'static>(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -61,23 +64,92 @@ pub fn choose<T: Clone + 'static>(
     choices: Vec<(T, String)>,
     pick: impl Fn(T, &mut Window, &mut App) + Clone + 'static,
 ) -> impl IntoElement {
-    Trigger::new(id)
-        .label(ui::shown(label))
-        .accessibility_label(ui::shown(name))
-        .outline()
-        .dropdown_caret(true)
-        .h(theme::CONTROL)
-        .max_w_full()
-        .dropdown_menu(move |mut menu, _, _| {
-            for (value, label) in choices.clone() {
-                let pick = pick.clone();
-                menu = menu.item(
-                    PopupMenuItem::new(ui::shown(label))
+    Choose {
+        id: id.into(),
+        label: ui::shown(label),
+        name: ui::shown(name),
+        choices,
+        pick,
+    }
+}
+
+/// An element of its own, as the button's colours need the `App`.
+#[derive(IntoElement)]
+struct Choose<T: Clone + 'static, F: Fn(T, &mut Window, &mut App) + Clone + 'static> {
+    id: ElementId,
+    label: SharedString,
+    name: SharedString,
+    choices: Vec<(T, String)>,
+    pick: F,
+}
+
+impl<T: Clone + 'static, F: Fn(T, &mut Window, &mut App) + Clone + 'static> RenderOnce
+    for Choose<T, F>
+{
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Self {
+            id,
+            label,
+            name,
+            choices,
+            pick,
+        } = self;
+        // Two folders may share a name: then nothing says which one is meant.
+        let one = choices
+            .iter()
+            .filter(|(_, c)| ui::shown(c.clone()) == label);
+        let current = (one.count() == 1).then(|| label.clone());
+        // The colours of `ui::button`; the theme's own are fainter on a sheet.
+        let colours = ButtonCustomVariant::new(cx)
+            .hover(color(theme::CONTROL_HOVER))
+            .active(color(theme::CONTROL_DOWN));
+        Trigger::new(id)
+            .custom(colours)
+            .bg(color(theme::CONTROL))
+            .accessibility_label(name)
+            .dropdown_caret(true)
+            .h(theme::CONTROL_HEIGHT)
+            .max_w_full()
+            .px_3()
+            .rounded(theme::RADIUS)
+            .focus_visible(ui::focus_ring)
+            // As a child, not `.label()`, which would fix the text size at 14 px.
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(theme::BODY)
+                    .child(label),
+            )
+            .dropdown_menu(move |mut menu, _, _| {
+                for (value, label) in choices.clone() {
+                    let pick = pick.clone();
+                    let label = ui::shown(label);
+                    let words = label.clone();
+                    menu = menu.item(
+                        PopupMenuItem::element(move |_, _| {
+                            div()
+                                .flex()
+                                .flex_1()
+                                .items_center()
+                                .min_w(theme::at(180.))
+                                .max_w(theme::at(320.))
+                                .h(theme::at(32.))
+                                .text_size(theme::BODY)
+                                .child(div().min_w_0().truncate().child(words.clone()))
+                        })
+                        .accessibility_label(label.clone())
+                        .checked(current.as_ref() == Some(&label))
                         .on_click(move |_, window, cx| pick(value.clone(), window, cx)),
-                );
-            }
-            menu.max_h(px(320.)).scrollable(true)
-        })
+                    );
+                }
+                // Ticks on the right, so that the words of every row start together.
+                menu.check_side(Side::Right)
+                    .max_h(px(320.))
+                    .scrollable(true)
+            })
+    }
 }
 
 /// Every folder, and "Unfiled", for [`choose`].
@@ -87,6 +159,12 @@ pub fn folder_choices(cx: &App) -> Vec<(Option<FolderId>, String)> {
     std::iter::once((None, "Unfiled".into()))
         .chain(folders)
         .collect()
+}
+
+/// For what is not a secret: the daemon is not asked to clear it.
+pub fn copy_plain(cx: &mut App, text: String) {
+    cx.write_to_clipboard(ClipboardItem::new_string(text));
+    ui::toast(cx, "Copied.");
 }
 
 /// A text field holding `value`, with the caret at its end.
@@ -109,93 +187,5 @@ pub fn caption(label: impl Into<SharedString>) -> impl IntoElement {
         .text_color(color(theme::MUTED))
 }
 
-/// A secret on screen: spaced in fours for reading aloud, with a visible mark
-/// for real spaces. Plain GPUI text, so it is not in the accessibility tree.
-pub fn shown_secret(secret: &str) -> Div {
-    let chars: Vec<char> = secret
-        .chars()
-        .map(|c| if c == ' ' { '\u{2423}' } else { c })
-        .collect();
-    div()
-        .flex()
-        .flex_wrap()
-        .gap_x_2()
-        .min_w_0()
-        .map_figures()
-        .children(
-            chars
-                .chunks(4)
-                .map(|four| div().child(four.iter().collect::<String>())),
-        )
-}
-
-trait Figures: Styled + Sized {
-    fn map_figures(mut self) -> Self {
-        self.text_style().font_features =
-            Some(FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)])));
-        self
-    }
-}
-impl Figures for Div {}
-
-/// The widest the details and the editor get.
+/// The widest the editor's column gets.
 pub const COLUMN: Rems = theme::at(600.);
-
-/// Keeps the part of a scrolling column that has keyboard focus in view; GPUI
-/// does not do that by itself. Wrap every direct child in [`Follow::part`].
-#[derive(Default)]
-pub struct Follow {
-    scroll: ScrollHandle,
-    parts: Vec<FocusHandle>,
-    focused: Option<usize>,
-}
-
-impl Follow {
-    pub fn column(
-        &mut self,
-        id: &'static str,
-        children: Vec<AnyElement>,
-        window: &Window,
-        cx: &mut App,
-    ) -> Stateful<Div> {
-        while self.parts.len() < children.len() {
-            self.parts.push(cx.focus_handle());
-        }
-        let parts = &self.parts[..children.len()];
-        let focused = parts.iter().position(|p| p.contains_focused(window, cx));
-        if focused != self.focused {
-            self.focused = focused;
-            if let Some(ix) = focused {
-                self.scroll.scroll_to_item(ix);
-            }
-        }
-        let wrapped = children
-            .into_iter()
-            .zip(parts)
-            .enumerate()
-            .map(|(i, (child, focus))| {
-                div()
-                    .id((id, i))
-                    .flex_none()
-                    .w_full()
-                    // A wide window must not push the buttons far from
-                    // what they act on.
-                    .max_w(COLUMN)
-                    .track_focus(focus)
-                    // Room for focus rings, which scrolling would clip.
-                    .px_6()
-                    .py_2()
-                    .child(child)
-            });
-        div()
-            .id(id)
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .py_2()
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll)
-            .children(wrapped)
-    }
-}

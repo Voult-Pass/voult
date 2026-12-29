@@ -1,12 +1,14 @@
 //! Pieces shared by Settings, Devices and first run: a dialog with a view of its
-//! own, a checkbox and a choice chip, and the password pair.
+//! own, the page and its rows, and the password pair.
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
+use gpui_component::scroll::ScrollableElement as _;
 use voult_proto::Text;
 use voult_proto::app::{MIN_PASSWORD, Provider, Reply, Request};
 
 use crate::daemon;
+use crate::settings::Section;
 use crate::theme::{self, color};
 use crate::ui::{self, SecretEvent, SecretField};
 
@@ -73,17 +75,148 @@ pub fn warning(text: impl Into<SharedString>) -> Div {
         .child(ui::text(text).flex_1().min_w_0())
 }
 
-/// The title of a part of a screen, with a hairline above it.
+/// The top of a page of Settings.
+pub fn page_title(section: Section) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .pb_6()
+        .child(ui::heading(section.title()))
+        .child(muted(section.about()))
+}
+
+/// A page of Settings: it scrolls, follows the keyboard, and is as wide as its
+/// rows can use.
+pub fn page(
+    id: &'static str,
+    parts: Vec<Div>,
+    follow: &mut Follow,
+    window: &Window,
+    cx: &App,
+) -> Div {
+    let tight = theme::tight(window);
+    let parts = follow.parts(parts, window, cx);
+    div().size_full().child(
+        div()
+            .size_full()
+            .child(
+                div()
+                    .id(id)
+                    .flex()
+                    .flex_col()
+                    .size_full()
+                    .map(|d| match tight {
+                        true => d.p(theme::at(20.)),
+                        false => d.px(theme::at(40.)).py(theme::at(32.)),
+                    })
+                    .overflow_y_scroll()
+                    .track_scroll(&follow.scroll)
+                    .children(
+                        parts
+                            .into_iter()
+                            .map(|p| p.flex_none().w_full().max_w(theme::at(880.))),
+                    ),
+            )
+            .vertical_scrollbar(&follow.scroll),
+    )
+}
+
+/// One setting: its name and what it does on the left, its control on the
+/// right. In a small window the control goes below. Rows are told apart by the
+/// line above each.
+#[track_caller]
+pub fn row(
+    title: impl Into<SharedString>,
+    about: impl Into<SharedString>,
+    control: impl IntoElement,
+    window: &Window,
+) -> Div {
+    let about = about.into();
+    let about = (!about.is_empty()).then(|| muted(about).into_any_element());
+    row_with(title, about, control, window)
+}
+
+/// [`row`] with something else than a muted sentence under the name.
+#[track_caller]
+pub fn row_with(
+    title: impl Into<SharedString>,
+    about: Option<AnyElement>,
+    control: impl IntoElement,
+    window: &Window,
+) -> Div {
+    let tight = theme::tight(window);
+    ruled()
+        .flex()
+        .map(|d| match tight {
+            true => d.flex_col().gap_3(),
+            false => d.items_center().gap(theme::at(40.)),
+        })
+        .py(theme::at(20.))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(theme::at(2.))
+                .when(!tight, |d| d.flex_1().min_w_0())
+                .child(ui::text(title).font_weight(FontWeight::MEDIUM))
+                // Short lines read better than ones that run to the control.
+                .children(about.map(|about| div().max_w(theme::at(520.)).child(about))),
+        )
+        .child(div().flex_none().max_w_full().child(control))
+}
+
+/// The line above a row.
+pub fn ruled() -> Div {
+    div().border_t_1().border_color(color(theme::HAIRLINE))
+}
+
+/// The plate the picture of a computer, a browser or a provider stands on.
+pub fn plate(icon: &str) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(theme::at(36.))
+        .rounded(theme::RADIUS)
+        .bg(color(theme::CONTROL))
+        .child(ui::icon(icon, color(theme::TEXT)))
+}
+
+/// One thing in a list: its picture, its name with a line under it, and what
+/// can be done with it at the right edge. Where there is no room beside the
+/// name, the buttons go below, still at the right.
+pub fn entry(icon: &str, name: impl IntoElement, detail: impl IntoElement, buttons: Div) -> Div {
+    ruled()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_3()
+        .py(theme::at(14.))
+        .child(plate(icon))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w(theme::at(150.))
+                .child(name)
+                .child(detail),
+        )
+        .child(buttons.flex_none().ml_auto())
+}
+
+/// The title of a group of rows further down a page.
 #[track_caller]
 pub fn section(title: &'static str) -> Div {
     div()
         .flex()
         .flex_col()
         .flex_none()
-        .gap_3()
-        .py_4()
-        .border_t_1()
-        .border_color(color(theme::HAIRLINE))
+        .gap_1()
+        .pt_6()
+        .pb_3()
         .child(
             ui::text(title)
                 .text_size(theme::SECTION)
@@ -94,98 +227,6 @@ pub fn section(title: &'static str) -> Div {
 /// A row of buttons that wraps.
 pub fn actions() -> Div {
     div().flex().flex_wrap().items_center().gap_2()
-}
-
-pub fn checkbox(
-    id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
-    checked: bool,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    let label = ui::shown(label);
-    div()
-        .id(id)
-        .role(Role::CheckBox)
-        .aria_label(label.clone())
-        .aria_toggled(if checked {
-            Toggled::True
-        } else {
-            Toggled::False
-        })
-        .tab_index(0)
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap_2()
-        .min_h(theme::CONTROL)
-        .px_1()
-        .rounded(theme::RADIUS)
-        .cursor_pointer()
-        .hover(|s| s.bg(color(theme::HOVER)))
-        .focus_visible(ui::focus_ring)
-        .on_click(on_click)
-        .child(
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .size(theme::at(20.))
-                .rounded_sm()
-                .border_1()
-                .border_color(color(if checked {
-                    theme::ACCENT_TEXT
-                } else {
-                    theme::MUTED
-                }))
-                .when(checked, |d| {
-                    d.bg(color(theme::ACCENT))
-                        .child(ui::icon("check", color(theme::TEXT)))
-                }),
-        )
-        .child(div().flex_1().min_w_0().child(label))
-}
-
-/// One of a few values side by side.
-pub fn choice(
-    id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
-    name: impl Into<SharedString>,
-    selected: bool,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    div()
-        .id(id)
-        .role(Role::RadioButton)
-        .aria_label(ui::shown(name))
-        .aria_toggled(if selected {
-            Toggled::True
-        } else {
-            Toggled::False
-        })
-        .tab_index(0)
-        .flex()
-        .flex_none()
-        .items_center()
-        .h(theme::CONTROL)
-        .px_3()
-        .rounded(theme::RADIUS)
-        .border_1()
-        .border_color(color(if selected {
-            theme::ACCENT_TEXT
-        } else {
-            theme::BORDER
-        }))
-        .bg(color(if selected {
-            theme::ACCENT
-        } else {
-            theme::SURFACE
-        }))
-        .cursor_pointer()
-        .when(!selected, |d| d.hover(|s| s.bg(color(theme::HOVER))))
-        .focus_visible(ui::focus_ring)
-        .on_click(on_click)
-        .child(ui::shown(label))
 }
 
 pub fn provider_name(provider: Provider) -> &'static str {
@@ -245,6 +286,10 @@ pub struct PasswordPair {
     asked: u64,
     /// Words the estimate should treat as easy to guess.
     pub context: Vec<String>,
+    /// The names of the two fields, to make them again at another height.
+    labels: [&'static str; 2],
+    /// At the door, where empty bars have to be lighter.
+    door: bool,
     _subs: [Subscription; 2],
 }
 
@@ -268,6 +313,7 @@ impl PasswordPair {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let labels = [first, again];
         let first = cx.new(|cx| SecretField::new(first, cx));
         let again = cx.new(|cx| SecretField::new(again, cx));
         let subs = [
@@ -289,8 +335,21 @@ impl PasswordPair {
             score: None,
             asked: 0,
             context: Vec::new(),
+            labels,
+            door: false,
             _subs: subs,
         }
+    }
+
+    /// Fields as high as the other controls at the door. Call it straight
+    /// after `new`, before either field is focused or filled: they are made
+    /// afresh, and the subscriptions, which are on the entities, stay.
+    pub fn tall(mut self, cx: &mut Context<Self>) -> Self {
+        for (field, label) in [&self.first, &self.again].into_iter().zip(self.labels) {
+            field.update(cx, |f, cx| *f = SecretField::new(label, cx).tall());
+        }
+        self.door = true;
+        self
     }
 
     pub fn is_empty(&self, cx: &App) -> bool {
@@ -356,12 +415,16 @@ impl PasswordPair {
 impl Render for PasswordPair {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let chars = self.first.read(cx).chars();
+        let (quiet, empty) = match self.door {
+            true => (theme::MUTED, color(theme::TEXT_OFF).opacity(0.6)),
+            false => (theme::MUTED, color(theme::HAIRLINE)),
+        };
         let (filled, words, tone) = match self.score {
-            None => (0, "A few unrelated words make a strong one.", theme::MUTED),
+            None => (0, "A few unrelated words make a strong one.", quiet),
             Some(0 | 1) => (1, "Too easy to guess", theme::DANGER),
             Some(2) => (2, "Could be stronger", theme::WARN),
-            Some(3) => (3, "Good", theme::ACCENT_TEXT),
-            Some(_) => (4, "Strong", theme::ACCENT_TEXT),
+            Some(3) => (3, "Good", theme::RING),
+            Some(_) => (4, "Strong", theme::RING),
         };
         // Said before anything about its strength.
         let (filled, words, tone) = match chars {
@@ -373,7 +436,10 @@ impl Render for PasswordPair {
                 .flex_1()
                 .h(theme::at(4.))
                 .rounded_sm()
-                .bg(color(if i < filled { tone } else { theme::HAIRLINE }))
+                .bg(match i < filled {
+                    true => color(tone),
+                    false => empty,
+                })
         });
         div()
             .flex()

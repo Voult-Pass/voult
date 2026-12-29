@@ -1,5 +1,6 @@
 //! What deletes, restores or joins items, and the questions asked first.
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::*;
 use voult_core::ItemId;
 use voult_proto::app::Request;
@@ -7,6 +8,7 @@ use voult_proto::app::Request;
 use super::common::act;
 use super::{Ask, ItemsScreen, Then};
 use crate::daemon;
+use crate::theme::{self, color};
 use crate::ui;
 
 impl ItemsScreen {
@@ -142,9 +144,23 @@ impl ItemsScreen {
         };
         let (keep, act) = (answer(false), answer(true));
         let confirm = ui::button("ask-yes", yes).on_click(move |_, window, cx| act(window, cx));
+        // The last line is what happens; anything before it names the items.
+        let (consequence, names) = body.split_last()?;
+        let names = (!names.is_empty()).then(|| {
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .text_color(color(theme::MUTED))
+                .children(names.iter().cloned().map(|n| ui::text(n).truncate()))
+        });
         let dialog = ui::dialog(focus, title)
-            .children(body.into_iter().map(ui::text))
-            .action(ui::button("ask-no", no).on_click(move |_, window, cx| keep(window, cx)))
+            .when_some(names, |d, names| d.child(names))
+            .child(ui::text(consequence.clone()))
+            .action(Safe {
+                label: no,
+                answer: Box::new(keep),
+            })
             .action(if danger {
                 confirm.danger()
             } else {
@@ -152,6 +168,33 @@ impl ItemsScreen {
             })
             .on_dismiss(answer(false));
         Some(dialog)
+    }
+}
+
+type Answer = Box<dyn Fn(&mut Window, &mut App)>;
+
+/// The answer that changes nothing. It takes the keyboard when the question
+/// appears, so that a stray Enter cannot delete anything.
+#[derive(IntoElement)]
+struct Safe {
+    label: &'static str,
+    answer: Answer,
+}
+
+impl RenderOnce for Safe {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        // Made with the dialog and dropped with it: focuses once.
+        let focus = window.use_keyed_state("ask-safe", cx, |window, cx| {
+            let focus = cx.focus_handle();
+            let handle = focus.clone();
+            // After this frame, in which the button is first drawn.
+            window.defer(cx, move |window, cx| handle.focus(window, cx));
+            focus
+        });
+        let answer = self.answer;
+        ui::button("ask-no", self.label)
+            .focus(&focus.read(cx).clone())
+            .on_click(move |_, window, cx| answer(window, cx))
     }
 }
 

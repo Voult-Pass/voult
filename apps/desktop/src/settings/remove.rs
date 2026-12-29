@@ -5,7 +5,7 @@
 use gpui::*;
 use voult_proto::app::{Request, SyncState, VaultState};
 
-use super::common::{Closed, checkbox, muted, warning};
+use super::common::{Closed, muted, warning};
 use crate::daemon;
 use crate::ui::{self, DialogFocus};
 
@@ -111,7 +111,7 @@ impl Render for RemoveHere {
             })
             .child(lost)
             .child(kept)
-            .child(checkbox(
+            .child(ui::checkbox(
                 "sure",
                 "I understand this cannot be undone",
                 self.sure,

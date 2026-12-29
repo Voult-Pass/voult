@@ -18,7 +18,10 @@ start_for() {
     user_systemctl daemon-reload || return 1
     # Forget earlier failures, or the start limit could refuse this start.
     user_systemctl reset-failed voultd.service || true
-    user_systemctl start voultd.service
+    user_systemctl start voultd.service || return 1
+    # Starting also succeeds, without a daemon, if the user turned off starting
+    # at login.
+    user_systemctl is-active voultd.service
 }
 
 # Only an upgrade has anything to restart. A first install starts nothing: the

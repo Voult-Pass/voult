@@ -1,6 +1,7 @@
-//! A centred column that scrolls when the window is too low for it, and follows
-//! the keyboard: GPUI does not scroll to what gets focus by itself. Each child
-//! is one step of that scrolling.
+//! The column of words and controls at the door: on the dark left of a wide
+//! window, in the middle of a small one. It scrolls when the window is too low
+//! for it, and follows the keyboard: GPUI does not scroll to what gets focus by
+//! itself. Each child is one step of that scrolling.
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
@@ -12,6 +13,7 @@ use crate::settings::common::Follow;
 pub struct Column {
     id: ElementId,
     width: Rems,
+    from_top: f32,
     parts: Vec<AnyElement>,
 }
 
@@ -20,7 +22,16 @@ pub fn column(id: impl Into<ElementId>, width: Rems) -> Column {
     Column {
         id: id.into(),
         width,
+        from_top: 0.2,
         parts: Vec::new(),
+    }
+}
+
+impl Column {
+    /// Where it begins in a window with room, in parts of the height.
+    pub fn starting_at(mut self, part: f32) -> Self {
+        self.from_top = part;
+        self
     }
 }
 
@@ -50,11 +61,21 @@ impl RenderOnce for Column {
         let (parts, scroll) = follow.update(cx, |follow, cx| {
             (follow.parts(parts, window, cx), follow.scroll.clone())
         });
-        // Auto margins centre it while it fits, and never cut off the top.
+        // In a small window auto margins centre it while it fits, and never cut
+        // off the top. In a wide one it begins at one height on every page, so
+        // that a line of error or the next step does not move the title.
+        let viewport = window.viewport_size();
+        let from_top = match viewport.height < window.rem_size() * 38. {
+            true => None,
+            false => Some(viewport.height * self.from_top),
+        };
         let count = parts.len();
         let parts = parts.into_iter().enumerate().map(|(i, part)| {
-            part.when(i == 0, |p| p.mt_auto())
-                .when(i + 1 == count, |p| p.mb_auto())
+            part.when(i == 0, |p| match from_top {
+                Some(top) => p.mt(top),
+                None => p.mt_auto(),
+            })
+            .when(i + 1 == count, |p| p.mb_auto())
         });
         div()
             .size_full()
@@ -63,10 +84,10 @@ impl RenderOnce for Column {
                     .id("column")
                     .flex()
                     .flex_col()
-                    .items_center()
-                    .gap_3()
+                    .gap_4()
                     .size_full()
                     .p_6()
+                    .items_center()
                     .overflow_y_scroll()
                     .track_scroll(&scroll)
                     .children(parts),

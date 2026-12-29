@@ -6,6 +6,8 @@ use voult_proto::app::VaultState;
 
 use crate::daemon::{self, Link};
 use crate::prompts::{Answered, Prompt, PromptView};
+use crate::scene::{self, Art};
+use crate::theme::{self, color};
 use crate::ui::{self, keys::Back};
 use crate::unlock::UnlockForm;
 
@@ -19,6 +21,8 @@ pub struct SmallWindow {
     /// Answer a prompt, unlocking first if need be. Otherwise only unlock.
     prompt: bool,
     content: Content,
+    /// Beside the form, in the window that only unlocks.
+    art: Option<Entity<Art>>,
     answered: bool,
     _subs: Vec<Subscription>,
 }
@@ -32,6 +36,7 @@ impl SmallWindow {
         let mut this = Self {
             prompt,
             content: Content::Waiting,
+            art: (!prompt).then(|| cx.new(|cx| Art::new(window, cx))),
             answered: false,
             _subs: vec![sub],
         };
@@ -105,10 +110,25 @@ impl Render for SmallWindow {
             Content::Unlock(form) => Some(form.clone().into_any_element()),
             Content::Prompt(prompt) => Some(prompt.clone().into_any_element()),
         };
-        frame
+        let frame = frame
             .key_context("Dialog")
-            .on_action(|_: &Back, window, cx| finish(false, window, cx))
-            .child(ui::title_bar().close_only().child(div().flex_1()))
-            .child(div().flex().flex_col().flex_1().min_h_0().children(body))
+            .on_action(|_: &Back, window, cx| finish(false, window, cx));
+        let bar = ui::title_bar().close_only();
+        // Unlocking is the door. A question is asked in a plain room.
+        if !matches!(self.content, Content::Prompt(_)) {
+            let form = div().flex().flex_col().flex_1().min_h_0().children(body);
+            return frame.child(scene::door(self.art.as_ref(), bar, form, window));
+        }
+        let room = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .mx(theme::GAP)
+            .mb(theme::GAP)
+            .rounded(theme::PANE_RADIUS)
+            .bg(color(theme::PANE))
+            .children(body);
+        frame.child(bar.child(div().flex_1())).child(room)
     }
 }

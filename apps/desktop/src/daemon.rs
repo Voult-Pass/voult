@@ -10,6 +10,7 @@
 
 use std::collections::HashMap;
 use std::io;
+use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt as _;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
@@ -531,6 +532,24 @@ fn connection(to_app: async_mpsc::UnboundedSender<Incoming>, start: &AtomicBool)
         }
         std::thread::sleep(pause);
         pause = (pause * 2).min(Duration::from_secs(1));
+    }
+}
+
+/// Connects before there is an app, starting the daemon if there is none.
+pub fn reach() -> Option<UnixStream> {
+    let since = Instant::now();
+    let mut started: Option<Arc<AtomicBool>> = None;
+    loop {
+        match client::connect(Role::App) {
+            Ok(stream) => return Some(stream),
+            Err(_) if since.elapsed() >= START_TIMEOUT => return None,
+            // Again if it gave up: the one before it may still be quitting.
+            Err(_) if started.as_ref().is_none_or(|x| x.load(Ordering::SeqCst)) => {
+                started = Some(start_daemon());
+            }
+            Err(_) => {}
+        }
+        std::thread::sleep(Duration::from_millis(100));
     }
 }
 

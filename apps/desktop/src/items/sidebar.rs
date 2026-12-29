@@ -1,12 +1,15 @@
-//! Folders and the other places. Folders are made, renamed and removed here.
+//! Folders and the other places, with the sync line at the foot. Folders are made, renamed and removed here.
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
 use gpui_component::input::{InputEvent, InputState};
+use gpui_component::scroll::ScrollableElement as _;
+use gpui_component::tooltip::Tooltip;
 use voult_core::FolderId;
-use voult_proto::app::{Reply, Request};
+use voult_proto::app::{FolderRow, Provider, Reply, Request, SyncState, SyncStatus};
 
 use crate::daemon::{self, Listing};
+use crate::settings::Section;
 use crate::settings::common::Follow;
 use crate::shell::{Nav, Place};
 use crate::theme::{self, color};
@@ -288,43 +291,122 @@ impl Sidebar {
     }
 }
 
+/// From one row's top to the next one's: the same everywhere.
+const BETWEEN: Rems = theme::at(4.);
+
+impl Sidebar {
+    /// A folder's row. The open one carries its menu inside it.
+    fn folder(&self, i: usize, folder: &FolderRow, window: &Window, cx: &mut Context<Self>) -> Div {
+        let id = folder.id;
+        let open = self.nav.read(cx).place == Place::Folder(id);
+        let name = ui::shown(folder.name.clone());
+        // Longer than what fits beside its count.
+        let cut = name.chars().count() > if theme::tight(window) { 10 } else { 18 };
+        let row = self
+            .entry(
+                ("folder", i),
+                "folder",
+                name.clone(),
+                Some(folder.count as usize),
+                Place::Folder(id),
+                cx,
+            )
+            .when(open, |d| d.pr(theme::at(40.)))
+            .when(cut, |d| {
+                d.tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
+            });
+        let menu = open.then(|| {
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .right(theme::at(6.))
+                .flex()
+                .items_center()
+                // A press on the menu is not one on the row under it.
+                .occlude()
+                .child(self.folder_menu(id, folder.name.clone(), cx))
+        });
+        div()
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .child(row)
+            .children(menu)
+    }
+
+    /// How the backup stands, in line with the rows around it. It leads to the
+    /// sync settings.
+    fn sync_line(&self, sync: &SyncStatus) -> impl IntoElement + use<> {
+        let provider = match sync.mailbox {
+            Some(Provider::Drive) => "Drive",
+            Some(Provider::Dropbox) => "Dropbox",
+            _ => "the backup folder",
+        };
+        let (text, warn): (SharedString, bool) = match sync.state {
+            SyncState::NotBackedUp => ("Not backed up".into(), false),
+            SyncState::Synced => match sync.last_ms {
+                Some(ms) => (format!("Synced {}", ui::ago(ms)).into(), false),
+                None => ("Synced".into(), false),
+            },
+            SyncState::Syncing => ("Syncing…".into(), false),
+            SyncState::Waiting => (format!("Waiting for {provider}").into(), false),
+            SyncState::SignInNeeded => (format!("Sign in to {provider} again").into(), true),
+        };
+        let nav = self.nav.clone();
+        let tone = color(if warn { theme::WARN } else { theme::MUTED });
+        let full = text.clone();
+        div()
+            .id("sync-line")
+            .role(Role::Button)
+            .aria_label(text.clone())
+            .tab_index(0)
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(theme::at(10.))
+            .h(theme::CONTROL_HEIGHT)
+            .px(theme::at(10.))
+            .rounded(theme::RADIUS)
+            .text_size(theme::SMALL)
+            .text_color(tone)
+            .cursor_pointer()
+            .hover(|s| s.bg(color(theme::PANE)).text_color(color(theme::TEXT)))
+            .focus_visible(ui::focus_ring)
+            // The longer ones are cut off in a narrow sidebar.
+            .when(text.chars().count() > 16, |d| {
+                d.tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
+            })
+            .on_click(move |_, _, cx| {
+                nav.update(cx, |nav, cx| nav.go(Place::Settings(Section::Sync), cx))
+            })
+            .child(ui::icon(
+                if warn { "triangle-alert" } else { "cloud" },
+                tone,
+            ))
+            .child(div().flex_1().min_w_0().truncate().child(text))
+    }
+}
+
 impl Render for Sidebar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let session = daemon::session(cx);
         let session = session.read(cx);
         let ready = session.listing == Listing::Ready;
         let list = session.list.clone();
+        let sync = session.status.as_ref().map(|s| s.sync.clone());
         let unfiled = list.items.iter().filter(|i| i.folder.is_none()).count();
-        let place = self.nav.read(cx).place;
         let mut folders: Vec<Div> = list
             .folders
             .iter()
             .enumerate()
-            .map(|(i, f)| {
-                let row = self.entry(
-                    ("folder", i),
-                    "folder",
-                    f.name.clone(),
-                    Some(f.count as usize),
-                    Place::Folder(f.id),
-                    cx,
-                );
-                let open = place == Place::Folder(f.id);
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap_1()
-                    .child(row.flex_1().min_w_0())
-                    .when(open, |d| {
-                        d.child(self.folder_menu(f.id, f.name.clone(), cx))
-                    })
-            })
+            .map(|(i, folder)| self.folder(i, folder, window, cx))
             .collect();
         if unfiled > 0 && !list.folders.is_empty() {
             let row = self.entry(
                 "unfiled",
-                "folder",
+                "unfiled",
                 "Unfiled",
                 Some(unfiled),
                 Place::Unfiled,
@@ -333,31 +415,23 @@ impl Render for Sidebar {
             folders.push(div().flex().flex_col().flex_none().child(row));
         }
         if ready {
-            let new = ui::button("new-folder", "New folder")
-                .ghost()
-                .icon("plus")
-                .on_click(
-                    cx.listener(|this, _, window, cx| this.name_dialog(None, "", window, cx)),
-                );
-            folders.push(div().flex().flex_none().child(new));
+            // A row like the others, so that its icon stands under theirs.
+            let new = ui::nav_row("new-folder", "plus", "New folder", None, false).on_click(
+                cx.listener(|this, _, window, cx| this.name_dialog(None, "", window, cx)),
+            );
+            folders.push(div().flex().flex_col().flex_none().child(new));
         }
         let folders = self.follow.parts(folders, window, cx);
         div()
             .flex()
             .flex_col()
             .flex_none()
-            .w(if theme::narrow(window) {
-                theme::at(150.)
-            } else {
-                theme::SIDEBAR
-            })
+            .w(theme::sidebar_width(window))
             .h_full()
-            .p_2()
-            .gap_1()
-            .rounded_bl(ui::corners(window, cx).bottom_left)
-            .bg(color(theme::PANEL))
-            .border_r_1()
-            .border_color(color(theme::HAIRLINE))
+            .px(theme::at(10.))
+            .pt_1()
+            .pb_2()
+            .gap(BETWEEN)
             .child(self.entry(
                 "all",
                 "items",
@@ -367,20 +441,34 @@ impl Render for Sidebar {
                 cx,
             ))
             .child(
+                // The folders scroll between "All items" and the foot.
                 div()
-                    .id("folders")
+                    .relative()
                     .flex()
                     .flex_col()
                     .flex_1()
                     .min_h_0()
-                    .gap_1()
-                    // Room for the focus ring, which scrolling would clip.
-                    .m(px(-4.))
-                    .p(px(4.))
-                    .overflow_y_scroll()
-                    .track_scroll(&self.follow.scroll)
-                    .children(folders),
+                    // Room for the focus ring, which scrolling would clip, and a
+                    // step before the foot when a row is cut off there.
+                    .mx(px(-4.))
+                    .mt(px(-4.))
+                    .mb(theme::at(8.))
+                    .child(
+                        div()
+                            .id("folders")
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_h_0()
+                            .gap(BETWEEN)
+                            .p(px(4.))
+                            .overflow_y_scroll()
+                            .track_scroll(&self.follow.scroll)
+                            .children(folders),
+                    )
+                    .vertical_scrollbar(&self.follow.scroll),
             )
+            .children(sync.map(|sync| self.sync_line(&sync)))
             .child(self.entry(
                 "trash",
                 "trash",
@@ -389,13 +477,12 @@ impl Render for Sidebar {
                 Place::Trash,
                 cx,
             ))
-            .child(self.entry("devices", "devices", "Devices", None, Place::Devices, cx))
             .child(self.entry(
                 "settings",
                 "settings",
                 "Settings",
                 None,
-                Place::Settings,
+                Place::Settings(Section::Locking),
                 cx,
             ))
     }

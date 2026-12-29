@@ -2,19 +2,20 @@
 
 mod removed;
 
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
 use gpui_component::input::{InputEvent, InputState};
-use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::tooltip::Tooltip;
 use voult_core::{ItemId, PrincipalId};
 use voult_proto::Event;
 use voult_proto::app::{Device, Reply, Request};
 
-use super::common::{Follow, Opened, actions, muted, section, warning};
+use super::common::{Follow, Opened, actions, entry, muted, page, page_title, row, ruled, warning};
 use crate::daemon;
+use crate::settings::Section;
 use crate::theme::{self, color};
 use crate::ui::{self, DialogFocus};
 
@@ -23,13 +24,40 @@ pub enum DevicesEvent {
     Show(ItemId),
 }
 
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
 /// Seconds for which other computers can still find this one.
 fn joinable(cx: &App) -> Option<u64> {
     let session = daemon::session(cx);
     let until = session.read(cx).status.as_ref()?.sync.joinable_until_ms?;
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
-    let left = u128::from(until).checked_sub(now.as_millis())?;
-    Some(u64::try_from(left.div_ceil(1000)).unwrap_or(u64::MAX))
+    let left = until.checked_sub(now_ms())?;
+    Some(left.div_ceil(1000))
+}
+
+fn ids(devices: &[Device]) -> Vec<PrincipalId> {
+    devices.iter().map(|d| d.id).collect()
+}
+
+/// Whether `devices` has one that `before` did not.
+fn joined(devices: &[Device], before: &[PrincipalId]) -> bool {
+    devices.iter().any(|d| !before.contains(&d.id))
+}
+
+/// "Add a computer" was pressed: until when, and who was here then.
+struct Waiting {
+    until: u64,
+    before: Vec<PrincipalId>,
+}
+
+/// A computer is asking to join; the question itself is the shell's dialog.
+struct Asked {
+    session: String,
+    name: String,
+    before: Vec<PrincipalId>,
 }
 
 enum Dialog {
@@ -61,6 +89,12 @@ pub struct DevicesScreen {
     selected: usize,
     /// Give the list the keyboard when it is first drawn.
     grab: bool,
+    /// On "Add a computer" and on the "Stop" that takes its place.
+    add: FocusHandle,
+    waiting: Option<Waiting>,
+    asked: Option<Asked>,
+    /// How the last try at adding a computer ended, if not with one more.
+    outcome: Option<SharedString>,
     follow: Follow,
     /// Redraws the countdown of "Add a computer".
     _tick: Task<()>,
@@ -73,11 +107,15 @@ impl DevicesScreen {
     pub fn new(_: &mut Window, cx: &mut Context<Self>) -> Self {
         let session = daemon::session(cx);
         let subs = vec![
-            cx.observe(&session, |_, _, cx| cx.notify()),
+            cx.observe(&session, |this, _, cx| {
+                this.watch(cx);
+                cx.notify();
+            }),
             cx.subscribe(&session, |this, _, event, cx| match event {
                 Event::VaultChanged | Event::SyncStatus(_) => this.load(cx),
-                // Someone joined, or was turned away: the request is over.
-                Event::JoinRequestGone => this.load(cx),
+                // Someone joined, or was turned away: the request is over, and
+                // the list asked for now says which.
+                Event::JoinRequestGone => this.load_then(cx, Self::settle),
                 _ => {}
             }),
         ];
@@ -90,15 +128,22 @@ impl DevicesScreen {
             readable_scroll: UniformListScrollHandle::new(),
             selected: 0,
             grab: false,
+            add: cx.focus_handle().tab_stop(true),
+            waiting: None,
+            asked: None,
+            outcome: None,
             follow: Follow::default(),
             _tick: cx.spawn(async move |this, cx| {
                 loop {
                     cx.background_executor().timer(Duration::from_secs(1)).await;
-                    let alive = this.update(cx, |_, cx| {
+                    let alive = this.update(cx, |this, cx| {
                         let session = daemon::session(cx);
                         let status = session.read(cx).status.as_ref();
                         // Once more after it ran out, to draw the button again.
-                        if status.is_some_and(|s| s.sync.joinable_until_ms.is_some()) {
+                        if this.waiting.is_some()
+                            || status.is_some_and(|s| s.sync.joinable_until_ms.is_some())
+                        {
+                            this.watch(cx);
                             cx.notify();
                         }
                     });
@@ -114,7 +159,64 @@ impl DevicesScreen {
         this
     }
 
+    /// Follows "Add a computer" and requests to join, to say how they ended.
+    fn watch(&mut self, cx: &mut Context<Self>) {
+        let session = daemon::session(cx);
+        let Some(status) = session.read(cx).status.as_ref() else {
+            return;
+        };
+        let Some(devices) = &self.devices else {
+            return;
+        };
+        if let Some(join) = &status.join
+            && self
+                .asked
+                .as_ref()
+                .is_none_or(|a| a.session != join.session)
+        {
+            self.outcome = None;
+            self.asked = Some(Asked {
+                session: join.session.clone(),
+                name: ui::short_name(&join.device_name),
+                before: ids(devices),
+            });
+        }
+        let now = now_ms();
+        match status.sync.joinable_until_ms {
+            Some(until) if until > now => {
+                let before = match self.waiting.take() {
+                    Some(waiting) => waiting.before,
+                    None => ids(devices),
+                };
+                self.waiting = Some(Waiting { until, before });
+            }
+            // Over before its time: the user stopped it.
+            _ => {
+                if let Some(waiting) = self.waiting.take()
+                    && now >= waiting.until
+                    && !joined(devices, &waiting.before)
+                    && status.join.is_none()
+                {
+                    self.outcome = Some("The time ran out. No computer was added.".into());
+                }
+            }
+        }
+    }
+
+    fn settle(&mut self) {
+        if let (Some(asked), Some(devices)) = (self.asked.take(), &self.devices)
+            && !joined(devices, &asked.before)
+        {
+            self.outcome = Some(format!("{} was not added.", asked.name).into());
+        }
+    }
+
     fn load(&mut self, cx: &mut Context<Self>) {
+        self.load_then(cx, |_| {});
+    }
+
+    /// Reads the computers again; `then` sees the new list.
+    fn load_then(&mut self, cx: &mut Context<Self>, then: fn(&mut Self)) {
         let reply = daemon::request(cx, Request::Devices);
         cx.spawn(async move |this, cx| {
             let reply = reply.await;
@@ -124,6 +226,8 @@ impl DevicesScreen {
                         devices.sort_by_key(|d| !d.this);
                         this.devices = Some(devices);
                         this.error = None;
+                        then(this);
+                        this.watch(cx);
                     }
                     Ok(_) => {}
                     Err(e) => this.error = Some(e.message.into()),
@@ -214,7 +318,7 @@ impl DevicesScreen {
         self.close(window, cx);
     }
 
-    fn row(&self, i: usize, d: &Device, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn computer(&self, i: usize, d: &Device, cx: &mut Context<Self>) -> Div {
         let name = ui::short_name(&d.name);
         let seen: SharedString = match (d.this, d.nearby, d.last_seen_ms) {
             (true, ..) => "This computer".into(),
@@ -225,41 +329,17 @@ impl DevicesScreen {
         let when = d.last_seen_ms.filter(|_| !d.this).map(ui::date);
         let (rename, remove, id) = (d.clone(), name.clone(), d.id);
         let (last_seen_ms, added_ms) = (d.last_seen_ms, d.added_ms);
-        // An id of its own: two computers may read the same.
-        div()
-            .id(("device", i))
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap_3()
-            .h(theme::TALL_ROW)
-            .child(ui::icon("devices", color(theme::TEXT)))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        ui::text(name.clone())
-                            .truncate()
-                            .font_weight(FontWeight::MEDIUM),
-                    )
-                    .child(
-                        muted(seen)
-                            .text_size(theme::SMALL)
-                            .when_some(when, |d, when| {
-                                d.tooltip(move |window, cx| {
-                                    Tooltip::new(when.clone()).build(window, cx)
-                                })
-                            }),
-                    ),
-            )
+        let detail = muted(seen)
+            .text_size(theme::SMALL)
+            .when_some(when, |d, when| {
+                d.tooltip(move |window, cx| Tooltip::new(when.clone()).build(window, cx))
+            });
+        let buttons = actions()
             .when(!d.this, |row| {
                 row.child(
                     ui::button(("remove", i), "Remove…")
                         .name(format!("Remove {name}"))
-                        .ghost()
+                        .careful()
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.dialog = Some(Dialog::Remove {
                                 focus: DialogFocus::open(window, cx),
@@ -272,47 +352,89 @@ impl DevicesScreen {
                         })),
                 )
             })
+            // Out by its own padding: the word ends where the lines end.
             .child(
-                ui::button(("rename", i), "Rename")
-                    .name(format!("Rename {name}"))
-                    .ghost()
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.rename_dialog(&rename, window, cx)
-                    })),
-            )
+                div().mr(theme::at(-14.)).child(
+                    ui::button(("rename", i), "Rename")
+                        .name(format!("Rename {name}"))
+                        .ghost()
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.rename_dialog(&rename, window, cx)
+                        })),
+                ),
+            );
+        entry(
+            "devices",
+            ui::text(name).truncate().font_weight(FontWeight::MEDIUM),
+            detail,
+            buttons,
+        )
     }
 
-    fn add_computer(&self, cx: &mut Context<Self>) -> Div {
-        let part = section("Add a computer");
+    /// The page's one main action, and, once taken, what to do on the other
+    /// computer while this one can be found.
+    fn add_computer(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let allow = |on| {
             cx.listener(move |this: &mut Self, _: &ClickEvent, _, cx| {
+                this.outcome = None;
                 this.send(Request::AllowNearby { on }, cx, |_, _| {})
             })
         };
         match joinable(cx) {
-            None => part
-                .child(muted(
-                    "Install Voult on the other computer and choose \"I already have Voult on \
-                     another computer\". To connect over your network, allow it here first.",
-                ))
-                .child(
-                    actions().child(
-                        ui::button("add", "Add a computer")
-                            .icon("plus")
-                            .on_click(allow(true)),
+            None => row(
+                "Another computer",
+                "Install Voult on the other computer and choose \"I already have Voult on \
+                 another computer\". To connect over your network, allow it here first.",
+                ui::button("add", "Add a computer")
+                    .primary()
+                    .icon("plus")
+                    .focus(&self.add)
+                    .on_click(allow(true)),
+                window,
+            ),
+            Some(left) => ruled().py_5().child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .p_5()
+                    .rounded(theme::SHEET_RADIUS)
+                    .bg(color(theme::SHEET))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                ui::text("Waiting for the other computer")
+                                    .text_size(theme::SECTION)
+                                    .font_weight(FontWeight::SEMIBOLD),
+                            )
+                            .child(
+                                ui::text(format!(
+                                    "This computer can be found for {}:{:02}.",
+                                    left / 60,
+                                    left % 60
+                                ))
+                                .font_features(FontFeatures(Arc::new(vec![("tnum".into(), 1)]))),
+                            ),
+                    )
+                    .child(
+                        muted(
+                            "On the new computer, choose \"I already have Voult on another \
+                             computer\", then \"Connect over this network\". You will be asked to \
+                             compare a number.",
+                        )
+                        .max_w(theme::at(560.)),
+                    )
+                    .child(
+                        actions().child(
+                            ui::button("stop", "Stop")
+                                .focus(&self.add)
+                                .on_click(allow(false)),
+                        ),
                     ),
-                ),
-            Some(left) => part
-                .child(ui::text(format!(
-                    "This computer can be found for {}:{:02}.",
-                    left / 60,
-                    left % 60
-                )))
-                .child(muted(
-                    "On the new computer, choose \"I already have Voult on another computer\", \
-                     then \"Connect over this network\". You will be asked to compare a number.",
-                ))
-                .child(actions().child(ui::button("stop", "Stop").on_click(allow(false)))),
+            ),
         }
     }
 
@@ -326,6 +448,7 @@ impl DevicesScreen {
         let confirm = cx.listener(|this, _, window, cx| this.confirm(window, cx));
         let dialog = match self.dialog.as_ref()? {
             Dialog::Rename { focus, name, .. } => ui::dialog(focus, "Rename computer")
+                .child(muted("Your other computers see this name too."))
                 .child(ui::text_field("Name", name))
                 .action(cancel)
                 .action(
@@ -369,13 +492,13 @@ impl EventEmitter<DevicesEvent> for DevicesScreen {}
 
 impl Render for DevicesScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let root = div().size_full().bg(color(theme::GROUND));
+        let root = div().size_full();
         if let Some((name, added_ms)) = self.removed.clone() {
             return root
                 .child(self.after_removal(&name, added_ms, window, cx))
                 .children(self.replace.as_ref().map(Opened::view));
         }
-        let mut parts = vec![div().pb_4().child(ui::heading("Devices"))];
+        let mut parts = vec![page_title(Section::Devices)];
         match (&self.devices, &self.error) {
             (None, None) => parts.push(div().child(muted("Loading…"))),
             (None, Some(why)) => parts.push(
@@ -395,32 +518,32 @@ impl Render for DevicesScreen {
                 let devices = devices.clone();
                 parts.extend(error.clone().map(|e| div().pb_4().child(ui::error_line(e))));
                 for (i, d) in devices.iter().enumerate() {
-                    parts.push(div().child(self.row(i, d, cx)));
+                    parts.push(self.computer(i, d, cx));
                 }
-                parts.push(div().pt_4().child(self.add_computer(cx)));
+                if devices.len() > 1 {
+                    parts.push(
+                        ruled().pt_3().pb_4().child(
+                            muted("If you do not know one of these computers, remove it.")
+                                .text_size(theme::SMALL),
+                        ),
+                    );
+                }
+                parts.push(self.add_computer(window, cx));
+                parts.extend(self.outcome.clone().map(|outcome| {
+                    div().child(
+                        div()
+                            .id("outcome")
+                            .role(Role::Status)
+                            .aria_label(outcome.clone())
+                            .flex()
+                            .gap_2()
+                            .child(div().pt_0p5().child(ui::icon("info", color(theme::MUTED))))
+                            .child(muted(outcome)),
+                    )
+                }));
             }
         }
-        let parts = self.follow.parts(parts, window, cx);
-        root.child(
-            div()
-                .size_full()
-                .child(
-                    div()
-                        .id("devices")
-                        .flex()
-                        .flex_col()
-                        .size_full()
-                        .p_6()
-                        .overflow_y_scroll()
-                        .track_scroll(&self.follow.scroll)
-                        .children(
-                            parts
-                                .into_iter()
-                                .map(|p| p.flex_none().max_w(theme::at(592.))),
-                        ),
-                )
-                .vertical_scrollbar(&self.follow.scroll),
-        )
-        .children(self.dialog_view(cx))
+        root.child(page("devices", parts, &mut self.follow, window, cx))
+            .children(self.dialog_view(cx))
     }
 }

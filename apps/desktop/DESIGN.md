@@ -8,6 +8,8 @@ Plan sections 11 and 5.2 to 7.5 say what the app does; this file says how it is 
 
 One main window at a time: the first process listens on `$XDG_RUNTIME_DIR/voult/app.sock` (0600). A second `voult-app` sends its `XDG_ACTIVATION_TOKEN` there and exits; the first one brings its window forward with that token, or opens one if it has none. The socket carries nothing else. If the daemon is not running, the app starts it (`voultd` next to the app binary, or `VOULT_DAEMON`), detached, and waits up to 5 s.
 
+`voult-app --launch` is what the app menu runs. If the user turned off "Open the window when I open Voult", it starts the daemon and tray and exits (`startup.rs`). It opens the window anyway if there is no vault, no daemon or no tray on this desktop. The tray, notifications and a plain `voult-app` always open it. This choice and "Start Voult when I log in" are marker files in `$XDG_CONFIG_HOME/voult` (`no-window`, `no-autostart`), because they are needed before a daemon or password; the systemd unit checks the second.
+
 When the vault is locked, the main window shows the unlock form in place. When it locks while open, every view that held vault content is dropped, along with its strings, before the next frame.
 
 ## 2. Structure
@@ -15,26 +17,32 @@ When the vault is locked, the main window shows the unlock form in place. When i
 | Module | Role |
 |---|---|
 | `daemon.rs` | One connection. Requests from any view as `cx`-friendly tasks, events as an entity views observe. Reconnects. Replies arriving after a lock are dropped |
-| `theme.rs` | The only place with colours, sizes and type. Plan 11.3 tokens |
-| `ui/` | Small shared pieces: window frame with title bar, `TextField`, `SecretField`, buttons, rows, dialog, toast, empty state, menu, and the centred column that scrolls and follows the keyboard |
+| `theme.rs` | The only place with colours, sizes and type |
+| `startup.rs` | What opening Voult does, and whether it starts at login |
+| `scene/` | The door: the logo in scrambled text beside the unlock and first-run forms |
+| `ui/` | Small shared pieces: window frame with title bar, `TextField`, `SecretField`, buttons, switch, slider, rows, dialog, toast, empty state, menu, motion, and the centred column that scrolls and follows the keyboard |
 | `unlock.rs`, `setup.rs`, `prompts.rs` | Unlock, first run, join and browser prompts |
-| `items/` | Sidebar, list, details, editor, history, trash, merge |
-| `settings/` | Settings, devices, recovery file, import, export |
+| `items/` | Sidebar, list, the sheet with details, editor and history, trash, merge |
+| `settings/` | One page per category, devices, recovery file, import, export |
 
 Views never talk to the socket themselves and never keep a secret longer than it is visible. `SecretField` follows plan 11.4. `TextField` may use gpui-component's input (non-secret text only).
 
 ## 3. Look
 
-Dark, quiet, dense enough to scan. The palette from plan 11.3, unchanged. One accent, used for the primary button of a view, selection and focus. No gradients, no glow, no card inside a card, no icons without meaning.
+Dark greys in clear steps, with purple only for what is selected, focused, switched on or the one main action. This replaces the palette and sizes of plan 11.3. The values are in `theme.rs`, whose tests hold every text pair to 4.5:1 and the focus ring to 3:1.
 
-- **Type:** Inter 400/500/600. 13 px body, 12 px secondary, 15 px section titles, 20 px one title per screen. Line height 1.45. Passwords, codes and numbers to compare use tabular figures, spaced for reading aloud.
-- **Space:** a 4 px grid. Rows 36 px (48 px for two lines), controls 32 px, side padding 12 px in lists and 24 px in details.
-- **Structure through space and one hairline**, not boxes. Sidebar on `panel`, list on `ground`, details on `ground`. Hover is a small lift in background; selected rows use the accent fill with `text` colour and a 2 px accent-text marker at the left.
-- **Text size:** the sizes above are at the desktop's factor 1. Type, spacing and control sizes are rems, so they follow its text scaling; corners and hairlines stay in px. Below 60 rem of width the list and the details take turns. At 640x480 and at 200% nothing may be cut off or out of the keyboard's reach (`scripts/test-desktop/test_keyboard.py`).
-- **Corners** 6 px on controls, 10 px on windows and dialogs.
-- **Focus** is always visible: 2 px ring in accent text, 2 px offset, keyboard only.
-- **Motion:** at most 150 ms, opacity and position only, none when reduced motion is on.
-- **Item icons:** the site icon kept in the vault, 20 px in a 24 px space; without one, a letter tile in a colour derived from the title, muted, 24 px. No network requests for icons. Decoded icons live in the `Session` and leave it, and the windows' textures, with a lock.
+- **Elevation:** the higher something lies, the lighter it is. The title bar and sidebar stand on `GROUND`. The list or a page of Settings is a raised `PANE`. An open item, dialogs, menus and messages lie on a `SHEET`. Text fields and passwords are cut into a `WELL`.
+- **Rooms:** the vault and Settings. In Settings the sidebar becomes the list of categories, with "Back to vault" on top. The title bar has only the logo, Lock and the window's buttons. The sync status stands above Trash in the sidebar.
+- **Items:** the list fills the pane, with the search above it. The open item, its history and the editor slide over its right side, and the list makes room.
+- **Door:** unlocking, first run and a removed computer have the form on the left and the logo in scrambled text on the right. It answers the pointer and typing, and rests after 40 s without either. The one main action there is white.
+- **Type:** Inter 400/500/600. 15 px body, 13 px secondary, 17 px section titles, 25 px one title per screen, 24 px a revealed password. Digits and symbols in a revealed password are marked by shape, not colour.
+- **Sizes:** controls 36 px, at the door 46 px, rows 60 px, the sheet 480 px wide, 8 px around the pane.
+- **Text size:** the sizes above are at the desktop's factor 1. Type, spacing and control sizes are rems, so they follow its text scaling; corners and hairlines stay in px. Below 64 rem of width the sheet takes the list's place. At 640x480 and at 200% nothing may be cut off or out of the keyboard's reach (`scripts/test-desktop/test_keyboard.py`).
+- **Lines:** a hairline only between rows of one group, never around anything.
+- **Corners:** 8 px on controls, 12 px on sheets and dialogs, 14 px on the pane and the window.
+- **Focus** is always visible, for the keyboard only.
+- **Motion:** at most 150 ms, only to explain a change. None when reduced motion is on.
+- **Item icons:** the site icon kept in the vault; without one, a letter tile in a muted colour derived from the title. No network requests for icons. Decoded icons live in the `Session` and leave it, and the windows' textures, with a lock.
 
 ## 4. Words
 
@@ -43,7 +51,7 @@ Plain and short, sentence case. Buttons say what happens ("Move to Trash", "Remo
 ## 5. Behaviour that is easy to get wrong
 
 - Search is focused on open. Typing filters titles, usernames and addresses as you type; Down moves into the results; nothing is selected until then.
-- `Enter` opens, `Ctrl+E` edits, `Esc` goes back one step and never discards typed text without asking. `Ctrl+C` copies the password only when no text is selected.
+- Moving through the list only selects; `Enter` or a click opens. `Ctrl+E` edits. `Esc` goes back one step and never discards edits without asking; in the search field it clears the search first. `Ctrl+C` copies the password only when no text is selected.
 - Revealed secrets hide again after 30 s, on lock, and when another item is opened. Copy does not reveal.
 - Copying sends `Copied` to the daemon and shows "Copied. Clears in 30 s."
 - "Two versions": the detail view shows both, when and on which computer each was saved, each can be revealed and copied, and **Use this one** settles it.

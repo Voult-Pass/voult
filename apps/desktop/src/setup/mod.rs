@@ -10,6 +10,7 @@ mod steps;
 
 use std::path::PathBuf;
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::*;
 use gpui_component::input::InputState;
 use logger::Metadata;
@@ -18,10 +19,10 @@ use voult_proto::app::{Reply, Request, VaultState};
 
 use self::join::JoinView;
 use self::restore::RestoreView;
-use crate::settings::common::{PairEvent, PasswordPair, muted, provider_name};
+use crate::settings::common::{PairEvent, PasswordPair, provider_name};
 use crate::settings::files::{just_asked, save_recovery};
 use crate::settings::mailbox::{Connected, MailboxConnect};
-use crate::theme;
+use crate::theme::{self, color};
 use crate::ui::{self, keys::Back};
 use crate::{LOG, daemon};
 
@@ -69,42 +70,207 @@ fn host_name() -> String {
     }
 }
 
-/// The parts of a first-run page, which [`centred`] puts in one column.
-#[derive(Default)]
-pub(crate) struct Sheet(Vec<AnyElement>);
+// -- the door --------------------------------------------------------------
+//
+// Unlocking, first run and a removed computer share one page shape, so that
+// going from one step to the next is like turning pages in one place: a head of
+// one height (the way out and the step), the title, the rest. The first page of
+// a door has no head and is centred.
+
+const DOOR_WIDTH: Rems = theme::at(368.);
+
+/// A page at the door, which [`centred`] puts in one column.
+pub(crate) struct Sheet {
+    title: &'static str,
+    /// The first page of a door.
+    landing: bool,
+    way_out: Option<ui::Button>,
+    step: Option<u8>,
+    wrap: Option<Rems>,
+    parts: Vec<AnyElement>,
+}
 
 impl ParentElement for Sheet {
     fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
-        self.0.extend(elements);
+        self.parts.extend(elements);
     }
 }
 
-pub(crate) fn page(title: &'static str, step: Option<u8>) -> Sheet {
-    Sheet::default()
-        .children(step.map(|n| {
-            muted(format!("Step {n} of 3"))
-                .text_center()
-                .text_size(theme::SMALL)
-        }))
-        .child(
-            ui::text(title)
-                .text_center()
-                .text_size(theme::TITLE)
-                .font_weight(FontWeight::SEMIBOLD),
-        )
+pub(crate) fn page(title: &'static str) -> Sheet {
+    Sheet {
+        title,
+        landing: false,
+        way_out: None,
+        step: None,
+        wrap: None,
+        parts: Vec::new(),
+    }
 }
 
-/// Centres a page and scrolls it if the window is too low.
-pub(crate) fn centred(id: &'static str, content: Sheet) -> impl IntoElement {
-    ui::column(id, theme::at(400.)).children(content.0)
+impl Sheet {
+    pub(crate) fn landing(mut self) -> Self {
+        self.landing = true;
+        self
+    }
+
+    /// "Back" or "Cancel": always a link, always in the same place.
+    pub(crate) fn way_out(mut self, button: ui::Button) -> Self {
+        self.way_out = Some(button);
+        self
+    }
+
+    /// Breaks a long title earlier than the column would, so that it does not
+    /// leave one word alone on its last line.
+    pub(crate) fn wrap_title(mut self, at: Rems) -> Self {
+        self.wrap = Some(at);
+        self
+    }
+
+    /// Of the three that create a vault.
+    pub(crate) fn step(mut self, step: u8) -> Self {
+        self.step = Some(step);
+        self
+    }
+}
+
+/// Puts a page in the door's column, which scrolls if the window is too low.
+/// Parts are 16 apart; [`near`] and [`apart`] make that 12 and 20.
+pub(crate) fn centred(id: &'static str, sheet: Sheet, window: &Window) -> ui::Column {
+    // A low window keeps no room open above the title: it has none to spare,
+    // and there the column is centred, so the titles do not line up anyway.
+    let low = window.viewport_size().height < window.rem_size() * 36.;
+    let title = ui::door_title(sheet.title).when_some(sheet.wrap, |t, width| t.max_w(width));
+    if sheet.landing {
+        return ui::column(id, DOOR_WIDTH)
+            .starting_at(0.27)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .text_center()
+                    .child(title),
+            )
+            .children(sheet.parts);
+    }
+    let head = div()
+        .flex()
+        .flex_col()
+        .justify_end()
+        .when(!low, |d| d.h(theme::at(40.)))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .children(sheet.way_out.map(hugging))
+                .children(
+                    sheet
+                        .step
+                        .map(|n| says(format!("Step {n} of 3")).text_size(theme::SMALL)),
+                ),
+        );
+    ui::column(id, DOOR_WIDTH)
+        .child(head)
+        .child(apart(title))
+        .children(sheet.parts)
+}
+
+/// 12 below what is above: what belongs together.
+pub(crate) fn near(part: impl IntoElement) -> Div {
+    div().flex().flex_col().mt(theme::at(-4.)).child(part)
+}
+
+/// 20 below what is above: the next group.
+pub(crate) fn apart(part: impl IntoElement) -> Div {
+    div().flex().flex_col().mt(theme::at(4.)).child(part)
+}
+
+/// A button as wide as its words, not as its column.
+pub(crate) fn hugging(button: ui::Button) -> Div {
+    div().flex().child(button)
+}
+
+/// The same in the middle, for a first page.
+pub(crate) fn centre(button: ui::Button) -> Div {
+    hugging(button).justify_center()
+}
+
+/// An explanation.
+#[track_caller]
+pub(crate) fn says(text: impl Into<SharedString>) -> Stateful<Div> {
+    ui::text(text).text_color(color(theme::MUTED))
+}
+
+pub(crate) fn back_button() -> ui::Button {
+    ui::button("back", "Back").link()
+}
+
+/// A labelled text field, as high as the secret fields there.
+pub(crate) fn field(label: &'static str, state: &Entity<InputState>) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(theme::at(6.))
+        .child(
+            div()
+                .text_size(theme::SMALL)
+                .text_color(color(theme::MUTED))
+                .child(label),
+        )
+        .child(Styled::h(ui::input(state), theme::DOOR_CONTROL).aria_label(label))
+}
+
+/// One of the two lesser ways in from the first page: a button with a line that
+/// says when it is the right one.
+fn way(
+    id: &'static str,
+    name: &'static str,
+    about: &'static str,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .role(Role::Button)
+        .aria_label(name)
+        .aria_description(about)
+        .tab_index(0)
+        .flex()
+        .items_center()
+        .gap(theme::at(12.))
+        .px(theme::at(14.))
+        .py(theme::at(10.))
+        .rounded(theme::RADIUS)
+        .bg(color(theme::PANE))
+        .cursor_pointer()
+        .hover(|s| s.bg(color(theme::LIFT)))
+        .active(|s| s.bg(color(theme::CONTROL_DOWN)))
+        .focus_visible(ui::focus_ring)
+        .on_click(on_click)
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .child(div().font_weight(FontWeight::MEDIUM).child(name))
+                .child(
+                    div()
+                        .text_size(theme::SMALL)
+                        .text_color(color(theme::MUTED))
+                        .child(about),
+                ),
+        )
+        .child(ui::icon("chevron-right", color(theme::MUTED)))
 }
 
 impl Setup {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let vault_name = ui::input_state(window, cx, "Vault name", "Personal");
         let device_name = ui::input_state(window, cx, "Computer name", &host_name());
-        let password =
-            cx.new(|cx| PasswordPair::new("Master password", "Repeat password", window, cx));
+        let password = cx
+            .new(|cx| PasswordPair::new("Master password", "Repeat password", window, cx).tall(cx));
         let mailbox = cx.new(MailboxConnect::new);
         let subs = vec![
             cx.subscribe_in(
@@ -340,96 +506,86 @@ impl Setup {
     }
 
     fn welcome_view(&self, cx: &mut Context<Self>) -> Sheet {
-        page("Welcome to Voult", None)
-            .child(muted("Your passwords, on your own computers. No account needed.").text_center())
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .pt_2()
-                    .child(
-                        ui::button("create", "Create a new vault")
-                            .primary()
-                            .full()
-                            .focus(&self.first)
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.name_page(window, cx)),
-                            ),
-                    )
-                    .child(
-                        ui::button("join", "I already have Voult on another computer")
-                            .full()
-                            .on_click(cx.listener(|this, _, window, cx| this.join(window, cx))),
-                    )
-                    .child(
-                        ui::button("restore", "Restore from a recovery file")
-                            .full()
-                            .on_click(cx.listener(|this, _, window, cx| this.restore(window, cx))),
-                    ),
-            )
+        page("Welcome to Voult")
+            .landing()
+            .child(near(
+                says("Your passwords, on your own computers.\nNo account needed.").text_center(),
+            ))
+            .child(apart(
+                ui::button("create", "Create a new vault")
+                    .door()
+                    .full()
+                    .focus(&self.first)
+                    .on_click(cx.listener(|this, _, window, cx| this.name_page(window, cx))),
+            ))
+            .child(near(way(
+                "join",
+                "I already have Voult on another computer",
+                "Copy it over your network, Drive or Dropbox.",
+                cx.listener(|this, _, window, cx| this.join(window, cx)),
+            )))
+            // The two lesser ways are one group: 8 apart.
+            .child(div().mt(theme::at(-8.)).child(way(
+                "restore",
+                "Restore from a recovery file",
+                "No computer left? Uses Drive or Dropbox.",
+                cx.listener(|this, _, window, cx| this.restore(window, cx)),
+            )))
     }
 
     fn name_view(&self, cx: &mut Context<Self>) -> Sheet {
         let busy = self.busy;
-        page("Choose a master password", Some(1))
-            .child(
-                muted("It is the one password you have to remember. Voult cannot look it up.")
-                    .text_center(),
+        // Side by side while there is room for both.
+        let half = |label, state| field(label, state).flex_1().min_w(theme::at(150.));
+        page("Choose a master password")
+            .way_out(
+                back_button()
+                    .disabled(busy)
+                    .on_click(cx.listener(|this, _, window, cx| this.back(window, cx))),
             )
-            .child(
+            .step(1)
+            .child(near(says(
+                "It is the one password you have to remember. Voult cannot look it up.",
+            )))
+            .child(apart(self.password.clone()))
+            // Under what it is mostly about, and high enough to be seen in a
+            // small window.
+            .children(self.error.clone().map(|e| near(ui::error_line(e))))
+            // Filled in already, so they come after the one thing to choose.
+            .child(apart(
                 div()
                     .flex()
+                    .flex_wrap()
                     .gap_3()
-                    .child(
-                        ui::text_field("Vault name", &self.vault_name)
-                            .flex_1()
-                            .min_w_0(),
-                    )
-                    .child(
-                        ui::text_field("This computer", &self.device_name)
-                            .flex_1()
-                            .min_w_0(),
-                    ),
-            )
-            .child(self.password.clone())
-            .children(self.error.clone().map(ui::error_line))
-            .child(
-                div()
-                    .flex()
-                    .justify_between()
-                    .pt_2()
-                    .child(
-                        ui::button("back", "Back")
-                            .disabled(busy)
-                            .on_click(cx.listener(|this, _, window, cx| this.back(window, cx))),
-                    )
-                    .child(
-                        ui::button("continue", if busy { "Preparing…" } else { "Continue" })
-                            .primary()
-                            .disabled(self.password.read(cx).is_empty(cx))
-                            .busy(busy)
-                            .on_click(cx.listener(|this, _, window, cx| this.prepare(window, cx))),
-                    ),
-            )
+                    .child(half("Vault name", &self.vault_name))
+                    .child(half("This computer", &self.device_name)),
+            ))
+            .child(near(
+                ui::button("continue", if busy { "Preparing…" } else { "Continue" })
+                    .door()
+                    .full()
+                    .disabled(self.password.read(cx).is_empty(cx))
+                    .busy(busy)
+                    .on_click(cx.listener(|this, _, window, cx| this.prepare(window, cx))),
+            ))
     }
 }
 
 impl Render for Setup {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Locked during step 3: the window shows the unlock form instead.
         let session = daemon::session(cx);
         if session.read(cx).state() == Some(VaultState::Locked) {
             return div().size_full().into_any_element();
         }
         let content = match &self.page {
-            Page::Welcome => centred("welcome", self.welcome_view(cx)).into_any_element(),
-            Page::Name => centred("name", self.name_view(cx)).into_any_element(),
+            Page::Welcome => centred("welcome", self.welcome_view(cx), window).into_any_element(),
+            Page::Name => centred("name", self.name_view(cx), window).into_any_element(),
             Page::Save { saved, .. } => {
                 let saved = saved.clone();
-                centred("save", self.save_view(saved.as_ref(), cx)).into_any_element()
+                centred("save", self.save_view(saved.as_ref(), cx), window).into_any_element()
             }
-            Page::Done => centred("done", self.done_view(cx)).into_any_element(),
+            Page::Done => centred("done", self.done_view(cx), window).into_any_element(),
             Page::Join(view) => view.clone().into_any_element(),
             Page::Restore(view) => view.clone().into_any_element(),
         };

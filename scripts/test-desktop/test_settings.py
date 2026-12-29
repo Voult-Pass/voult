@@ -78,7 +78,7 @@ def said(d, text, timeout=10):
 
 def fill(d, name, text):
     """Replaces the content of the named ordinary field."""
-    click(d, name)
+    click(d, name, "entry")  # a label may have the same name
     d.key("ctrl+a")
     d.type(text)
 
@@ -136,16 +136,27 @@ def opened(d, urls, url):
     d.wait(lambda: os.path.exists(urls) and url in open(urls).read(), 20, step=0.2)
 
 
-def settings(d, run, *extra):
+def settings(d, run, page, *extra):
+    """Unlocked, with that page of Settings open."""
     daemon = run("unlocked", *extra)
     if daemon.kind == "real":
         daemon.approve_browser()  # the fake has one from the start
     daemon.app()
     app.wait_node(d, "Lock", "button")  # the items are in: the window has settled
     time.sleep(0.4)
-    click(d, "Settings", "button")
-    app.wait_node(d, "Lock after 15 min")
+    app.turn_to(d, page)
     return daemon
+
+
+def slide(d, name, stop, count):
+    """A click on a slider's place for `stop`, of `count` in a row."""
+    rect = extents(d, app.wait_node(d, name, "slider"))
+    w = d.eval("(() => { const r = global.get_window_actors()[0].meta_window.get_buffer_rect();"
+               "return {x: r.x, y: r.y}; })()")
+    # The ends of the line lie half a thumb (10 px) inside.
+    x = rect.x + 10 + (rect.width - 20) * stop // (count - 1)
+    d.click(w["x"] + x, w["y"] + rect.y + rect.height // 2)
+    time.sleep(0.2)
 
 
 def small(d):
@@ -346,7 +357,7 @@ def test_restore(d, run):
 def test_sign_in(d, run):
     """The daemon says how far a sign-in is: browser, code, failure."""
     urls = fake_browser(d)
-    daemon = settings(d, run)
+    daemon = settings(d, run, "Sync")
     daemon.control("sign_in", mode="hang")
     click(d, "Connect Google Drive", "button")
     said(d, "Sign in to Google Drive in your browser")
@@ -375,21 +386,30 @@ def test_sign_in(d, run):
 
 def test_settings(d, run):
     """Locking, clipboard, nearby sync, vault name and browsers."""
-    daemon = settings(d, run)
+    daemon = settings(d, run, "Locking")
     shot(d, "settings-top")
     said(d, "Clipboard history tools may keep their own copy")
-    click(d, "Lock after 5 min")
+    app.wait_node(d, "Locks after 15 minutes away.")
+    slide(d, "Lock after", 1, 6)
     d.wait(lambda: daemon.seen("set_settings"), 5)
     assert daemon.seen("set_settings")[-1]["settings"]["idle_minutes"] == 5
-    click(d, "Clear the clipboard after 60 seconds")
+    app.wait_node(d, "Locks after 5 minutes away.")
+    slide(d, "Clear the clipboard after", 2, 4)
     d.wait(lambda: len(daemon.seen("set_settings")) == 2, 5)
     assert daemon.seen("set_settings")[-1]["settings"]["clear_clipboard_seconds"] == 60
-    click(d, "Sync with my computers on the same network", "check box")
+    click(d, "Lock when I am away", "toggle button")
+    app.wait_node(d, "Stays open while you are away.")
     d.wait(lambda: len(daemon.seen("set_settings")) == 3, 5)
+    assert daemon.seen("set_settings")[-1]["settings"]["idle_minutes"] is None
+    app.turn_to(d, "Sync")
+    click(d, "Sync with my computers on the same network", "toggle button")
+    d.wait(lambda: len(daemon.seen("set_settings")) == 4, 5)
     assert daemon.seen("set_settings")[-1]["settings"]["sync_nearby"] is False
+    app.turn_to(d, "Vault")
     fill(d, "Name", "Home")
     d.key("Return")
     d.wait(lambda: daemon.seen("rename_vault") == [{"do": "rename_vault", "name": "Home"}], 5)
+    app.turn_to(d, "Browsers")
     click(d, "Remove Chrome", "button")
     app.wait_node(d, "Remove Chrome?")
     shot(d, "settings-remove-browser")
@@ -402,10 +422,26 @@ def test_settings(d, run):
     shot(d, "settings-bottom")
 
 
+def test_startup(d, run):
+    """What Voult does when it is opened and at login is kept in files, which are
+    read before there is a daemon to ask."""
+    settings(d, run, "Startup")
+    kept = os.path.join(d.env["XDG_CONFIG_HOME"], "voult")
+    for name, file in (("Open the window when I open Voult", "no-window"),
+                       ("Start Voult when I log in", "no-autostart")):
+        path = os.path.join(kept, file)
+        assert not os.path.exists(path)
+        click(d, name, "toggle button")
+        d.wait(lambda: os.path.exists(path), 5)
+        click(d, name, "toggle button")
+        d.wait(lambda: not os.path.exists(path), 5)
+    shot(d, "settings-startup")
+
+
 def test_mailbox(d, run):
     """Connect, see the state, sign in again, disconnect with a question."""
     urls = fake_browser(d)
-    daemon = settings(d, run)
+    daemon = settings(d, run, "Sync")
     click(d, "Connect Google Drive", "button")
     said(d, "Connected to Google Drive")
     opened(d, urls, "https://example.invalid/oauth")
@@ -442,7 +478,7 @@ def test_mailbox(d, run):
 
 def test_password(d, run):
     """The current password is checked, the new one typed twice."""
-    daemon = settings(d, run)
+    daemon = settings(d, run, "Password")
     click(d, "Change master password…", "button")
     app.wait_node(d, "Current master password")
     d.type("wrong")
@@ -465,7 +501,7 @@ def test_password(d, run):
 
 def test_replace_recovery(d, run):
     """With and without the old file; in use only after it was saved."""
-    daemon = settings(d, run)
+    daemon = settings(d, run, "Password")
     bad = recovery_file(d, "other.pdf", "%PDF nothing")
     click(d, "Replace recovery file…", "button")
     app.wait_node(d, "I have it", "button")
@@ -498,7 +534,7 @@ def test_replace_recovery(d, run):
 
 def test_replace_cancel(d, run):
     """Closing before saving throws the new file away."""
-    daemon = settings(d, run)
+    daemon = settings(d, run, "Password")
     click(d, "Replace recovery file…", "button")
     click(d, "I don't have it", "button")
     app.wait_node(d, "Save recovery file…", "button")
@@ -529,7 +565,7 @@ def test_take_back(d, run):
     desk = add_and_remove(daemon)
     daemon.app()
     app.wait_node(d, "Lock", "button")
-    click(d, "Settings", "button")
+    app.turn_to(d, "Password")
     click(d, "Take back control…", "button")
     choose_recovery_file(d, recovery_file(d))
     app.wait_node(d, "Keep MacBook", "check box")
@@ -554,7 +590,7 @@ def test_take_back(d, run):
 def test_take_back_alone(d, run):
     """One computer, also against the real daemon: the master password it has
     is the one asked for."""
-    daemon = settings(d, run)
+    daemon = settings(d, run, "Password")
     if daemon.kind == "real":
         with app.Connection(daemon.direct) as c:  # the one that asked commits it
             made = c.request({"do": "prepare_recovery_file", "old": None})
@@ -665,7 +701,7 @@ def test_replaced_elsewhere(d, run):
 
 def test_export_no_key(d, run):
     """No recovery file works: the encrypted export says so and offers CSV."""
-    daemon = settings(d, run)
+    daemon = settings(d, run, "Vault")
     daemon.control("recovery_lost")
     said(d, "An older file may still be able to take over this vault.")
     click(d, "Export…", "button")
@@ -687,7 +723,7 @@ def test_export_no_key(d, run):
 
 def test_import(d, run):
     """Preview first, then a reminder to delete the file."""
-    daemon = settings(d, run)
+    daemon = settings(d, run, "Vault")
     path = os.path.join(d.env["HOME"], "chrome.csv")
     with open(path, "w") as f:
         f.write("name,url,username,password\n")
@@ -739,7 +775,7 @@ def old_exports(d, run):
 def test_import_export_file(d, run):
     """A new vault from an export: the file, then the recovery file made for it."""
     voult, csv, recovery = old_exports(d, run)
-    daemon = settings(d, run)
+    daemon = settings(d, run, "Vault")
     real = daemon.kind == "real"
     click(d, "Import…", "button")
     app.wait_node(d, "Choose file…", "button")
@@ -791,7 +827,7 @@ def test_import_export_file(d, run):
 
 def test_export(d, run):
     """CSV warns; both need the password."""
-    daemon = settings(d, run)
+    daemon = settings(d, run, "Vault")
     click(d, "Export…", "button")
     app.wait_node(d, "Encrypted file")
     said(d, "Import brings it into this vault or a new one.")
@@ -816,7 +852,7 @@ def test_export(d, run):
 
 def test_chooser_unanswered(d, run):
     """Export and Import stay cancellable while their chooser says nothing."""
-    settings(d, run)
+    settings(d, run, "Vault")
     time.sleep(1.0)
     portal = app.session_pid(d, "/xdg-desktop-portal")
     os.kill(portal, signal.SIGSTOP)
@@ -839,7 +875,7 @@ def test_chooser_unanswered(d, run):
 
 def test_lock_dialog(d, run):
     """Ctrl+L with a dialog open leaves nothing of it behind."""
-    daemon = settings(d, run)
+    daemon = settings(d, run, "Password")
     click(d, "Change master password…", "button")
     app.wait_node(d, "Current master password")
     d.type("half")
@@ -859,7 +895,7 @@ def test_devices(d, run):
     """This computer, rename, remove with what it means."""
     daemon = run("unlocked")
     daemon.app()
-    click(d, "Devices", "button")
+    app.turn_to(d, "Devices")
     said(d, "This computer")
     said(d, "Nearby now")
     shot(d, "devices")
@@ -882,12 +918,12 @@ def test_devices(d, run):
     click(d, "Remove computer", "button")
     app.wait_node(d, "Study was removed")
     said(d, "Change these 36 passwords.")
-    app.wait_node(d, "Change password for GitHub", "button")
+    app.wait_node(d, "Change password for Airline", "button")
     shot(d, "devices-removed")
     said(d, "change that as well")
     said(d, "If your recovery file was saved or opened on it")
-    click(d, "Open GitHub", "button")
-    app.wait_node(d, "GitHub", "label")
+    click(d, "Open Airline", "button")
+    app.wait_node(d, "Airline", "label")
     app.wait_node(d, "Edit", "button")
 
 
@@ -895,7 +931,7 @@ def test_add_computer(d, run):
     """Discoverable with a countdown, until stopped."""
     daemon = run("unlocked")
     daemon.app()
-    click(d, "Devices", "button")
+    app.turn_to(d, "Devices")
     click(d, "Add a computer", "button")
     said(d, "This computer can be found for 9:5")
     shot(d, "devices-adding")
@@ -912,10 +948,10 @@ def test_small_window(d, run):
     daemon.app()
     app.wait_node(d, "Lock", "button")
     small(d)
-    click(d, "Settings", "button")
-    app.wait_node(d, "Lock after 15 min")
-    shot(d, "small-settings")
-    click(d, "Devices", "button")
+    for page in app.PAGES:
+        app.turn_to(d, page)
+        shot(d, "small-settings-" + page.lower())
+    app.turn_to(d, "Devices")
     said(d, "This computer")
     shot(d, "small-devices")
     d.key("ctrl+l")
@@ -967,7 +1003,7 @@ def on_screen(d, name):
 
 def test_export_wrong_onto_taken(d, run):
     """A wrong password is called that, even when the name is taken too."""
-    daemon = settings(d, run)
+    daemon = settings(d, run, "Vault")
     taken = os.path.join(d.env["HOME"], "taken.voult")
     with open(taken, "w") as f:
         f.write("keep me")
@@ -982,7 +1018,7 @@ def test_export_wrong_onto_taken(d, run):
 def test_sign_in_keys(d, run):
     """A sign-in done with the keyboard: focus stays by it, Enter sends the code."""
     fake_browser(d)
-    daemon = settings(d, run)
+    daemon = settings(d, run, "Sync")
     daemon.control("sign_in", mode="code")
     tab_to(d, "Connect Dropbox")
     d.key("Return")
@@ -1020,7 +1056,7 @@ def test_sign_in_escape(d, run):
 
 def test_replace_warning(d, run):
     """Without the old file: a new one is no help against whoever holds it."""
-    settings(d, run)
+    settings(d, run, "Password")
     click(d, "Replace recovery file…", "button")
     app.wait_node(d, "I have it", "button")
     said(d, "If you have it, the old file can no longer read new data or take back control, but "
@@ -1033,7 +1069,7 @@ def test_replace_warning(d, run):
 
 def test_dialog_retry_keys(d, run):
     """A button that goes with its own press leaves the keyboard in the dialog."""
-    daemon = settings(d, run)
+    daemon = settings(d, run, "Password")
     daemon.control("fail", do="take_back_choices", code="storage", message="The list did not load.")
     click(d, "Take back control…", "button")
     app.wait_node(d, "Choose file…", "button")
@@ -1121,9 +1157,11 @@ def test_restore_keys(d, run):
 
 def test_keyboard_scroll(d, run):
     """640 x 480: what Tab reaches is scrolled into view."""
-    daemon = settings(d, run)
+    daemon = settings(d, run, "Password")
     small(d)
-    for name in ("Take back control…", "Remove Chrome", "Export…"):
+    for page, name in (("Password", "Take back control…"), ("Browsers", "Remove Chrome"),
+                       ("Vault", "Remove from this computer…")):
+        app.turn_to(d, page)
         tab_to(d, name)
         time.sleep(0.4)
         shot(d, "tab-" + name.split()[0].lower())
@@ -1132,7 +1170,7 @@ def test_keyboard_scroll(d, run):
 
 def test_prompt_over_dialog(d, run):
     """A join request arriving over a dialog is on top and can be answered."""
-    daemon = settings(d, run)
+    daemon = settings(d, run, "Password")
     click(d, "Change master password…", "button")
     app.wait_node(d, "Current master password")
     daemon.control("join")
@@ -1147,7 +1185,7 @@ def test_prompt_over_dialog(d, run):
 
 def test_busy_keyboard(d, run):
     """While a dialog waits for a slow daemon the keyboard stays in it."""
-    daemon = settings(d, run)
+    daemon = settings(d, run, "Password")
     daemon.control("delay", do="change_password", seconds=4)
     click(d, "Change master password…", "button")
     app.wait_node(d, "Current master password")
@@ -1171,7 +1209,7 @@ def test_busy_keyboard(d, run):
 
 def test_lock_during_chooser(d, run):
     """Locked while choosing where to save: no file that was never taken into use."""
-    daemon = settings(d, run)
+    daemon = settings(d, run, "Password")
     click(d, "Replace recovery file…", "button")
     click(d, "I don't have it", "button")
     app.wait_node(d, "Save recovery file…", "button")
@@ -1187,7 +1225,7 @@ def test_lock_during_chooser(d, run):
 
 def test_take_back_unknown(d, run):
     """The computers must be listed before any can be removed; wrong file goes back."""
-    daemon = settings(d, run)
+    daemon = settings(d, run, "Password")
     daemon.control("fail", do="take_back_choices", code="storage", message="The list did not load.")
     click(d, "Take back control…", "button")
     app.wait_node(d, "Choose file…", "button")
@@ -1216,7 +1254,7 @@ def test_removed_keyboard(d, run):
     daemon = run("unlocked", "--items", "200")
     urls = fake_browser(d)
     daemon.app()
-    click(d, "Devices", "button")
+    app.turn_to(d, "Devices")
     click(d, "Remove Desktop in the study", "button")
     click(d, "Remove computer", "button")
     said(d, "Change these 200 passwords.")
@@ -1235,7 +1273,7 @@ def test_removed_one(d, run):
     for items, words in (("1", "Change this password."), ("0", "It had no passwords to read.")):
         daemon = run("unlocked", "--items", items)
         app_ = daemon.app()
-        click(d, "Devices", "button")
+        app.turn_to(d, "Devices")
         click(d, "Remove Desktop in the study", "button")
         click(d, "Remove computer", "button")
         said(d, words)
@@ -1260,7 +1298,7 @@ def test_join_password_forgotten(d, run):
 def test_stale_sign_in(d, run):
     """A late answer to a cancelled sign-in opens nothing."""
     urls = fake_browser(d)
-    daemon = settings(d, run)
+    daemon = settings(d, run, "Sync")
     # Long enough that "Cancel" comes before the answer on a busy computer too.
     daemon.control("delay", do="connect_mailbox", seconds=6)
     daemon.control("sign_in", mode="hang")  # or it may be done before "Cancel"
@@ -1280,13 +1318,13 @@ def test_settings_retry(d, run):
     said(d, "Settings did not load.")
     daemon.control("fail", do="settings")
     click(d, "Try again", "button")
-    app.wait_node(d, "Lock after 15 min")
+    app.wait_node(d, "Lock after", "slider")
     assert not app.find(d, "Settings did not load.")
 
 
 def test_export_replace(d, run):
     """A file that is there is replaced only after saying so in Voult."""
-    daemon = settings(d, run)
+    daemon = settings(d, run, "Vault")
     taken = os.path.join(d.env["HOME"], "taken.voult")
     with open(taken, "w") as f:
         f.write("keep me")
@@ -1329,10 +1367,10 @@ def test_recovery_lost(d, run):
     click(d, "Done", "button")
     app.gone(d, text)
     app.wait_node(d, "Add a computer", "button")
-    click(d, "Settings", "button")
+    app.turn_to(d, "Password")
     app.wait_node(d, "Replace recovery file…", "button")
     # This file was made while the other computer was a member.
-    click(d, "Devices", "button")
+    app.turn_to(d, "Devices")
     click(d, "Remove Desktop in the study", "button")
     click(d, "Remove computer", "button")
     said(d, "Your recovery file was made while Desktop in the study was in your vault.")
@@ -1489,7 +1527,7 @@ def test_drop(d, run):
     daemon.stop()
     d.wait(lambda: not d.window("^Voult$"), 10)
 
-    daemon = settings(d, run)
+    daemon = settings(d, run, "Password")
     small(d)
     click(d, "Replace recovery file…", "button")
     click(d, "I have it", "button")
@@ -1507,38 +1545,47 @@ def press(d, name):
 
 def test_keyboard_actions(d, run):
     """Every action of Settings and Devices, without a pointer."""
-    daemon = settings(d, run, "--sync", "synced")
-    for name, command in (("Lock after 5 min", "set_settings"),
-                          ("Clear the clipboard after 60 seconds", "set_settings"),
-                          ("Sync with my computers on the same network", "set_settings"),
-                          ("Sync now", "sync_now")):
+    daemon = settings(d, run, "Locking", "--sync", "synced")
+    for page, name, key, command in (
+            ("Locking", "Lock after", "Left", "set_settings"),
+            ("Locking", "Clear the clipboard after", "Right", "set_settings"),
+            ("Locking", "Lock when I am away", "space", "set_settings"),
+            ("Sync", "Sync with my computers on the same network", "space", "set_settings"),
+            ("Sync", "Sync now", "Return", "sync_now")):
+        app.turn_to(d, page)
         before = len(daemon.seen(command))
         tab_to(d, name)
-        d.key("space" if name.startswith("Sync with") else "Return")
+        d.key(key)
         d.wait(lambda: len(daemon.seen(command)) > before, 5)
+    changed = [r["settings"] for r in daemon.seen("set_settings")]
+    assert [s["idle_minutes"] for s in changed] == [5, 5, None, None], changed
+    assert changed[-1]["clear_clipboard_seconds"] == 60 and not changed[-1]["sync_nearby"], changed
+    app.turn_to(d, "Vault")
     tab_to(d, "Name")
     d.key("ctrl+a")
     d.type("Keys")
     press(d, "Rename")
     d.wait(lambda: daemon.seen("rename_vault"), 5)
-    for name, title in (("Change master password…", "Current master password"),
-                        ("Replace recovery file…", "I have it"),
-                        ("Take back control…", "Choose file…"),
-                        ("Import…", "Choose file…"),
-                        ("Export…", "Encrypted file")):
+    for page, name, title in (("Password", "Change master password…", "Current master password"),
+                              ("Password", "Replace recovery file…", "I have it"),
+                              ("Password", "Take back control…", "Choose file…"),
+                              ("Vault", "Import…", "Choose file…"),
+                              ("Vault", "Export…", "Encrypted file")):
+        app.turn_to(d, page)
         press(d, name)
         said(d, title)
         d.key("Escape")
         app.gone(d, title)
         assert focused(d)[1] == name, "%s: focus went to %r" % (name, focused(d))
-    for name, question in (("Remove Chrome", "Remove Chrome?"),
-                           ("Disconnect", "Disconnect Google Drive?")):
+    for page, name, question in (("Browsers", "Remove Chrome", "Remove Chrome?"),
+                                 ("Sync", "Disconnect", "Disconnect Google Drive?")):
+        app.turn_to(d, page)
         press(d, name)
         app.wait_node(d, question)
         d.key("Escape")
         app.gone(d, question)
 
-    click(d, "Devices", "button")
+    app.turn_to(d, "Devices")
     press(d, "Add a computer")
     said(d, "This computer can be found for")
     press(d, "Stop")
@@ -1561,22 +1608,21 @@ def test_keyboard_actions(d, run):
 
 
 def test_behind_dialog(d, run):
-    """Nothing behind a dialog reacts, the title bar's search included."""
-    daemon = settings(d, run)
-    click(d, "All items, 39", "button")
-    app.wait_node(d, "Lock", "button")
-    click(d, "Settings", "button")
+    """Nothing behind a dialog reacts, the title bar and the list of pages included."""
+    daemon = settings(d, run, "Vault")
     click(d, "Export…", "button")
     app.wait_node(d, "Master password")
     d.type("abc")
-    w = d.window("^Voult$")
-    d.click(w["x"] + w["w"] // 2, w["y"] + 24)  # the search field's place
-    time.sleep(0.3)
+    for behind in ("Lock", "Browsers", "Back to vault"):
+        app.click(d, behind, "button")
+        time.sleep(0.5)
+        assert daemon.state() == "unlocked", "Lock was pressed through the dialog"
+        assert app.find(d, "Encrypted file"), "the dialog is gone after %r" % behind
+        assert app.find(d, "Shown on all your computers."), "%r left the page" % behind
     d.type("def")
     time.sleep(0.5)
     now = focused(d)
-    assert now and now[1] != "Search", now
-    assert app.find(d, "Encrypted file"), "the dialog is gone"
+    assert now and now[1] == "Master password", now
     shot(d, "behind-dialog")
 
 
@@ -1609,8 +1655,7 @@ def test_sandboxed_browsers(d, run):
     os.makedirs(os.path.join(system, "var/lib/flatpak/app/com.brave.Browser"), exist_ok=True)
     for root, says in ((system, True), (os.path.join(d.root, "no-system"), False)):
         process = daemon.app(VOULT_SYSTEM_ROOT=root)
-        click(d, "Settings", "button")
-        said(d, "Browsers")
+        app.turn_to(d, "Browsers")
         found = [n for n in app.names(d) if "Cannot connect to Voult" in n]
         if says:
             assert found and "Chromium (Snap), Brave (Flatpak)." in found[0], found
@@ -1624,21 +1669,24 @@ def test_sandboxed_browsers(d, run):
 def test_field_heights(d, run):
     """Text fields are as high as the other controls. AT-SPI knows only the line
     of text, so the box is measured in the picture."""
-    daemon = settings(d, run)
+    daemon = settings(d, run, "Vault")
     w = d.window("^Voult$")
     path = OUT + "/field-heights.png"
-    time.sleep(0.5)
-    d.screenshot(path)
     for name, role in (("Name", "entry"), ("Search", None)):
+        if name == "Search":
+            click(d, "Back to vault", "button")
+            app.wait_node(d, "Search")
+        time.sleep(0.5)
+        d.screenshot(path)
         rect = extents(d, app.find(d, name, role))
         x = w["x"] + rect.x + rect.width - 3
         height = box_height(path, x, w["y"] + rect.y + rect.height // 2)
-        assert height == 32, (name, height)
+        assert height == 36, (name, height)
 
 
 def test_busy_focus(d, run):
     """A button that becomes busy keeps the keyboard focus."""
-    daemon = settings(d, run)
+    daemon = settings(d, run, "Password")
     daemon.control("delay", do="change_password", seconds=3)
     click(d, "Change master password…", "button")
     app.wait_node(d, "Current master password")

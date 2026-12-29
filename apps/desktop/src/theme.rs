@@ -1,68 +1,132 @@
-//! The only place with colours, sizes and type (plan 11.3, DESIGN 3).
+//! The only place with colours, sizes and type. DESIGN 3 says what each is for.
 //!
-//! Text colours may only be used on the backgrounds listed in `TEXT_PAIRS`;
+//! Text colours may only be used on the backgrounds listed in `text_pairs`;
 //! a test holds every pair to 4.5:1 and the focus ring to 3:1.
 
 use gpui::{App, Hsla, Pixels, Rems, Window, px, rgb};
 use gpui_component::{Theme, ThemeMode};
 
-pub const GROUND: u32 = 0x0C0B13;
-pub const PANEL: u32 = 0x160D1B;
-pub const SURFACE: u32 = 0x1A1A1B;
-pub const HOVER: u32 = 0x231A2A;
-pub const TEXT: u32 = 0xF2F4F7;
-/// 4.4:1 on the hover colour: never on hovered or selected rows.
-pub const MUTED: u32 = 0x7E8590;
-/// Fill only; needs a border to be seen.
-pub const ACCENT: u32 = 0x3F072C;
-pub const ACCENT_HOVER: u32 = 0x55103D;
-/// Decorative borders only.
-pub const ACCENT_LINE: u32 = 0x7C2A63;
-/// Focus rings, links and the selected marker.
-pub const ACCENT_TEXT: u32 = 0xD89AC6;
-pub const DANGER: u32 = 0xFF8F8F;
-pub const WARN: u32 = 0xE0B34E;
-/// Separators between areas.
-pub const HAIRLINE: u32 = 0x2C2533;
-/// Outlines of controls.
-pub const BORDER: u32 = 0x463D50;
+// -- elevation: the higher something lies, the lighter it is ----------------
 
-/// Muted fills of the letter tiles.
+/// The window itself: title bar and sidebar stand directly on it.
+pub const GROUND: u32 = 0x0D0D0F;
+/// Cut into a surface: text fields, tracks, the place of a password.
+pub const WELL: u32 = 0x101013;
+/// The room: the raised pane that holds the list or a page of Settings.
+pub const PANE: u32 = 0x17171A;
+/// On the table: an opened item, dialogs, menus, messages.
+pub const SHEET: u32 = 0x1F1F23;
+/// Under the pointer, and the place in the sidebar where the user is.
+pub const LIFT: u32 = 0x2A2A2F;
+/// What can be pressed.
+pub const CONTROL: u32 = 0x2F2F35;
+pub const CONTROL_HOVER: u32 = 0x3A3A41;
+pub const CONTROL_DOWN: u32 = 0x26262B;
+/// What cannot be pressed now.
+pub const CONTROL_OFF: u32 = 0x232327;
+/// The rim of a well.
+pub const EDGE: u32 = 0x3A3A41;
+/// Between rows of one group. Never around anything.
+pub const HAIRLINE: u32 = 0x2A2A2E;
+
+// -- text -------------------------------------------------------------------
+
+pub const TEXT: u32 = 0xF1F1F3;
+/// Second in rank: labels, explanations, counts. Not on `CONTROL_HOVER`.
+pub const MUTED: u32 = 0xA2A2AC;
+/// `MUTED` on the selected row.
+pub const MUTED_ON_VIOLET: u32 = 0xD0BFCB;
+/// The label of what cannot be pressed now.
+pub const TEXT_OFF: u32 = 0x8E8E98;
+pub const DANGER: u32 = 0xFF8B80;
+pub const DANGER_FILL: u32 = 0x5A2120;
+pub const DANGER_FILL_HOVER: u32 = 0x6E2A28;
+pub const WARN: u32 = 0xE3B862;
+
+// -- violet: inside the vault, only for selected, focused and switched on ---
+
+/// The selected row, selected text.
+pub const VIOLET: u32 = 0x431539;
+/// The one main action of a view inside the vault.
+pub const PLUM: u32 = 0x7A2F6C;
+pub const PLUM_HOVER: u32 = 0x8B397C;
+/// Switched on: tracks of switches and sliders, ticks.
+pub const ON: u32 = 0xA24E92;
+/// Focus rings and links.
+pub const RING: u32 = 0xDFA3CB;
+
+// -- the door: the white of the logo ----------------------------------------
+
+/// The one main action there, with `GROUND` for its label.
+pub const BRIGHT: u32 = 0xF2F4F7;
+pub const BRIGHT_HOVER: u32 = 0xFFFFFF;
+pub const BRIGHT_DOWN: u32 = 0xCFD0D6;
+
+/// Fills of the letter tiles: greys that lean to a colour.
 pub const TILES: [u32; 7] = [
-    0x4A2A45, 0x2A3A55, 0x24443A, 0x4A3A22, 0x4A2A2A, 0x33304F, 0x1F4450,
+    0x40343D, 0x303946, 0x2E3D38, 0x423B2F, 0x443432, 0x383742, 0x2D3D42,
 ];
 
 pub const FONT: &str = "Inter";
 
-/// The body text size at 100%. All sizes are relative to it (in rems), so the
-/// whole window grows with the desktop's text size.
-const BASE: f32 = 13.;
+/// 1 rem at 100%. Every size is in rems, so the whole window grows with the
+/// desktop's text size. gpui-component's own sizes expect this value.
+pub const REM: f32 = 16.;
 
 /// A length given in pixels at the usual text size.
 pub const fn at(pixels: f32) -> Rems {
-    Rems(pixels / BASE)
+    Rems(pixels / REM)
 }
 
-pub const BODY: Rems = at(13.);
-pub const SMALL: Rems = at(12.);
-pub const SECTION: Rems = at(15.);
-pub const TITLE: Rems = at(20.);
+// Type: five sizes, and nothing between them.
+pub const SMALL: Rems = at(13.);
+pub const BODY: Rems = at(15.);
+pub const SECTION: Rems = at(17.);
+pub const TITLE: Rems = at(25.);
+pub const DOOR_TITLE: Rems = at(28.);
+/// A revealed password.
+pub const SECRET: Rems = at(24.);
 
-pub const CONTROL: Rems = at(32.);
-pub const TALL_ROW: Rems = at(48.);
-pub const TITLE_BAR: Rems = at(48.);
-pub const SIDEBAR: Rems = at(200.);
-pub const LIST: Rems = at(320.);
-pub const RADIUS: Pixels = px(6.);
-pub const WINDOW_RADIUS: Pixels = px(10.);
+pub const CONTROL_HEIGHT: Rems = at(36.);
+/// Controls at the door.
+pub const DOOR_CONTROL: Rems = at(46.);
+pub const ROW: Rems = at(60.);
+pub const TITLE_BAR: Rems = at(52.);
+/// The band above the list and the sheet.
+pub const HEADER: Rems = at(68.);
+/// Around the pane, and between it and what lies on it.
+pub const GAP: Rems = at(8.);
+pub const SHEET_WIDTH: Rems = at(480.);
 
-/// Too narrow for three columns: a small window, or large text.
+pub const RADIUS: Pixels = px(8.);
+pub const SHEET_RADIUS: Pixels = px(12.);
+pub const PANE_RADIUS: Pixels = px(14.);
+pub const WINDOW_RADIUS: Pixels = px(14.);
+
+/// No room for the list beside an open item: a small window, or large text.
 pub fn narrow(window: &Window) -> bool {
-    window.viewport_size().width < window.rem_size() * 60.
+    window.viewport_size().width < window.rem_size() * 64.
+}
+
+/// Not even room for long names in the sidebar.
+pub fn tight(window: &Window) -> bool {
+    window.viewport_size().width < window.rem_size() * 50.
+}
+
+pub fn sidebar_width(window: &Window) -> Rems {
+    at(if tight(window) { 164. } else { 232. })
 }
 
 pub fn color(hex: u32) -> Hsla {
     rgb(hex).into()
+}
+
+/// The shadow under a sheet, a dialog or a message.
+pub fn shadow() -> Vec<gpui::BoxShadow> {
+    let layer = |y, blur, much| {
+        gpui::BoxShadow::new(px(0.), px(y), gpui::black().opacity(much)).blur_radius(px(blur))
+    };
+    vec![layer(1., 2., 0.35), layer(12., 32., 0.42)]
 }
 
 /// Loads Inter and points gpui-component's theme at our tokens.
@@ -90,73 +154,78 @@ pub fn load(cx: &mut App) {
 /// Again whenever the desktop's text size changes.
 pub fn apply(cx: &mut App) {
     Theme::change(ThemeMode::Dark, None, cx);
-    let size = px(BASE * cx.text_scale_factor());
+    let size = px(REM * cx.text_scale_factor());
     Theme::update(cx, |t| {
         t.font_family = FONT.into();
         // Root makes this the rem size of every window.
         t.font_size = size;
         t.radius = RADIUS;
         t.window_radius = WINDOW_RADIUS;
-        t.focus_ring = true;
-        t.shadow = false;
+        // A field shows focus by its rim alone, as `SecretField` does.
+        t.focus_ring = false;
+        t.shadow = true;
         let c = &mut t.colors;
-        c.background = color(GROUND);
+        c.background = color(PANE);
         c.foreground = color(TEXT);
-        c.muted = color(SURFACE);
+        c.muted = color(LIFT);
         c.muted_foreground = color(MUTED);
         c.border = color(HAIRLINE);
-        c.window_border = color(BORDER);
-        c.input = color(BORDER);
-        c.ring = color(ACCENT_TEXT);
+        c.window_border = color(EDGE);
+        c.input = color(EDGE);
+        c.ring = color(RING);
         c.caret = color(TEXT);
-        c.selection = color(ACCENT_LINE);
-        c.link = color(ACCENT_TEXT);
-        c.popover = color(SURFACE);
+        c.selection = color(PLUM);
+        c.link = color(RING);
+        c.popover = color(SHEET);
         c.popover_foreground = color(TEXT);
-        c.accent = color(ACCENT);
+        // What gpui-component calls accent is the row under the pointer.
+        c.accent = color(CONTROL_HOVER);
         c.accent_foreground = color(TEXT);
-        c.primary = color(ACCENT);
-        c.primary_hover = color(ACCENT_HOVER);
-        c.primary_active = color(ACCENT_HOVER);
+        c.primary = color(PLUM);
+        c.primary_hover = color(PLUM_HOVER);
+        c.primary_active = color(PLUM);
         c.primary_foreground = color(TEXT);
-        c.secondary = color(SURFACE);
-        c.secondary_hover = color(HOVER);
-        c.secondary_active = color(HOVER);
+        c.secondary = color(CONTROL);
+        c.secondary_hover = color(CONTROL_HOVER);
+        c.secondary_active = color(CONTROL_DOWN);
         c.secondary_foreground = color(TEXT);
         c.danger = color(DANGER);
         c.danger_foreground = color(GROUND);
         c.warning = color(WARN);
-        c.scrollbar_thumb = color(BORDER);
-        c.scrollbar_thumb_hover = color(MUTED);
+        c.scrollbar_thumb = color(CONTROL_HOVER);
+        c.scrollbar_thumb_hover = color(TEXT_OFF);
     });
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
 
-    const DARK: [u32; 3] = [GROUND, PANEL, SURFACE];
+    const SURFACES: [u32; 4] = [GROUND, WELL, PANE, SHEET];
+    const FILLS: [u32; 5] = [LIFT, CONTROL, CONTROL_HOVER, CONTROL_DOWN, VIOLET];
 
     /// Every text colour with every background it is drawn on.
     fn text_pairs() -> Vec<(u32, u32)> {
-        let lifted = [GROUND, PANEL, SURFACE, HOVER, ACCENT];
         let mut pairs: Vec<(u32, u32)> = Vec::new();
-        pairs.extend(lifted.map(|bg| (TEXT, bg)));
-        pairs.extend(lifted.map(|bg| (ACCENT_TEXT, bg)));
-        pairs.extend(DARK.map(|bg| (MUTED, bg)));
-        pairs.extend(DARK.map(|bg| (WARN, bg)));
-        pairs.extend(DARK.map(|bg| (DANGER, bg)));
-        pairs.push((DANGER, HOVER));
-        pairs.push((TEXT, ACCENT_HOVER));
-        // Selected text inside an input, and the letter tiles.
-        pairs.push((TEXT, ACCENT_LINE));
+        let all = || SURFACES.into_iter().chain(FILLS);
+        pairs.extend(all().map(|bg| (TEXT, bg)));
+        pairs.extend(all().map(|bg| (RING, bg)));
+        for bg in SURFACES.into_iter().chain([LIFT]) {
+            pairs.extend([MUTED, WARN, DANGER].map(|fg| (fg, bg)));
+        }
+        pairs.extend([(DANGER, CONTROL), (DANGER, CONTROL_HOVER), (WARN, VIOLET)]);
+        pairs.extend([(TEXT, DANGER_FILL), (TEXT, DANGER_FILL_HOVER)]);
+        pairs.push((MUTED_ON_VIOLET, VIOLET));
+        pairs.extend([VIOLET, PLUM, PLUM_HOVER].map(|bg| (TEXT, bg)));
+        pairs.push((TEXT_OFF, CONTROL_OFF));
+        pairs.extend([BRIGHT, BRIGHT_HOVER, BRIGHT_DOWN].map(|bg| (GROUND, bg)));
         pairs.extend(TILES.map(|bg| (TEXT, bg)));
         // The close button under the pointer.
         pairs.push((GROUND, DANGER));
         pairs
     }
 
-    fn luminance(hex: u32) -> f64 {
+    pub fn luminance(hex: u32) -> f64 {
         let channel = |shift: u32| {
             let c = f64::from((hex >> shift) & 0xFF) / 255.;
             if c <= 0.04045 {
@@ -168,7 +237,7 @@ mod tests {
         0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
     }
 
-    fn contrast(a: u32, b: u32) -> f64 {
+    pub fn contrast(a: u32, b: u32) -> f64 {
         let (a, b) = (luminance(a), luminance(b));
         (a.max(b) + 0.05) / (a.min(b) + 0.05)
     }
@@ -183,9 +252,18 @@ mod tests {
 
     #[test]
     fn the_focus_ring_stands_out() {
-        for bg in [GROUND, PANEL, SURFACE, HOVER, ACCENT] {
-            let ratio = contrast(ACCENT_TEXT, bg);
+        for bg in SURFACES.into_iter().chain(FILLS) {
+            let ratio = contrast(RING, bg);
             assert!(ratio >= 3., "ring on {bg:06X} is {ratio:.2}:1");
+        }
+    }
+
+    /// What tells a control's state apart must be seen without its text.
+    #[test]
+    fn switched_on_is_seen() {
+        for bg in [WELL, PANE, SHEET] {
+            let ratio = contrast(ON, bg);
+            assert!(ratio >= 3., "on {bg:06X} is {ratio:.2}:1");
         }
     }
 }

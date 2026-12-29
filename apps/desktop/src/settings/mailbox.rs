@@ -6,7 +6,7 @@ use gpui_component::input::{InputEvent, InputState};
 use voult_proto::Text;
 use voult_proto::app::{Provider, Reply, Request, SigningIn, SyncState};
 
-use super::common::{actions, muted, provider_name};
+use super::common::{actions, entry, muted, provider_name, ruled};
 use crate::daemon;
 use crate::ui;
 
@@ -23,6 +23,8 @@ pub struct MailboxConnect {
     /// when the one it was on is replaced.
     first: FocusHandle,
     error: Option<SharedString>,
+    /// Shown as rows of the Sync page, not as the buttons of a step at the door.
+    on_page: bool,
     /// Answers to a cancelled or repeated sign-in are ignored.
     attempt: u64,
     _sub: Subscription,
@@ -64,8 +66,24 @@ impl MailboxConnect {
             code: None,
             first: cx.focus_handle(),
             error: None,
+            on_page: false,
             attempt: 0,
             _sub: sub,
+        }
+    }
+
+    /// For the Sync page: see `on_page`.
+    pub fn on_page(mut self) -> Self {
+        self.on_page = true;
+        self
+    }
+
+    /// A button here: at the door they are as high as its other controls.
+    fn button(&self, id: &'static str, label: &'static str) -> ui::Button {
+        let button = ui::button(id, label);
+        match self.on_page {
+            true => button,
+            false => button.tall(),
         }
     }
 
@@ -194,26 +212,58 @@ impl MailboxConnect {
 
     fn choices(&self, cx: &mut Context<Self>) -> Div {
         let choice = |id, label, provider, cx: &mut Context<Self>| {
-            ui::button(id, label).on_click(
+            self.button(id, label).on_click(
                 cx.listener(move |this, _, window, cx| this.connect(provider, window, cx)),
             )
         };
-        actions()
-            .child(choice("drive", "Connect Google Drive", Provider::Drive, cx).focus(&self.first))
-            .child(choice("dropbox", "Connect Dropbox", Provider::Dropbox, cx))
+        if !self.on_page {
+            return actions()
+                .child(
+                    choice("drive", "Connect Google Drive", Provider::Drive, cx).focus(&self.first),
+                )
+                .child(choice("dropbox", "Connect Dropbox", Provider::Dropbox, cx));
+        }
+        // A row each: the provider's name, and the button that connects it.
+        let row = |id, provider, cx: &mut Context<Self>| {
+            let name = provider_name(provider);
+            let connect = choice(id, "Connect", provider, cx).name(format!("Connect {name}"));
+            let connect = match provider {
+                Provider::Drive => connect.focus(&self.first),
+                _ => connect,
+            };
+            entry(
+                "cloud",
+                ui::text(name).font_weight(FontWeight::MEDIUM),
+                div(),
+                div().child(connect),
+            )
+        };
+        div()
+            .flex()
+            .flex_col()
+            .child(row("drive", Provider::Drive, cx))
+            .child(row("dropbox", Provider::Dropbox, cx))
     }
 }
 
 impl Render for MailboxConnect {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let state = signing_in(cx);
-        let column = div().flex().flex_col().gap_3();
+        // On the page, everything but the two rows is set off by a line.
+        let resting = state.is_none() && !self.asking;
+        let column = match self.on_page && !resting {
+            true => ruled().py_5(),
+            false => div(),
+        };
+        let column = column.flex().flex_col().gap_3();
         // The daemon does not say which one, if another view asked for it.
         let name = self.provider.map_or("your account", provider_name);
-        let cancel = ui::button("stop", "Cancel")
+        let cancel = self
+            .button("stop", "Cancel")
             .on_click(cx.listener(|this, _, window, cx| this.cancel(window, cx)));
         let again = self.url.clone().map(|url| {
-            ui::button("reopen", "Open the page again").on_click(move |_, _, cx| cx.open_url(&url))
+            self.button("reopen", "Open the page again")
+                .on_click(move |_, _, cx| cx.open_url(&url))
         });
         let column = match state {
             None if !self.asking => column.child(self.choices(cx)),
@@ -241,10 +291,10 @@ impl Render for MailboxConnect {
                     .child(muted(format!(
                         "Sign in to {name} in your browser and paste the code it shows."
                     )))
-                    .child(ui::text_field("Code", &code))
+                    .child(ui::text_field("Code", &code).max_w(crate::theme::at(420.)))
                     .child(
                         actions().child(cancel).children(again).child(
-                            ui::button("send-code", "Continue")
+                            self.button("send-code", "Continue")
                                 .on_click(cx.listener(|this, _, _, cx| this.send_code(cx))),
                         ),
                     )
@@ -261,13 +311,18 @@ impl Render for MailboxConnect {
                     )))
                     .child(match provider {
                         Some(provider) => actions().child(cancel).child(
-                            ui::button("retry", "Try again")
+                            self.button("retry", "Try again")
                                 .focus(&self.first)
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.connect(provider, window, cx)
                                 })),
                         ),
-                        None => self.choices(cx).child(cancel),
+                        None => div()
+                            .flex()
+                            .flex_col()
+                            .gap_3()
+                            .child(self.choices(cx))
+                            .child(actions().child(cancel)),
                     })
             }
         };
