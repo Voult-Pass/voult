@@ -22,7 +22,8 @@ sys.dont_write_bytecode = True
 os.environ.setdefault("VOULT_TEST_OUT", "/tmp/claude-1000/voult/m3-items/tests")
 
 from desktop import Desktop  # noqa: E402
-from test_app import OUT, Daemon, Skip, atspi, click, find, gone, names, nodes, wait_node  # noqa: E402
+import test_app as app  # noqa: E402
+from test_app import OUT, Daemon, Skip, atspi, find, gone, names, nodes, wait_node  # noqa: E402
 
 GITHUB_PASSWORD = "pw-00-Xy7!quartz"
 
@@ -30,14 +31,29 @@ GITHUB_PASSWORD = "pw-00-Xy7!quartz"
 def start(d, run, *args, small=False, **env):
     daemon = run("unlocked", *args)
     daemon.app(**env)
-    # One pane at a time: opening an item takes Enter, the list a step back.
-    d.narrow = small
     if small:
         d.eval("const w = global.get_window_actors()[0].meta_window; w.unmaximize(3);"
                "w.move_resize_frame(true, 100, 80, 640, 480); true")
         time.sleep(0.5)
     wait_node(d, "Lock", "button")
     return daemon
+
+
+def click(d, name, role=None):
+    """Clicks the node, first scrolling the sheet if it lies below its foot."""
+    at = None
+    for _ in range(40):
+        rect = wait_node(d, name, role).get_component_iface().get_extents(
+            atspi(d).CoordType.WINDOW)
+        w = d.window("^Voult$")
+        # Not the sidebar, and not what no longer moves: the editor's own foot.
+        if rect.y + rect.height < w["h"] - 90 or rect.x < 230 or rect.y == at:
+            break
+        at = rect.y
+        d.move(w["x"] + rect.x + rect.width // 2, w["y"] + w["h"] // 2)
+        d.scroll(60)
+        time.sleep(0.2)
+    app.click(d, name, role)
 
 
 def confirm(d, name):
@@ -66,17 +82,30 @@ def item_id(daemon, title, where="items"):
     return next(r["id"] for r in daemon.request({"do": "list"})[where] if r["title"] == title)
 
 
+def selected(d):
+    """The names of the selected rows."""
+    state = atspi(d).StateType.SELECTED
+    return [n for r, n, node in nodes(d)
+            if r == "list item" and node.get_state_set().contains(state)]
+
+
+def nothing_open(d):
+    """No item on the sheet and no row selected."""
+    d.wait(lambda: not selected(d) and not find(d, "Edit", "button")
+           and find(d, "Items", "list box"), 10, step=0.2)
+
+
 def open_item(d, query, title):
-    """Searches and moves into the results, as a user would."""
+    """Searches, moves into the results and opens the first, as a user would."""
     d.key("ctrl+f")
     d.key("ctrl+a")
     d.type(query)
     time.sleep(0.2)
     d.key("Down")
-    if d.narrow:
-        time.sleep(0.2)
-        d.key("Return")
+    time.sleep(0.2)
+    d.key("Return")
     wait_node(d, title, "label")
+    wait_node(d, "Edit", "button")
 
 
 def clipboard(d):
@@ -111,9 +140,10 @@ def no_secret(d, *secrets):
             assert secret not in name and secret not in (value or ""), (role, name, value)
 
 
-def github_row(daemon):
-    """One computer cannot make two versions, so the real vault has none."""
-    return "GitHub, sam@example.com" + (", two versions" if daemon.kind == "fake" else "")
+def of_github(daemon):
+    """What the buttons of its password are called: with two versions, each
+    names its computer."""
+    return "version from Laptop" if daemon.kind == "fake" else "password"
 
 
 def needs_two_versions(daemon):
@@ -128,10 +158,10 @@ def test_browse(d, run):
     """Nothing is selected until Down; secrets are fetched only when asked."""
     daemon = start(d, run)
     wait_node(d, "All items, 39")
-    wait_node(d, "Nothing selected")
+    nothing_open(d)
     d.screenshot(OUT + "/list.png")
     open_item(d, "github", "GitHub")
-    wait_node(d, "Reveal password", "button")
+    wait_node(d, "Reveal " + of_github(daemon), "button")
     assert not daemon.seen("reveal"), daemon.seen("reveal")
     d.screenshot(OUT + "/details.png")
 
@@ -141,11 +171,11 @@ def test_browse(d, run):
     d.wait(lambda: daemon.seen("copied"), 5)
     d.key("ctrl+shift+c")
     d.wait(lambda: clipboard(d) == "sam@example.com", 5)
-    click(d, "Copy password", "button")
+    click(d, "Copy " + of_github(daemon), "button")
     d.wait(lambda: clipboard(d) == GITHUB_PASSWORD, 5)
 
-    click(d, "Reveal password", "button")
-    wait_node(d, "Hide password", "button")
+    click(d, "Reveal " + of_github(daemon), "button")
+    wait_node(d, "Hide " + of_github(daemon), "button")
     no_secret(d, GITHUB_PASSWORD, "quartz", "Recovery codes")
     d.screenshot(OUT + "/revealed.png")
     click(d, "Reveal notes", "button")
@@ -155,8 +185,8 @@ def test_browse(d, run):
     # Another item: hidden again, and still hidden on the way back.
     open_item(d, "bank", "Bank")
     open_item(d, "github", "GitHub")
-    wait_node(d, "Reveal password", "button")
-    assert not find(d, "Hide password")
+    wait_node(d, "Reveal " + of_github(daemon), "button")
+    assert not find(d, "Hide " + of_github(daemon))
 
 
 def test_auto_hide(d, run):
@@ -233,7 +263,10 @@ def test_edit(d, run):
     click(d, "Add website", "button")
     d.type("second.example")
     click(d, "Add sign-in", "button")
-    click(d, "Sign-in 1 provider", "button")
+    tab_to(d, "Sign-in 1 provider")
+    d.move(400, 500)  # a pointer over the menu would choose in it
+    d.key("Return")
+    time.sleep(0.5)
     d.key("Down")
     d.key("Down")
     d.key("Return")
@@ -309,7 +342,8 @@ def test_new(d, run):
     click(d, "Generate", "button")
     wait_node(d, "20 characters")
     wait_node(d, "Strength: Strong")
-    click(d, "Longer", "button")
+    tab_to(d, "Password length")
+    d.key("Right")
     wait_node(d, "24 characters")
     d.screenshot(OUT + "/generator-small.png")
     click(d, "Save", "button")
@@ -374,9 +408,9 @@ def test_unsaved(d, run):
     daemon.request({"do": "save_folder", "folder": None, "name": "Elsewhere"})
     wait_node(d, "Elsewhere, 0")
     click(d, "Settings", "button")
-    click(d, "All items, 39", "button")
+    click(d, "Back to vault", "button")
     wait_node(d, "New item")
-    click(d, github_row(daemon))
+    click(d, "Bank, sam.w")
     wait_node(d, "Discard your changes?")
     d.key("Escape")
     gone(d, "Discard your changes?")
@@ -388,7 +422,7 @@ def test_unsaved(d, run):
     d.type("Never")
     click(d, "Cancel", "button")
     click(d, "Discard", "button")
-    wait_node(d, "Nothing selected")
+    nothing_open(d)
     assert len(daemon.seen("save")) == 1
 
 
@@ -400,7 +434,7 @@ def test_folders(d, run):
     d.type("Travel")
     d.key("Return")
     wait_node(d, "Travel, 0")
-    wait_node(d, "This folder is empty.")
+    wait_node(d, "This folder is empty")
     # A new item starts in the open folder.
     d.key("ctrl+n")
     wait_node(d, "Folder, Travel", "button")
@@ -507,20 +541,22 @@ def test_keyboard(d, run):
     daemon = start(d, run)
     d.type("bank")
     d.key("Down")
-    wait_node(d, "Bank", "label")
+    d.wait(lambda: selected(d) == ["Bank, sam.w"], 5, step=0.2)
+    assert not find(d, "Edit", "button"), "Down alone opened the item"
     d.key("Return")
+    wait_node(d, "Bank", "label")
     d.wait(lambda: "Edit" in focused(d), 5, step=0.2)
     tab_to(d, "Copy password")
     d.key("Return")
     d.wait(lambda: clipboard(d) == "pw-01-Xy7!quartz", 5)
     d.screenshot(OUT + "/focus-ring.png")
     d.key("Escape")  # to the list
-    d.wait(lambda: "Edit" not in focused(d), 5, step=0.2)
-    assert find(d, "Bank", "label")
+    gone(d, "Edit")
+    assert selected(d) == ["Bank, sam.w"], selected(d)
     d.key("Escape")  # clears the selection
-    wait_node(d, "Nothing selected")
+    nothing_open(d)
     d.key("Escape")  # clears the search
-    d.wait(lambda: find(d, github_row(daemon)), 5, step=0.2)
+    wait_node(d, "Airline, sam@example.com")
     assert not daemon.seen("reveal") or daemon.seen("reveal")[0]["field"] == "password"
 
 
@@ -528,8 +564,8 @@ def test_lock(d, run):
     """A lock drops the details, the editor and what was revealed."""
     daemon = start(d, run)
     open_item(d, "github", "GitHub")
-    click(d, "Reveal password", "button")
-    wait_node(d, "Hide password", "button")
+    click(d, "Reveal " + of_github(daemon), "button")
+    wait_node(d, "Hide " + of_github(daemon), "button")
     d.key("ctrl+e")
     d.type("zz")
     d.key("ctrl+l")
@@ -537,7 +573,7 @@ def test_lock(d, run):
     assert not any("GitHub" in n or "Edit item" in n for n in names(d)), names(d)
     d.type("correct horse battery")
     d.key("Return")
-    wait_node(d, "Nothing selected")
+    nothing_open(d)
 
 
 def test_icons(d, run):
@@ -597,6 +633,8 @@ def test_many(d, run):
     wait_node(d, "Login 1999, user1999@example.com")
     d.screenshot(OUT + "/many.png")
     d.key("Down")
+    time.sleep(0.2)
+    d.key("Return")
     wait_node(d, "Login 1999", "label")
     d.key("ctrl+f")
     d.key("ctrl+a")
@@ -622,7 +660,7 @@ def test_double_click(d, run):
     time.sleep(1)
     assert len(daemon.seen("trash")) == 1, daemon.seen("trash")
 
-    click(d, github_row(daemon))
+    open_item(d, "github", "GitHub")
     click(d, "History", "button")
     wait_node(d, "History of GitHub")
     double(d, "Restore password 2")
@@ -706,7 +744,7 @@ def test_elsewhere(d, run):
     work = next(f["id"] for f in daemon.request({"do": "list"})["folders"] if f["name"] == "Work")
     daemon.request({"do": "trash_folder", "folder": work})
     wait_node(d, "All items, 31")
-    gone(d, "This folder is empty.")
+    gone(d, "This folder is empty")
     wait_node(d, "Bank, sam.w")
 
     open_item(d, "second shop", "Second shop")
@@ -719,7 +757,6 @@ def test_focus_kept(d, run):
     """A button that goes away hands focus on, so Esc still steps back."""
     needs_two_versions(start(d, run))
     open_item(d, "github", "GitHub")
-    d.key("Return")
     d.wait(lambda: "Edit" in focused(d), 5, step=0.2)
     tab_to(d, "History")
     d.key("Return")
@@ -808,7 +845,7 @@ def test_daemon_dies(d, run):
 def test_empty(d, run):
     start(d, run, "--items", "0", small=True)
     wait_node(d, "All items, 0")
-    wait_node(d, "Press Ctrl+N to add your first one.")
+    wait_node(d, "Your vault is ready for its first login")
     d.screenshot(OUT + "/empty.png")
     d.key("Down")
     d.key("Delete")

@@ -36,7 +36,7 @@ DISABLED = {
     "change-password": {"Change password"},
     "export": {"Export\u2026"},
     "remove-here": {"Remove from this computer"},
-    "settings": {"Rename"},
+    "settings-vault": {"Rename"},
     "take-back": {"Take back control"},
 }
 
@@ -160,14 +160,20 @@ def editor(d):
     wait_node(d, "New item")
 
 
-def settings(d):
-    press(d, "Settings")
-    wait_node(d, "Lock after 15 min")
-
-
-def in_settings(button, shows):
+def page(name):
+    """A page of Settings, through the list of them."""
     def steps(d):
-        settings(d)
+        press(d, "Settings")
+        wait_node(d, "Back to vault", "button")
+        press(d, name)
+        wait_node(d, app.PAGES[name], "label")
+
+    return steps
+
+
+def in_page(name, button, shows):
+    def steps(d):
+        page(name)(d)
         press(d, button)
         wait_node(d, shows)
 
@@ -175,7 +181,7 @@ def in_settings(button, shows):
 
 
 def devices(d):
-    press(d, "Devices")
+    page("Devices")(d)
     wait_node(d, "Add a computer", "button")
 
 
@@ -225,7 +231,7 @@ def trash(d):
 
 
 def take_back(d):
-    settings(d)
+    page("Password")(d)
     press(d, "Take back control\u2026")
     wait_node(d, "Choose file\u2026", "button")
 
@@ -255,12 +261,13 @@ SCREENS = {
     "devices": ("unlocked", [], devices),
     "rename-device": ("unlocked", [], device_dialog("Rename Desktop in the study")),
     "remove-device": ("unlocked", [], device_dialog("Remove Desktop in the study")),
-    "settings": ("unlocked", ["--sync", "synced"], settings),
-    "change-password": ("unlocked", [], in_settings("Change master password\u2026", "Cancel")),
-    "replace-recovery": ("unlocked", [], in_settings("Replace recovery file\u2026", "I have it")),
+    **{"settings-" + name.lower(): ("unlocked", ["--sync", "synced"], page(name))
+       for name in app.PAGES if name != "Devices"},
+    "change-password": ("unlocked", [], in_page("Password", "Change master password\u2026", "Cancel")),
+    "replace-recovery": ("unlocked", [], in_page("Password", "Replace recovery file\u2026", "I have it")),
     "take-back": ("unlocked", [], take_back),
-    "export": ("unlocked", [], in_settings("Export\u2026", "Cancel")),
-    "import": ("unlocked", [], in_settings("Import\u2026", "Cancel")),
+    "export": ("unlocked", [], in_page("Vault", "Export\u2026", "Cancel")),
+    "import": ("unlocked", [], in_page("Vault", "Import\u2026", "Cancel")),
     "join-dialog": ("unlocked", ["--join-prompt"], nothing),
     "browser-dialog": ("unlocked", ["--browser-prompt"], nothing),
     "removed": ("removed", [], nothing),

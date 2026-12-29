@@ -128,6 +128,14 @@ def press(d, name, timeout=20):
     time.sleep(0.3)
 
 
+def page(d, name):
+    """A page of Settings, from anywhere, through the list of pages."""
+    if not app.find(d, "Back to vault", "button"):
+        press(d, "Settings")
+    press(d, name)
+    app.wait_node(d, app.PAGES[name], "label")
+
+
 def focus(d, name):
     app.wait_node(d, name)
     items.tab_to(d, name)
@@ -229,7 +237,7 @@ def test_first(d, world):
     shot(d, "9-item")
 
     # Drive, optional.
-    press(d, "Settings")
+    page(d, "Sync")
     press(d, "Connect Google Drive")
     sign_in(d)
     a.use()
@@ -437,12 +445,14 @@ def test_second(d, world):
     shot(d, "2-6-b-vault")
     d.type("quince")
     d.key("Down")
+    time.sleep(0.2)
+    d.key("Return")
     app.wait_node(d, TITLE, "label")
     d.key("ctrl+c")
     d.wait(lambda: items.clipboard(d) == SECRET, 5)
     shot(d, "2-7-b-item")
     a.use()
-    press(d, "Devices")
+    page(d, "Devices")
     screens.said(d, COMPUTER_B)
     shot(d, "2-8-a-devices")
     b.quit()
@@ -500,7 +510,7 @@ def test_import(d, world):
         d.type(world["password"])
         d.key("Return")
     app.wait_node(d, "Lock", "button")
-    press(d, "Settings")
+    page(d, "Vault")
     total = len(a.ask("list")["items"])
     for n, (source, path) in enumerate(import_files(d.env["HOME"]).items()):
         press(d, "Import…")
@@ -527,7 +537,8 @@ def test_import(d, world):
         assert (row["username"], row["urls"]) == (username, [url.removesuffix("/login")]), row
         got = a.ask("reveal", item=row["id"], field="password", version=0)
         assert got == password, title
-    press(d, "All items, %d" % total)
+    press(d, "Back to vault")
+    app.wait_node(d, "All items, %d" % total)
     shot(d, "import-list")
 
 
@@ -580,11 +591,11 @@ def test_close(d, world):
     press(d, "Settings")
     closes("settings")
     main_window()
-    press(d, "Settings")
+    page(d, "Password")
     press(d, "Change master password…")
     closes("password dialog")
     main_window()
-    press(d, "Settings")
+    page(d, "Password")
     press(d, "Replace recovery file…")
     press(d, "I have it")
     press(d, "Choose file…")
@@ -593,7 +604,7 @@ def test_close(d, world):
     d.wait(lambda: not d.window("Open File"), 10)
     closes("recovery dialog after the file chooser")
     main_window()
-    press(d, "Devices")
+    page(d, "Devices")
     closes("devices")
     main_window()
     d.key("ctrl+l")
