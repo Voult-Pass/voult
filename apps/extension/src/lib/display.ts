@@ -21,7 +21,21 @@ export function vaultName(vaults: VaultName[], selected: VaultId | null): string
 }
 
 export function providerLabel(provider: SsoProvider): string {
-  return { google: "Google", github: "GitHub", apple: "Apple", microsoft: "Microsoft", custom: "SSO" }[provider];
+  return {
+    google: "Google",
+    github: "GitHub",
+    apple: "Apple",
+    microsoft: "Microsoft",
+    facebook: "Facebook",
+    x: "X",
+    linkedin: "LinkedIn",
+    gitlab: "GitLab",
+    bitbucket: "Bitbucket",
+    discord: "Discord",
+    slack: "Slack",
+    amazon: "Amazon",
+    custom: "SSO",
+  }[provider];
 }
 
 /** `https://www.github.com/login` -> `github.com`. */

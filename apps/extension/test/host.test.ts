@@ -47,7 +47,7 @@ const code = (wanted: string) => (e: unknown) => e instanceof HostError && e.cod
 test("replies are matched by id, in any order", async (t) => {
   const { host, ports } = setup(t);
   const a = host.request({ do: "folders" }, "folders");
-  const b = host.request({ do: "generate", options: {} }, "secret");
+  const b = host.request({ do: "generate", symbols: null, options: { length: 20, lowercase: true, uppercase: true, digits: true, symbols: true, avoid_ambiguous: true } }, "secret");
   assert.deepEqual(ports[0].sent[0], { id: 1, body: { do: "folders" } });
   ports[0].say(ok(2, { is: "secret", with: "pw" }));
   ports[0].say(ok(1, { is: "folders", with: { folders: [], default: null } }));

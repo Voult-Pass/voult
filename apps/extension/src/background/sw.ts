@@ -5,8 +5,17 @@
 
 import { Host, HostError, type PortLike } from "./host.ts";
 import { cachedIcons, type Site } from "./icons.ts";
-import { TabMemory } from "./memory.ts";
-import type { DaemonEvent, HostControl, ItemId, Login, VaultId, VaultName } from "./protocol.ts";
+import { TabMemory, type Submitted } from "./memory.ts";
+import type {
+  DaemonEvent,
+  HostControl,
+  ItemId,
+  Login,
+  PasswordOptions,
+  SsoProvider,
+  VaultId,
+  VaultName,
+} from "./protocol.ts";
 import { browserName, inFolder, vaultName } from "../lib/display.ts";
 import { fits, MAX_ACCOUNT, MAX_FOLDER_ID, MAX_ORIGIN, MAX_PASSWORD, MAX_USERNAME } from "../lib/limits.ts";
 import {
@@ -20,6 +29,7 @@ import {
   type PopupStatus,
   type Status,
   type Suggestions,
+  type Waiting,
 } from "../lib/messages.ts";
 
 const HOST = "app.voult.host";
@@ -28,6 +38,9 @@ const START_WAIT = 8_000;
 const MAX_PAGES = 1_000;
 /** Origins or icons in one message; the daemon takes 100. */
 const ICONS = 100;
+const BADGE = "#7c2a63";
+/** Symbols a site may allow, as the daemon is told them. */
+const MAX_SYMBOLS = 128;
 
 let status: Status = "connecting";
 /** The daemon was greeted before it had a vault, so it could not ask to allow us. */
@@ -44,7 +57,14 @@ let selected: VaultId | null = null;
 let epoch = 0;
 /** Sites already looked for among Chrome's icons. Forgotten on lock. */
 const tried = new Set<string>();
-const tabs = new TabMemory();
+const tabs = new TabMemory(Date.now, (tab) => {
+  badge(tab);
+  changed();
+});
+/** `captured origin\npage origin` to whether the daemon calls them one site. */
+const sites = new Map<string, boolean>();
+/** Which tab opened which, for windows that close themselves. */
+const openers = new Map<number, number>();
 /** Settles once the current port's daemon connection has been greeted. */
 let greeting: Promise<void> = Promise.resolve();
 let greeted: () => void = () => undefined;
@@ -75,6 +95,7 @@ const host = new Host(() => chrome.runtime.connectNative(HOST) as unknown as Por
 function forget(): void {
   epoch++;
   tried.clear();
+  sites.clear();
   tabs.forgetChosen();
   closeAll();
   void chrome.storage.session.remove("folder");
@@ -262,7 +283,9 @@ async function findIcons(): Promise<void> {
 
 /** The icon of the page the user is on. `sender.url` is Chrome's, not the page's. */
 function learnIcon({ origin }: Target, sender: chrome.runtime.MessageSender): void {
-  void keepIcons([{ origin, pages: [...(sender.url ? [sender.url] : []), `${origin}/`] }]);
+  // A login is saved under where it was typed, which may not be this page.
+  const here = sender.url && sender.origin === origin ? [sender.url] : [];
+  void keepIcons([{ origin, pages: [...here, `${origin}/`] }]);
 }
 
 /** Takes suggestions and cards, with their usernames, off every page. */
@@ -424,82 +447,185 @@ async function destinations(): Promise<Pick<Card, "folders" | "folder">> {
   return { folders: reply.folders, folder: reply.folders.some((f) => f.id === wanted) ? wanted : null };
 }
 
-/** What this document should offer to save, if anything. */
-async function card(target: Target, midChoice: boolean): Promise<Card | null> {
-  const asked = epoch;
-  // Named on the card when there is a choice of where it could have gone.
-  const vault = vaults.length > 1 ? (vaultName(vaults, selected) ?? undefined) : undefined;
-  const submitted = tabs.get(target.tab, "submitted");
-  if (submitted?.origin === target.origin) {
-    const offer = await host.request({ do: "check_login", ...submitted }, "save_offer");
-    // "Nothing to save" in one vault must not drop it for the next.
-    sameVault(asked);
-    if (offer.offer === "nothing") {
-      tabs.delete(target.tab, "submitted");
-      return null;
-    }
-    const where = await destinations();
-    if (offer.offer === "update") {
-      // An update never moves the login, so only its own folder is shown.
-      const login = (await host.request({ do: "logins_for", origin: target.origin }, "logins")).find(
-        (l) => l.item === offer.item,
-      );
-      where.folder = login?.folder ?? null;
-    }
-    // Folders and the offer must be of the vault the card names.
-    sameVault(asked);
-    return { kind: offer.offer, origin: target.origin, username: submitted.username, vault, ...where };
-  }
-  const click = tabs.get(target.tab, "sso");
-  if (click?.origin === target.origin && !midChoice) {
-    const offer = await host.request({ do: "check_sso", origin: click.origin, provider: click.provider }, "sso_offer");
-    sameVault(asked);
-    if (!offer.offer) {
-      tabs.delete(target.tab, "sso");
-      return null;
-    }
-    const where = await destinations();
-    sameVault(asked);
-    return {
-      kind: "sso",
-      origin: target.origin,
-      username: "",
-      provider: click.provider,
-      accounts: offer.accounts.slice(0, 8),
-      vault,
-      ...where,
-    };
-  }
-  return null;
+/**
+ * The toolbar says that a submitted login waits, for the pages that cannot: on
+ * another site, without our script, or taking the card away. Only for a form
+ * that was submitted: a guess may be of a password that was refused.
+ */
+function badge(tab: number): void {
+  const text = tabs.get(tab, "submitted")?.sure ? "1" : "";
+  // The tab may be gone.
+  chrome.action.setBadgeText({ tabId: tab, text }).catch(() => undefined);
+  if (text) chrome.action.setBadgeBackgroundColor({ tabId: tab, color: BADGE }).catch(() => undefined);
 }
 
-const PROVIDERS = ["google", "github", "apple", "microsoft", "custom"];
+/** A sign-in often ends on another host of the site; only the daemon knows where a site ends. */
+async function sameSite(origin: string, page: string): Promise<boolean> {
+  if (origin === page) return true;
+  const key = `${origin}\n${page}`;
+  let same = sites.get(key);
+  if (same === undefined) {
+    same = await host.request({ do: "same_site", origin, page }, "same_site");
+    sites.set(key, same);
+  }
+  return same;
+}
+
+/** Named on a card when there is a choice of where it could have gone. */
+function cardVault(): string | undefined {
+  return vaults.length > 1 ? (vaultName(vaults, selected) ?? undefined) : undefined;
+}
+
+function checkLogin({ origin, username, password }: Submitted) {
+  return host.request({ do: "check_login", origin, username, password }, "save_offer");
+}
+
+/** To the daemon a folder of `null` is the default one and "" is Unfiled. */
+async function save({ origin, username, password }: Submitted, folder: string | null): Promise<void> {
+  await host.request({ do: "save", origin, username, password, title: null, folder: folder ?? "" }, "id");
+}
+
+/** The card for a captured login, or null when the vault already has it. */
+async function loginCard(submitted: Submitted): Promise<Card | null> {
+  const asked = epoch;
+  const vault = cardVault();
+  const { id, origin } = submitted;
+  const offer = await checkLogin(submitted);
+  // "Nothing to save" in one vault must not drop it for the next.
+  sameVault(asked);
+  if (offer.offer === "nothing") {
+    tabs.settle(id);
+    return null;
+  }
+  const where = await destinations();
+  let { username } = submitted;
+  if (offer.offer === "update") {
+    // An update never moves the login, so only its own folder is shown.
+    const login = (await host.request({ do: "logins_for", origin }, "logins")).find((l) => l.item === offer.item);
+    where.folder = login?.folder ?? null;
+    // A form that only asks for passwords: the match says whose they are.
+    username ||= login?.username ?? "";
+  }
+  // Folders and the offer must be of the vault the card names.
+  sameVault(asked);
+  return { id, kind: offer.offer, origin, username, vault, ...where };
+}
+
+/**
+ * What this document should offer to save, if anything. The card is of the
+ * origin that was captured, and a page of another site learns nothing.
+ */
+async function card(target: Target, signIn: boolean, login: boolean): Promise<Card | Waiting | null> {
+  const submitted = tabs.get(target.tab, "submitted");
+  const click = tabs.get(target.tab, "sso");
+  // A login, a guess, or a click on a provider, waits until the page stops
+  // asking who the user is: it may just have refused them. A submitted sign-up
+  // does not: many of those end on the sign-in page.
+  const held = submitted && (submitted.sure ? submitted.login && login : signIn);
+  const newer = submitted && !submitted.sure && click && click.id > submitted.id;
+  if (submitted && !newer && (await sameSite(submitted.origin, target.origin))) {
+    return held ? { waiting: true } : loginCard(submitted);
+  }
+  if (!click || !(await sameSite(click.origin, target.origin))) return null;
+  if (signIn) return { waiting: true };
+  const asked = epoch;
+  const vault = cardVault();
+  const { id, origin, provider } = click;
+  const offer = await host.request({ do: "check_sso", origin, provider }, "sso_offer");
+  sameVault(asked);
+  if (!offer.offer) {
+    tabs.settle(id);
+    return null;
+  }
+  const where = await destinations();
+  sameVault(asked);
+  return { id, kind: "sso", origin, username: "", provider, accounts: offer.accounts.slice(0, 8), vault, ...where };
+}
+
+/** What the popup shows for the tab in front, whatever page it is on. */
+async function pending(): Promise<Card | null> {
+  if (status !== "unlocked") return null;
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  const submitted = tab?.id === undefined ? undefined : tabs.get(tab.id, "submitted");
+  return submitted?.sure ? loginCard(submitted) : null;
+}
+
+const NOTHING: Done = { ok: false, message: "There is nothing to save any more." };
+
+/** The popup's Save: the card there says which of the two it will be. */
+async function savePending(id: number, folder: string | null): Promise<Done> {
+  const at = tabs.find(id);
+  const submitted = at?.key === "submitted" ? tabs.get(at.tab, "submitted") : undefined;
+  if (!at || !submitted) return NOTHING;
+  const offer = await checkLogin(submitted);
+  if (offer.offer === "save") await save(submitted, folder);
+  else if (offer.offer === "update") {
+    const { origin, password } = submitted;
+    await host.request({ do: "update", item: offer.item, origin, password }, "id");
+  }
+  settlePending(id, at.tab);
+  return { ok: true };
+}
+
+/** Answered in the popup, so the page's card goes too. */
+function settlePending(id: number, tab: number): void {
+  tabs.settle(id);
+  chrome.tabs.sendMessage(tab, { do: "close" } satisfies DocumentMessage, { frameId: 0 }).catch(() => undefined);
+}
+
+const PROVIDERS: SsoProvider[] = [
+  "google", "github", "apple", "microsoft", "facebook", "x", "linkedin",
+  "gitlab", "bitbucket", "discord", "slack", "amazon", "custom",
+];
+
+/** Only the known fields, with a length the daemon takes; null if misshapen. */
+function passwordOptions(o: PasswordOptions): PasswordOptions | null {
+  if (typeof o !== "object" || !o || !Number.isInteger(o.length)) return null;
+  const { lowercase, uppercase, digits, symbols, avoid_ambiguous } = o;
+  if ([lowercase, uppercase, digits, symbols, avoid_ambiguous].some((b) => typeof b !== "boolean")) return null;
+  const length = Math.min(128, Math.max(8, o.length));
+  return { length, lowercase, uppercase, digits, symbols, avoid_ambiguous };
+}
 
 /**
  * The content script caps what it sends, but a page process that was taken over
  * can send anything: nothing oversized or unknown is kept or reaches the host.
  */
 function acceptable(msg: PageMessage): boolean {
+  const folder = (f: unknown) => f === null || fits(f, MAX_FOLDER_ID);
   switch (msg.page) {
     case "username":
       return fits(msg.username, MAX_USERNAME);
     case "submitted":
-      return fits(msg.username, MAX_USERNAME) && fits(msg.password, MAX_PASSWORD);
+      return fits(msg.username, MAX_USERNAME) && fits(msg.password, MAX_PASSWORD) && [msg.sure, msg.login].every((b) => typeof b === "boolean");
+    case "generate":
+      return msg.symbols === null || fits(msg.symbols, MAX_SYMBOLS);
     case "save":
-      return msg.folder === null || fits(msg.folder, MAX_FOLDER_ID);
+      return folder(msg.folder);
     case "sso_click":
       return PROVIDERS.includes(msg.provider);
     case "sso_save":
-      return fits(msg.account, MAX_ACCOUNT) && (msg.folder === null || fits(msg.folder, MAX_FOLDER_ID));
+      return fits(msg.account, MAX_ACCOUNT) && folder(msg.folder);
     default:
       return true;
   }
 }
 
+/**
+ * The login or click behind the card `id`, only for a page of its own site in
+ * its own tab: ids are small numbers, and a page could name any.
+ */
+async function answered(target: Target, id: number) {
+  const at = tabs.find(id);
+  if (at?.tab !== target.tab) return {};
+  const submitted = at.key === "submitted" ? tabs.get(at.tab, "submitted") : undefined;
+  const click = at.key === "sso" ? tabs.get(at.tab, "sso") : undefined;
+  const { origin } = (submitted ?? click)!;
+  return (await sameSite(origin, target.origin)) ? { submitted, click, origin } : {};
+}
+
 async function answerPage(msg: PageMessage, target: Target, sender: chrome.runtime.MessageSender): Promise<unknown> {
   const { tab, origin } = target;
-  const submitted = tabs.get(tab, "submitted");
-  const click = tabs.get(tab, "sso");
   if (!acceptable(msg)) return { ok: false, message: "That is too long to save." } satisfies Done;
   switch (msg.page) {
     case "suggest": {
@@ -515,7 +641,9 @@ async function answerPage(msg: PageMessage, target: Target, sender: chrome.runti
       }
       return fill(target, msg.item, msg.link, msg.usernameOnly);
     case "generate": {
-      const password = await host.request({ do: "generate", options: {} }, "secret");
+      const options = passwordOptions(msg.options);
+      if (!options) return { ok: false, message: "Could not make a password." } satisfies Done;
+      const password = await host.request({ do: "generate", options, symbols: msg.symbols }, "secret");
       await send(target, { do: "fill_new", password });
       return { ok: true } satisfies Done;
     }
@@ -530,61 +658,70 @@ async function answerPage(msg: PageMessage, target: Target, sender: chrome.runti
       const username = msg.username || (tabs.get(tab, "chosen")?.username ?? "");
       // The user chose a password, so a pending SSO click is stale.
       tabs.delete(tab, "sso");
-      tabs.set(tab, "submitted", { origin, username, password: msg.password });
+      tabs.capture(tab, { origin, username, password: msg.password, sure: msg.sure, login: msg.login });
       return { ok: true } satisfies Done;
     }
     case "card":
-      return (await current()) === "unlocked" ? card(target, msg.midChoice) : null;
-    case "save":
-      if (submitted?.origin !== origin) break;
-      await host.request(
-        // To the daemon `null` is the default folder and "" is Unfiled.
-        { do: "save", ...submitted, title: null, folder: msg.folder ?? "" },
-        "id",
-      );
-      learnIcon(target, sender);
-      tabs.delete(tab, "submitted");
+      return (await current()) === "unlocked" ? card(target, msg.signIn, msg.login) : null;
+    case "save": {
+      const { submitted } = await answered(target, msg.id);
+      if (!submitted) break;
+      await save(submitted, msg.folder);
+      learnIcon({ ...target, origin: submitted.origin }, sender);
+      tabs.settle(msg.id);
       return { ok: true } satisfies Done;
+    }
     case "update": {
-      if (submitted?.origin !== origin) break;
+      const { submitted } = await answered(target, msg.id);
+      if (!submitted) break;
       // Asked again: the item id never comes from the page.
-      const offer = await host.request({ do: "check_login", ...submitted }, "save_offer");
+      const offer = await checkLogin(submitted);
       if (offer.offer !== "update") break;
-      await host.request({ do: "update", item: offer.item, origin, password: submitted.password }, "id");
-      tabs.delete(tab, "submitted");
+      const { password } = submitted;
+      await host.request({ do: "update", item: offer.item, origin: submitted.origin, password }, "id");
+      tabs.settle(msg.id);
       return { ok: true } satisfies Done;
     }
     case "sso_click":
-      tabs.set(tab, "sso", { origin, provider: msg.provider });
+      tabs.clicked(tab, origin, msg.provider);
       return { ok: true } satisfies Done;
-    case "sso_save":
-      if (click?.origin !== origin) break;
+    case "sso_save": {
+      const { click } = await answered(target, msg.id);
+      if (!click) break;
       await host.request(
         {
           do: "save_sso",
-          origin,
+          origin: click.origin,
           provider: click.provider,
           account: msg.account,
           folder: msg.folder ?? "",
         },
         "id",
       );
-      learnIcon(target, sender);
-      tabs.delete(tab, "sso");
+      learnIcon({ ...target, origin: click.origin }, sender);
+      tabs.settle(msg.id);
       return { ok: true } satisfies Done;
-    case "never":
-      await host.request({ do: "never", origin }, "done");
-      tabs.delete(tab, "submitted");
-      tabs.delete(tab, "sso");
+    }
+    case "never": {
+      // The captured login may be gone (a restarted worker, 30 minutes), and the
+      // answer still counts: then for the page it was given on.
+      const found = { origin, ...(await answered(target, msg.id)) };
+      await host.request({ do: "never", origin: found.origin }, "done");
+      for (const key of ["submitted", "sso"] as const) {
+        if (tabs.get(tab, key)?.origin === found.origin) tabs.delete(tab, key);
+      }
       return { ok: true } satisfies Done;
-    case "dismiss":
-      tabs.delete(tab, submitted?.origin === origin ? "submitted" : "sso");
+    }
+    case "dismiss": {
+      if (!(await answered(target, msg.id)).origin) break;
+      tabs.settle(msg.id);
       return { ok: true } satisfies Done;
+    }
     case "shortcut":
       await fillBest(target);
       return { ok: true } satisfies Done;
   }
-  return { ok: false, message: "There is nothing to save any more." } satisfies Done;
+  return NOTHING;
 }
 
 /** The shortcut: fills the best match into the page the keys were pressed on. */
@@ -691,6 +828,16 @@ async function answerPopup(msg: PopupMessage): Promise<unknown> {
         ? fill(target, msg.item, msg.link, false)
         : ({ ok: false, message: "Voult cannot fill this page." } satisfies Done);
     }
+    case "pending":
+      return pending();
+    case "pending_save":
+      return savePending(msg.id, msg.folder);
+    case "pending_dismiss": {
+      const at = tabs.find(msg.id);
+      if (!at) return NOTHING;
+      settlePending(msg.id, at.tab);
+      return { ok: true } satisfies Done;
+    }
     case "highlight": {
       const target = await activeTarget();
       if (target) await send(target, { do: "highlight", provider: msg.provider });
@@ -741,6 +888,25 @@ chrome.commands.onCommand.addListener((command, tab) => {
     .catch(() => undefined);
 });
 
-chrome.tabs.onRemoved.addListener((tab) => tabs.closeTab(tab));
+chrome.tabs.onCreated.addListener(({ id, openerTabId }) => {
+  if (id !== undefined && openerTabId !== undefined) openers.set(id, openerTabId);
+});
+
+// Chrome drops a tab's badge when it navigates.
+chrome.tabs.onUpdated.addListener((tab) => {
+  if (tabs.get(tab, "submitted")?.sure) badge(tab);
+});
+
+// A sign-up in a window that closes itself is offered in the one that opened it.
+chrome.tabs.onRemoved.addListener(async (tab) => {
+  const closed = tabs.closeTab(tab);
+  const opener = openers.get(tab);
+  openers.delete(tab);
+  if (opener === undefined || (!closed.submitted && !closed.sso)) return;
+  if (!(await chrome.tabs.get(opener).catch(() => null))) return;
+  if (tabs.adopt(opener, closed)) {
+    chrome.tabs.sendMessage(opener, { do: "card" } satisfies DocumentMessage, { frameId: 0 }).catch(() => undefined);
+  }
+});
 
 host.open();

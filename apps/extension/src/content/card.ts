@@ -2,11 +2,14 @@
 // Google?". It never saves by itself, and never shows or holds a password.
 
 import type { Card, Done } from "../lib/messages.ts";
+import { PROVIDER_LABELS } from "./oauth.ts";
 import { el, hostOf, layer, shown, tile, type Layer } from "./ui.ts";
 
 const STYLE = `
 :host { top: 16px !important; right: 16px !important; left: auto !important; bottom: auto !important; }
-.surface { width: 320px; }
+.surface { display: flex; flex-direction: column; width: 320px; max-width: calc(100vw - 32px); max-height: calc(100vh - 32px); }
+.scroll { min-height: 0; overflow-y: auto; }
+.saved { padding: 20px 16px; font-weight: 600; }
 .head { display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 16px; border-bottom: 1px solid #34343a; }
 .head h2 { flex: 1; margin: 0; font-size: 15px; font-weight: 600; }
 .icon { width: 32px; height: 32px; border: 0; border-radius: 6px; background: none; font-size: 16px; }
@@ -27,26 +30,36 @@ const STYLE = `
 .error { padding: 0 16px 8px; color: #ff8f8f; font-size: 12px; }
 `;
 
-const LABELS = { google: "Google", github: "GitHub", apple: "Apple", microsoft: "Microsoft", custom: "SSO" };
-
 export interface CardActions {
-  confirm(folder: string | null, account: string): Promise<Done>;
-  never(): void;
-  dismiss(): void;
+  confirm(id: number, folder: string | null, account: string): Promise<Done>;
+  never(id: number): void;
+  dismiss(id: number): void;
 }
 
-let open: Layer | null = null;
+/** How long "Saved" stays before the card goes. */
+const SAVED_MS = 1200;
+
+let open: { layer: Layer; id: number; closing: number } | null = null;
+
+export function cardOpen(): number | null {
+  return open?.id ?? null;
+}
 
 export function closeCard(): void {
-  open?.remove();
+  if (!open) return;
+  clearTimeout(open.closing);
+  open.layer.remove();
   open = null;
 }
 
 export function showCard(card: Card, actions: CardActions): void {
+  // Asked again about the same one: keep the chosen folder and open menus.
+  if (open?.id === card.id) return;
   closeCard();
   const ui = layer(STYLE);
-  open = ui;
-  const provider = card.provider ? LABELS[card.provider] : "";
+  const mine = { layer: ui, id: card.id, closing: 0 };
+  open = mine;
+  const provider = card.provider ? PROVIDER_LABELS[card.provider] : "";
   const heading = { save: "Save this login?", update: "Update the password?", sso: `Signed in with ${provider}?` }[
     card.kind
   ];
@@ -70,7 +83,7 @@ export function showCard(card: Card, actions: CardActions): void {
     toggle(() => {
       const never = ui.button("option", () => {
         closeCard();
-        actions.never();
+        actions.never(card.id);
       });
       never.textContent = "Never for this site";
       return [never];
@@ -80,7 +93,7 @@ export function showCard(card: Card, actions: CardActions): void {
   more.setAttribute("aria-label", "More options");
   const dismiss = () => {
     closeCard();
-    actions.dismiss();
+    actions.dismiss(card.id);
   };
   const close = ui.button("icon", dismiss);
   close.textContent = "\u00d7";
@@ -154,19 +167,35 @@ export function showCard(card: Card, actions: CardActions): void {
   const foot = el("div", "foot");
   const later = ui.button("button", dismiss);
   later.textContent = "Not now";
+  let saving = false;
   const confirm = ui.button("button primary", () => {
-    void actions.confirm(folder, account).then((result) => {
-      if (open !== ui) return;
-      if (result.ok) closeCard();
-      else error.textContent = result.message ?? "Could not save. Try again.";
-    });
+    if (saving) return;
+    saving = true;
+    error.textContent = "";
+    void actions
+      .confirm(card.id, folder, account)
+      .catch((): Done => ({ ok: false }))
+      .then((result) => {
+        saving = false;
+        if (open !== mine) return;
+        if (!result.ok) {
+          error.textContent = result.message ?? "Could not save. Try again.";
+          return;
+        }
+        const saved = el("div", "saved", "Saved");
+        saved.setAttribute("role", "status");
+        box.replaceChildren(saved);
+        mine.closing = window.setTimeout(closeCard, SAVED_MS);
+      });
   });
   confirm.textContent = card.kind === "update" ? "Update" : "Save";
   foot.append(later, confirm);
   body.append(error, foot);
 
-  box.append(head, menu, body);
+  const scroll = el("div", "scroll");
+  scroll.append(menu, body);
+  box.append(head, scroll);
   ui.root.append(box);
   ui.show();
-  ui.settle();
+  ui.keep();
 }

@@ -1,7 +1,7 @@
 // chrome.runtime messages: page scripts and the popup to the worker, and the
 // worker to one document. Types only, so the content script stays import-free.
 
-import type { FolderRow, ItemId, Login, SsoProvider, VaultId, VaultName } from "../background/protocol.ts";
+import type { FolderRow, ItemId, Login, PasswordOptions, SsoProvider, VaultId, VaultName } from "../background/protocol.ts";
 
 export type Status =
   | "connecting"
@@ -19,18 +19,26 @@ export type PageMessage =
   | { page: "unlock" }
   /** `usernameOnly` when the page has no password field yet. */
   | { page: "fill"; item: ItemId; link: boolean; usernameOnly: boolean }
-  | { page: "generate" }
+  | { page: "generate"; options: PasswordOptions; symbols: string | null }
   /** A username-only step was submitted. */
   | { page: "username"; username: string }
-  | { page: "submitted"; username: string; password: string }
-  /** Is there a card to show? `midChoice`: still on a sign-in form. */
-  | { page: "card"; midChoice: boolean }
-  | { page: "save"; folder: string | null }
-  | { page: "update" }
+  /**
+   * `sure`: a form was submitted. Otherwise a guess: a button or Enter with a
+   * password typed, or the page leaving. `login`: into a sign-in form.
+   */
+  | { page: "submitted"; username: string; password: string; sure: boolean; login: boolean }
+  /**
+   * Is there a card to show? `signIn`: the page still offers to sign in or up;
+   * `login`: with a sign-in form of its own.
+   */
+  | { page: "card"; signIn: boolean; login: boolean }
+  /** `id` is the card's: an answer to an older card does nothing. */
+  | { page: "save"; id: number; folder: string | null }
+  | { page: "update"; id: number }
   | { page: "sso_click"; provider: SsoProvider }
-  | { page: "sso_save"; account: string; folder: string | null }
-  | { page: "never" }
-  | { page: "dismiss" }
+  | { page: "sso_save"; id: number; account: string; folder: string | null }
+  | { page: "never"; id: number }
+  | { page: "dismiss"; id: number }
   /** The shortcut was pressed on this page. */
   | { page: "shortcut" };
 
@@ -40,6 +48,8 @@ export type Suggestions =
   | { state: "ready"; logins: Login[] };
 
 export interface Card {
+  /** Of what was captured; sent back with the answer. */
+  id: number;
   kind: "save" | "update" | "sso";
   origin: string;
   username: string;
@@ -50,6 +60,11 @@ export interface Card {
   accounts?: string[];
   /** The vault it would be saved to; only when there is more than one. */
   vault?: string;
+}
+
+/** Something is held until the page stops asking who the user is. */
+export interface Waiting {
+  waiting: true;
 }
 
 export interface Done {
@@ -91,7 +106,11 @@ export type PopupMessage =
   | { popup: "reveal"; item: ItemId }
   | { popup: "copied"; text: string }
   | { popup: "fill"; item: ItemId; link: boolean }
-  | { popup: "highlight"; provider: SsoProvider };
+  | { popup: "highlight"; provider: SsoProvider }
+  /** The login waiting to be saved from the active tab: `Card | null`. */
+  | { popup: "pending" }
+  | { popup: "pending_save"; id: number; folder: string | null }
+  | { popup: "pending_dismiss"; id: number };
 
 export interface PopupStatus {
   status: Status;

@@ -3,7 +3,9 @@
 
 export type ItemId = string; // lowercase hex
 export type Rank = "exact" | "related";
-export type SsoProvider = "google" | "github" | "apple" | "microsoft" | "custom";
+export type SsoProvider =
+  | "google" | "github" | "apple" | "microsoft" | "facebook" | "x" | "linkedin"
+  | "gitlab" | "bitbucket" | "discord" | "slack" | "amazon" | "custom";
 
 export interface SsoSignIn {
   provider: SsoProvider;
@@ -34,6 +36,16 @@ export interface FolderRow {
   id: string;
   name: string;
   count: number;
+}
+
+/** `voult_core::generator::Options`. */
+export interface PasswordOptions {
+  length: number;
+  lowercase: boolean;
+  uppercase: boolean;
+  digits: boolean;
+  symbols: boolean;
+  avoid_ambiguous: boolean;
 }
 
 export type Request =
@@ -70,7 +82,10 @@ export type Request =
   | { do: "save_icons"; icons: Record<string, string> }
   | { do: "icons"; origins: string[] }
   | { do: "folders" }
-  | { do: "generate"; options: Record<string, never> }
+  /** `symbols`: the only symbols allowed, null for the usual set. */
+  | { do: "generate"; options: PasswordOptions; symbols: string | null }
+  /** Whether the page `page` is of the same site as `origin`. */
+  | { do: "same_site"; origin: string; page: string }
   | { do: "copied"; text: string }
   | { do: "open_app" }
   | { do: "lock" };
@@ -96,6 +111,7 @@ export interface Replies {
   credentials: { username: string; password: string };
   search: { items: Login[]; more: boolean };
   secret: string;
+  same_site: boolean;
   save_offer: SaveOffer;
   sso_offer: { offer: boolean; accounts: string[] };
   folders: { folders: FolderRow[]; default: string | null };
