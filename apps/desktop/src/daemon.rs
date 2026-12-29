@@ -7,6 +7,11 @@
 //! **Lock rule.** Leaving the unlocked state bumps an epoch, empties the list
 //! and emits `Event::Locked`. A reply to a request sent in an earlier epoch is
 //! replaced by `Code::Locked`, so late vault content can never reach a view.
+//!
+//! **Switch rule.** Leaving a vault for another one does the same and forgets the
+//! status too, before the daemon is asked ([`select_vault`]) or as soon as it
+//! says that somebody else switched. Nothing of the vault before, and no late
+//! reply about it, can be drawn under the name of the next.
 
 use std::collections::HashMap;
 use std::io;
@@ -25,10 +30,11 @@ use gpui::{
     SharedString, SvgRenderer, Task,
 };
 use logger::Metadata;
-use voult_proto::app::{ItemRow, List, Notice, Reply, Request, Status, VaultState};
+use voult_core::VaultId;
+use voult_proto::app::{ItemRow, List, Notice, Reply, Request, Status, VaultEntry, VaultState};
 use voult_proto::{Code, Envelope, Error, Event, FrameError, MAX_APP, Role, ServerMessage, client};
 
-use crate::LOG;
+use crate::{LOG, ui};
 
 /// How long a started daemon gets before the app says it is not running.
 const START_TIMEOUT: Duration = Duration::from_secs(5);
@@ -61,8 +67,13 @@ type Pending = oneshot::Sender<Result<Reply, Error>>;
 
 pub struct Session {
     pub link: Link,
-    /// `None` until the first answer.
+    /// `None` until the first answer, and again from a switch until the daemon
+    /// has described the vault switched to.
     pub status: Option<Status>,
+    /// Set from a switch until that answer.
+    pub switching: bool,
+    /// The last vault that was selected, to go back to from "Add a vault".
+    last_vault: Option<VaultId>,
     /// Empty unless unlocked.
     pub list: Arc<List>,
     pub listing: Listing,
@@ -111,6 +122,8 @@ pub fn start(cx: &mut App, autostart: bool) {
     let session = cx.new(|_| Session {
         link: Link::Connecting,
         status: None,
+        switching: false,
+        last_vault: None,
         list: Arc::default(),
         listing: Listing::Loading,
         icons: HashMap::new(),
@@ -167,6 +180,35 @@ pub fn activity(cx: &mut App) {
     }
 }
 
+/// Selects another vault, or with `None` a place for a new one. Everything of
+/// the vault before is dropped here first, views included: the request leaves
+/// only after the windows have seen that there is nothing to show.
+pub fn select_vault(cx: &mut App, vault: Option<VaultId>) {
+    let session = session(cx);
+    if session.read(cx).out.is_none() {
+        return;
+    }
+    session.update(cx, |s, cx| s.leave(cx));
+    // Runs after the observers that the line above woke.
+    cx.defer(move |cx| {
+        let reply = request(cx, Request::SelectVault { vault });
+        // The daemon answers in order, so this describes the new one. It also
+        // brings back the old one if the switch is refused.
+        session.update(cx, |s, cx| s.refresh(cx));
+        cx.spawn(async move |cx| match reply.await {
+            Err(error) if error.code != Code::Locked => {
+                LOG.warn(
+                    format_args!("the vault was not switched: {:?}", error.code),
+                    Metadata::new(),
+                );
+                cx.update(|cx| ui::toast(cx, error.message));
+            }
+            _ => {}
+        })
+        .detach();
+    });
+}
+
 /// Locks at once on this side, then tells the daemon.
 pub fn lock(cx: &mut App) {
     session(cx).update(cx, |s, cx| s.locked(cx));
@@ -180,6 +222,22 @@ impl Session {
 
     pub fn unlocked(&self) -> bool {
         self.state() == Some(VaultState::Unlocked)
+    }
+
+    /// Every vault on this computer, as last heard.
+    pub fn vaults(&self) -> &[VaultEntry] {
+        self.status.as_ref().map_or(&[], |s| &s.vaults)
+    }
+
+    /// The selected vault. `None` while a new one is being added.
+    pub fn vault(&self) -> Option<VaultId> {
+        self.status.as_ref()?.vault_id
+    }
+
+    /// Where "Back" from "Add a vault" leads: the vault selected before, or the
+    /// first if that one is gone or was never seen by this process.
+    pub fn previous_vault(&self) -> Option<&VaultEntry> {
+        previous(self.vaults(), self.last_vault)
     }
 
     pub fn notices(&self) -> Vec<Notice> {
@@ -224,21 +282,38 @@ impl Session {
         rx
     }
 
-    /// Forgets everything that came from inside the vault.
-    fn locked(&mut self, cx: &mut Context<Self>) {
-        let unlocked = self.unlocked();
-        if let Some(status) = &mut self.status {
-            status.vault_name = None;
-            if status.state == VaultState::Unlocked {
-                status.state = VaultState::Locked;
-            }
-        }
+    /// The items and their pictures.
+    fn forget_items(&mut self, cx: &mut Context<Self>) {
         self.list = Arc::default();
         self.listing = Listing::Loading;
         for (_, icon) in self.icons.drain() {
             // Out of the windows' textures too, which would outlive the lock.
             cx.drop_image(icon, None);
         }
+    }
+
+    /// Forgets everything about the selected vault, the status too: another one
+    /// is coming. Replies to what was asked before count for nothing.
+    fn leave(&mut self, cx: &mut Context<Self>) {
+        self.forget_items(cx);
+        self.epoch += 1;
+        self.status = None;
+        self.switching = true;
+        LOG.log("leaving the vault, views cleared", Metadata::new());
+        cx.emit(Event::Locked);
+        cx.notify();
+    }
+
+    /// Forgets everything that came from inside the vault.
+    fn locked(&mut self, cx: &mut Context<Self>) {
+        let unlocked = self.unlocked();
+        // The name stays: this computer keeps it readable for the lock screen.
+        if let Some(status) = &mut self.status
+            && status.state == VaultState::Unlocked
+        {
+            status.state = VaultState::Locked;
+        }
+        self.forget_items(cx);
         if unlocked {
             self.epoch += 1;
             LOG.log("vault locked, views cleared", Metadata::new());
@@ -264,6 +339,7 @@ impl Session {
                 self.locked(cx);
                 // The next daemon starts locked, and may hold another vault.
                 self.status = None;
+                self.switching = false;
                 self.out = None;
                 self.pending.clear();
                 self.link = Link::Down(why);
@@ -287,6 +363,18 @@ impl Session {
             self.refresh(cx);
             return;
         }
+        if event == Event::VaultSelected {
+            // Somebody else switched: the browser extension, or the daemon after
+            // a removal. Without a vault here there is nothing to drop, which
+            // is so while our own switch is under way and while a new vault is
+            // being written: its answers must still arrive.
+            if self.vault().is_some() {
+                self.leave(cx);
+            }
+            self.refresh(cx);
+            cx.emit(event);
+            return;
+        }
         if let Some(status) = &mut self.status {
             match &event {
                 Event::Unlocked => status.state = VaultState::Unlocked,
@@ -303,7 +391,10 @@ impl Session {
                     }
                 }
                 Event::TakeBackUndone => status.take_back_undone = true,
-                Event::VaultChanged | Event::Locked => {}
+                Event::VaultChanged
+                | Event::VaultSelected
+                | Event::VaultsChanged
+                | Event::Locked => {}
             }
         }
         match event {
@@ -315,6 +406,7 @@ impl Session {
                 self.refresh(cx);
                 self.load_list(cx);
             }
+            Event::VaultsChanged => self.refresh(cx),
             _ => {}
         }
         cx.emit(event);
@@ -352,11 +444,18 @@ impl Session {
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         self.call(Request::Status, cx, |this, reply, cx| {
             let Reply::Status(status) = reply else { return };
+            // Another vault without having been told: the same rule.
+            if this.vault().is_some() && this.vault() != status.vault_id {
+                this.forget_items(cx);
+                this.epoch += 1;
+            }
             if status.state != VaultState::Unlocked {
                 this.locked(cx);
             }
             let unlocked_now = status.state == VaultState::Unlocked && !this.unlocked();
+            this.last_vault = status.vault_id.or(this.last_vault);
             this.status = Some(status);
+            this.switching = false;
             if unlocked_now {
                 cx.emit(Event::Unlocked);
                 this.load_list(cx);
@@ -442,6 +541,11 @@ impl Session {
             .detach();
         });
     }
+}
+
+fn previous(vaults: &[VaultEntry], last: Option<VaultId>) -> Option<&VaultEntry> {
+    let found = vaults.iter().find(|v| Some(v.id) == last);
+    found.or_else(|| vaults.first())
 }
 
 /// `None` for an icon that is not what the daemon should have let through, or is
@@ -583,4 +687,24 @@ fn start_daemon() -> Arc<AtomicBool> {
         ),
     }
     exited
+}
+
+#[cfg(test)]
+mod tests {
+    // Not `super::*`: `gpui::*` brings in a `test` macro that shadows the built-in one.
+    use voult_core::VaultId;
+
+    use super::previous;
+    use crate::vaults::tests::vault;
+
+    #[test]
+    fn back_goes_to_the_vault_before() {
+        let vaults = [vault(1, "Personal"), vault(2, "Work")];
+        let found = |last| previous(&vaults, last).map(|v| v.id.0[0]);
+        assert_eq!(found(Some(VaultId([2; 32]))), Some(2));
+        // Gone, or never seen by this process.
+        assert_eq!(found(Some(VaultId([9; 32]))), Some(1));
+        assert_eq!(found(None), Some(1));
+        assert_eq!(previous(&[], None), None);
+    }
 }

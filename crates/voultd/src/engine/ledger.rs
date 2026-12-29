@@ -12,7 +12,7 @@ use voult_core::crypto::{PasswordRecord, RecoveryPubs};
 use voult_core::frame::Frame;
 use voult_core::graph::Graph;
 use voult_core::{FrameHash, PrincipalId};
-use voult_store::{ApprovedBrowser, LocalKeys, Store, StoreError};
+use voult_store::{LocalKeys, Store, StoreError};
 
 use super::LOG;
 
@@ -229,13 +229,5 @@ impl Ledger {
 
     pub fn put_state<T: Serialize>(&mut self, name: &str, value: &T) -> Result<(), StoreError> {
         self.store.put_state(name, value)
-    }
-
-    pub fn approve_browser(&mut self, browser: &ApprovedBrowser) -> Result<(), StoreError> {
-        self.store.approve_browser(browser)
-    }
-
-    pub fn remove_browser(&mut self, id: &str) -> Result<(), StoreError> {
-        self.store.remove_browser(id)
     }
 }

@@ -11,12 +11,12 @@ use voult_core::frame::Frame;
 use voult_core::graph::Graph;
 use voult_core::items::{DEFAULT_VAULT_NAME, normalize_name};
 use voult_core::ops::Op;
-use voult_core::recovery::{self, FILE_NAME, RecoveryFile};
+use voult_core::recovery::{self, RecoveryFile};
 use voult_core::vault::{Vault, VaultError, receive_into};
 use voult_core::{PrincipalId, VaultId};
 use voult_proto::app::Reply;
 use voult_proto::{Bytes, Code, Error, Event};
-use voult_store::{LocalKeys, NewVault, Store};
+use voult_store::{LocalKeys, NewVault, Store, vault_dir};
 
 use super::app::{check_new_password, wrong_password};
 use super::ledger::Ledger;
@@ -121,7 +121,9 @@ fn recovery_reply(vault_id: VaultId, secret: &RecoverySecret, name: &str) -> Rep
     };
     Reply::RecoveryFile {
         file: Bytes::new(recovery::build(&file, Some(name), now_ms()).to_vec()),
-        name: FILE_NAME.to_owned(),
+        // One name per vault: a second file in the same folder must not replace
+        // the first.
+        name: recovery::file_name(name),
     }
 }
 
@@ -175,8 +177,13 @@ impl Engine {
             .as_ref()
             .filter(|s| s.conn == conn)
             .ok_or_else(|| invalid("There is nothing to finish."))?;
+        self.not_here(setup.vault.id())?;
+        let setup = self
+            .setup
+            .as_ref()
+            .ok_or_else(|| invalid("There is nothing to finish."))?;
         let store = Store::create(
-            &self.dir,
+            &vault_dir(&self.dir, setup.vault.id()),
             &NewVault {
                 vault_id: setup.vault.id(),
                 keys: &setup.keys,
@@ -195,6 +202,9 @@ impl Engine {
             phase: Phase::Locked(None),
         });
         LOG.log("vault created", Metadata::new());
+        // Its files are there: told before anything that could still fail.
+        let name = super::items::vault_name(setup.vault.state());
+        self.tell_here(setup.vault.id(), name);
         self.cancel_join();
         self.enter(Open::new(setup.vault, setup.keys))
     }
@@ -268,6 +278,8 @@ impl Engine {
                 "This computer already has a vault.",
             ));
         }
+        // Checked when it was asked for; another may have arrived since.
+        self.not_here(wanted.file.vault_id)?;
         let secret = &wanted.file.secret;
         let device_name = &wanted.device_name;
         let (graph, current) = opens(wanted.file.vault_id, secret, frames, wanted.partial)?;

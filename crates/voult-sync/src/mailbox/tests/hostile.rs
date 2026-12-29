@@ -93,7 +93,9 @@ async fn a_network_that_drops_while_reading_is_not_asked_for_every_file() {
 
 /// The new computer, and the existing one's answer to it.
 async fn answered(mailbox: &Arc<Mem>, world: &World) -> (join::Channel<Mem>, join::Channel<Mem>) {
-    let mut new = join::start(mailbox.clone(), [6; 16]).await.unwrap();
+    let mut new = join::start(mailbox.clone(), [6; 16], &Default::default())
+        .await
+        .unwrap();
     new.send(&said([6; 16], "hello")).await.unwrap();
     let tag = vault_tag(&world.vault);
     let (_, existing) = join::answer(mailbox.clone(), &tag, &mut HashSet::new())

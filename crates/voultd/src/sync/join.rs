@@ -1,7 +1,7 @@
 //! The join carriers. Both kinds move the same bytes: the network's stream and
 //! the mailbox's small files.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -304,7 +304,9 @@ pub(super) async fn answer_mailbox(
 pub(super) enum Source {
     /// Whether the local network may be used at all.
     Network(bool),
-    Mailbox(Arc<AnyMailbox>),
+    /// With the tags of the vaults that are on this computer already, which
+    /// are not asked: several may be in one account.
+    Mailbox(Arc<AnyMailbox>, BTreeSet<String>),
 }
 
 /// Runs one attempt to join. It is cancelled by dropping the sender of
@@ -380,14 +382,14 @@ async fn ask(
             let finder = lan::join::find(interfaces).await;
             Some(finder.map_err(|_| JoinFailure::Offline)?)
         }
-        Source::Mailbox(_) => None,
+        Source::Mailbox(..) => None,
     };
     let mut starts = Starts::pressed();
     loop {
         let session: SessionId = ItemId::random().0;
         let found = match (&source, &mut finder) {
-            (Source::Mailbox(mailbox), _) => Carrier::Mailbox(Box::new(
-                mailbox::join::start(mailbox.clone(), session)
+            (Source::Mailbox(mailbox, skip), _) => Carrier::Mailbox(Box::new(
+                mailbox::join::start(mailbox.clone(), session, skip)
                     .await
                     .map_err(|e| mailbox_failure(&e))?,
             )),

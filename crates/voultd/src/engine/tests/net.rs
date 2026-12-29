@@ -110,12 +110,12 @@ fn joined(a: &T, folder: &Path) -> T {
     });
     // Nothing on disk before the password was checked.
     assert_eq!(b.state(), VaultState::None);
-    assert!(!b.dir.join("vault.db").exists());
+    assert!(nothing_written(&b.dir));
     let finish = |password: &str| R::FinishJoin {
         password: Text::new(password),
     };
     assert_eq!(b.code(finish("wrong")), Code::WrongPassword);
-    assert!(!b.dir.join("vault.db").exists());
+    assert!(nothing_written(&b.dir));
     b.done(finish(PASSWORD));
     assert_eq!(b.state(), VaultState::Unlocked);
     assert_eq!(b.joining(), None);
@@ -227,7 +227,7 @@ fn three_computers_through_a_folder() {
     );
     c.done(R::StartOver);
     assert_eq!(c.state(), VaultState::None);
-    assert!(!c.dir.join("vault.db").exists());
+    assert!(nothing_written(&c.dir));
     assert_eq!(c.code(R::StartOver), Code::NoVault);
     assert_eq!(a.code(R::StartOver), Code::Invalid);
 
@@ -307,7 +307,7 @@ fn a_refused_join_and_one_cancelled() {
     assert_eq!(b.code(R::ConfirmJoin), Code::Invalid);
     b.done(R::CancelJoin);
     assert_eq!(b.joining(), None);
-    assert!(!b.dir.join("vault.db").exists());
+    assert!(nothing_written(&b.dir));
 
     // An empty account holds no vault.
     let empty = tempfile::tempdir().unwrap();
@@ -385,7 +385,7 @@ fn restore_from_the_mailbox() {
     assert_eq!(b.code(R::CommitSetup), Code::Invalid);
     b.done(restore(&old));
     assert_eq!(b.state(), VaultState::None);
-    assert!(!b.dir.join("vault.db").exists());
+    assert!(nothing_written(&b.dir));
     b.done(R::CommitSetup);
     assert_eq!(b.state(), VaultState::Unlocked);
     assert_eq!(b.reveal(id, "password", 0), "pw");
@@ -484,7 +484,7 @@ fn a_restore_writes_part_of_the_log_only_when_told_to() {
             assert_eq!(error.code, Code::Incomplete, "{}", error.message);
         }
         assert_eq!(b.code(R::CommitSetup), Code::Invalid);
-        assert!(!b.dir.join("vault.db").exists());
+        assert!(nothing_written(&b.dir));
         b
     };
 
@@ -568,7 +568,7 @@ fn a_join_that_cannot_read_everything_says_so() {
     });
     let reason = voult_proto::app::JoinFailure::Offline;
     assert_eq!(b.joining(), Some(Joining::Failed { reason }));
-    assert!(!b.dir.join("vault.db").exists());
+    assert!(nothing_written(&b.dir));
 }
 
 #[test]

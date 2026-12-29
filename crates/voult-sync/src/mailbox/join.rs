@@ -32,7 +32,9 @@ const STALE: u64 = 3600;
 const MAX_MESSAGE: usize = 64 * 1024;
 /// Messages one side may send in a session.
 const MAX_MESSAGES: u8 = 16;
-const MAX_VAULTS: usize = 3;
+/// Vaults asked at once: as many as a computer can hold, so that the request
+/// files of one join stay bounded.
+const MAX_VAULTS: usize = 8;
 /// Listings while the new computer reads the log and packs vanish under it.
 const LISTINGS: u8 = 3;
 const OFFLINE_IN_A_ROW: u8 = 4;
@@ -181,13 +183,19 @@ pub struct Channel<M> {
 }
 
 /// The new computer: finds the vaults in the account. The first `send` asks
-/// each of them.
-pub async fn start<M: Mailbox>(mailbox: Arc<M>, session: Session) -> Result<Channel<M>, JoinError> {
+/// each of them. `skip` holds the tags of vaults it has already, which are not
+/// asked: with nothing else in the account the answer is [`JoinError::NoVault`].
+pub async fn start<M: Mailbox>(
+    mailbox: Arc<M>,
+    session: Session,
+    skip: &BTreeSet<String>,
+) -> Result<Channel<M>, JoinError> {
     let tags: BTreeSet<String> = retry(|| mailbox.list())
         .await?
         .iter()
         .filter_map(|f| pack_name(&f.name))
         .map(|(vault, _)| vault.to_owned())
+        .filter(|vault| !skip.contains(vault))
         .collect();
     match tags.len() {
         0 => Err(JoinError::NoVault),

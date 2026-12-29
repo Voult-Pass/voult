@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Lock, Menu, Search } from "lucide-react";
-import { copiedMessage, inFolder, UNFILED } from "../lib/display.ts";
+import { copiedMessage, inFolder, UNFILED, vaultName } from "../lib/display.ts";
 import { CHANGED, type PopupList, type PopupMessage, type PopupStatus } from "../lib/messages.ts";
 import { call } from "./api.ts";
 import { FolderSelect } from "./components/FolderSelect.tsx";
 import { ItemDetails } from "./components/ItemDetails.tsx";
 import { ItemList } from "./components/ItemList.tsx";
 import { StatusScreen } from "./components/StatusScreen.tsx";
+import { VaultMenu } from "./components/VaultMenu.tsx";
 
 export function Popup() {
   const [state, setState] = useState<PopupStatus | null>(null);
@@ -50,8 +51,20 @@ export function Popup() {
   }, [fail]);
 
   const unlocked = state?.status === "unlocked";
+  const vault = state?.selected ?? null;
+  // Another vault: nothing of the one before may be drawn, not even once, so
+  // this happens while rendering rather than in an effect.
+  const [listed, setListed] = useState(vault);
+  if (vault !== listed) {
+    setListed(vault);
+    setList(null);
+    setIcons({});
+    setQuery("");
+    setSelected(null);
+    setToast("");
+  }
   // An error about one state says nothing about the next.
-  useEffect(() => setError(null), [state?.status]);
+  useEffect(() => setError(null), [state?.status, vault]);
 
   useEffect(() => {
     // Nothing from the vault stays on screen once it is locked.
@@ -72,7 +85,7 @@ export function Popup() {
       stale = true;
       window.clearTimeout(timer);
     };
-  }, [unlocked, query, revision, fail]);
+  }, [unlocked, vault, query, revision, fail]);
 
   // Asked for apart from the list, which is read again at every key typed.
   useEffect(() => {
@@ -110,10 +123,23 @@ export function Popup() {
   };
 
   if (!state) return <div className="shell" />;
+  // The daemon lists none until this browser is approved. Without an answer
+  // from it, the list is an old one.
+  const vaultMenu = state.vaults.length > 0 &&
+    ["locked", "unlocked", "no_vault", "removed"].includes(state.status) && (
+      <VaultMenu vaults={state.vaults} selected={state.selected} onSelect={(id) => run({ popup: "switch", vault: id })} />
+    );
   if (!unlocked) {
     return (
       <div className="shell">
-        <StatusScreen status={state.status as Exclude<PopupStatus["status"], "unlocked">} busy={busy} error={error} run={run} />
+        {vaultMenu && <header className="topbar">{vaultMenu}</header>}
+        <StatusScreen
+          status={state.status as Exclude<PopupStatus["status"], "unlocked">}
+          vault={vaultName(state.vaults, state.selected)}
+          busy={busy}
+          error={error}
+          run={run}
+        />
       </div>
     );
   }
@@ -133,6 +159,7 @@ export function Popup() {
         <button type="button" className="icon" aria-label="Menu" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>
           <Menu size={16} />
         </button>
+        {vaultMenu}
         <label className="search">
           <Search size={16} aria-hidden="true" />
           <input

@@ -106,7 +106,8 @@ class Computer:
         out = self.vm.run("tar -C /tmp/data -cf - . | gzip | base64", timeout=120)[1]
         with tarfile.open(fileobj=io.BytesIO(base64.b64decode(out)), mode="r:gz") as tar:
             tar.extractall(WORK / "copy", filter="data")
-        db = sqlite3.connect(WORK / "copy/vault.db")
+        [stored] = (WORK / "copy").glob("vaults/*/vault.db")
+        db = sqlite3.connect(stored)
         frames = [row for (row,) in
                   db.execute("SELECT bytes FROM frames UNION ALL SELECT bytes FROM pending")]
         db.close()
@@ -179,7 +180,7 @@ def killed_during_join(a, b):
     def outcome(step):
         state = b.status()["state"]
         if state == "none":
-            assert b.vm.run("test -e /tmp/data/vault.db")[0] != 0, step
+            assert b.vm.run("ls /tmp/data/vaults/*/vault.db")[0] != 0, step
         else:
             assert state == "locked", (step, state)
             b.cli("unlock", passwords=[PASSWORD])

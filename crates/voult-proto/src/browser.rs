@@ -3,10 +3,10 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
-use voult_core::ItemId;
 use voult_core::generator::Options;
 use voult_core::items::{SsoProvider, SsoSignIn};
 use voult_core::matching::Rank;
+use voult_core::{ItemId, VaultId};
 
 use crate::Text;
 use crate::app::FolderRow;
@@ -30,6 +30,11 @@ pub enum Request {
     State,
     /// Opens the unlock window; answers when unlocked or dismissed.
     RequestUnlock,
+    /// Selects another vault, which locks this one, and then does what
+    /// `RequestUnlock` does.
+    SwitchVault {
+        vault: VaultId,
+    },
     LoginsFor {
         origin: String,
     },
@@ -113,6 +118,11 @@ pub enum Reply {
     State {
         state: State,
         clear_clipboard_seconds: u32,
+        /// Both are empty until this browser is approved: before that it learns
+        /// neither how many vaults there are nor their names.
+        vaults: Vec<VaultName>,
+        /// `None` also while a new vault is being added in the app.
+        selected: Option<VaultId>,
     },
     Logins(Vec<Login>),
     Credentials {
@@ -148,6 +158,12 @@ pub enum State {
     Removed,
     Locked,
     Unlocked,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VaultName {
+    pub id: VaultId,
+    pub name: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

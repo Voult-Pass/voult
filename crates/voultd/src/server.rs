@@ -322,7 +322,11 @@ impl Server {
                             .send(Out::Subscribe(self.handle.events.subscribe()))
                             .await;
                     }
-                    let slot = if matches!(body, browser::Request::RequestUnlock) {
+                    // Both wait for the user.
+                    let slot = if matches!(
+                        body,
+                        browser::Request::RequestUnlock | browser::Request::SwitchVault { .. }
+                    ) {
                         let Ok(slot) = unlocks.clone().try_acquire_owned() else {
                             refuse(&out, id, Code::Busy, "Voult is already waiting.").await;
                             continue;
@@ -443,6 +447,7 @@ fn is_browser_activity(request: &browser::Request) -> bool {
     matches!(
         request,
         R::RequestUnlock
+            | R::SwitchVault { .. }
             | R::Fill { .. }
             | R::LinkOrigin { .. }
             | R::Search { .. }
@@ -587,7 +592,11 @@ async fn write_loop(mut to: OwnedWriteHalf, mut queue: mpsc::Receiver<Out>, role
             event = next_event(&mut events) => match event {
                 Ok(event) if role == Role::Browser && !matches!(
                     event,
-                    Event::Locked | Event::Unlocked | Event::VaultChanged | Event::BrowserApproved
+                    Event::Locked
+                        | Event::Unlocked
+                        | Event::VaultChanged
+                        | Event::VaultSelected
+                        | Event::BrowserApproved
                 ) => continue,
                 Ok(event) => {
                     let max = if role == Role::App { MAX_APP } else { MAX_BROWSER };

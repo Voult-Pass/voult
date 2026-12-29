@@ -96,6 +96,18 @@ fn status(c: &mut Client) -> Status {
     }
 }
 
+fn unlock(c: &mut Client) {
+    let vault = status(c).vault_id.expect("no vault is selected");
+    c.ok(Request::Unlock {
+        vault,
+        password: password(),
+    });
+}
+
+fn select(c: &mut Client, vault: Option<voult_core::VaultId>) {
+    c.ok(Request::SelectVault { vault });
+}
+
 /// Waits for the fake to get there by itself.
 fn until(c: &mut Client, reached: impl Fn(&Status) -> bool) {
     for _ in 0..100 {
@@ -123,9 +135,7 @@ fn every_reply_decodes() {
 
     c.ok(Request::Subscribe);
     assert_eq!(c.ask(Request::List).unwrap_err().code, Code::Locked);
-    c.ok(Request::Unlock {
-        password: password(),
-    });
+    unlock(&mut c);
     assert!(matches!(c.ok(Request::Status), Reply::Status(s) if s.join.is_some()));
     let Reply::List(list) = c.ok(Request::List) else {
         panic!("no list")
@@ -362,4 +372,67 @@ fn a_new_computer_decodes() {
     });
     c.ok(Request::CommitSetup);
     assert_eq!(c.ask(prepare).unwrap_err().code, Code::VaultExists);
+}
+
+#[test]
+fn several_vaults_decode() {
+    let (fake, mut c) = start("vaults", &["--vaults", "Personal,Work"]);
+    c.ok(Request::Subscribe);
+    let first = status(&mut c);
+    assert_eq!(first.vaults.len(), 2);
+    assert_eq!(first.vault_id, Some(first.vaults[0].id));
+    assert_eq!(first.vault_name.as_deref(), Some("Personal"));
+    assert!(!first.vaults[1].opened);
+    unlock(&mut c);
+
+    // Choosing another vault locks the one before.
+    select(&mut c, Some(first.vaults[1].id));
+    let work = status(&mut c);
+    assert_eq!(work.state, VaultState::Locked);
+    assert_eq!(work.vault_name.as_deref(), Some("Work"));
+    assert_eq!(work.vaults[0].state, VaultState::Locked);
+    // A password meant for the vault before is not tried on this one.
+    let stale = Request::Unlock {
+        vault: first.vaults[0].id,
+        password: password(),
+    };
+    assert_eq!(c.ask(stale).unwrap_err().code, Code::NotFound);
+    select(&mut c, Some(first.vaults[0].id));
+    assert_eq!(status(&mut c).locked_by, Some(LockedBy::Switched));
+
+    // Adding one, and going back.
+    select(&mut c, None);
+    let adding = status(&mut c);
+    assert_eq!(adding.state, VaultState::None);
+    assert_eq!(adding.vault_id, None);
+    assert_eq!(adding.vaults.len(), 2);
+    select(&mut c, Some(first.vaults[0].id));
+    assert_eq!(status(&mut c).vault_name.as_deref(), Some("Personal"));
+    select(&mut c, None);
+    let Reply::RecoveryFile { name, .. } = c.ok(Request::PrepareVault {
+        name: "Family".into(),
+        device_name: "D".into(),
+        password: password(),
+    }) else {
+        panic!("no file")
+    };
+    assert_eq!(name, "voult-recovery-Family.pdf");
+    c.ok(Request::CommitSetup);
+    let added = status(&mut c);
+    assert_eq!(added.state, VaultState::Unlocked);
+    assert_eq!(added.vaults.len(), 3);
+    assert_eq!(added.vault_id, Some(added.vaults[2].id));
+
+    // Removing it selects the vault before.
+    c.ok(Request::RemoveVaultHere {
+        vault: added.vaults[2].id,
+    });
+    let left = status(&mut c);
+    assert_eq!(left.vaults.len(), 2);
+    assert_eq!(left.vault_name.as_deref(), Some("Personal"));
+
+    fake.control(r#"{"cmd": "vault", "index": 1, "state": "damaged", "attention": true}"#);
+    select(&mut c, Some(first.vaults[1].id));
+    assert_eq!(status(&mut c).state, VaultState::Damaged);
+    assert_eq!(c.ask(Request::List).unwrap_err().code, Code::Storage);
 }

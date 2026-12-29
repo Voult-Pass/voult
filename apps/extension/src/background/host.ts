@@ -35,7 +35,7 @@ interface Pending {
 }
 
 export const TIMEOUT = 10_000;
-/** The daemon answers `request_unlock` only when the user is done. */
+/** The daemon answers `request_unlock` and `switch_vault` only when the user is done. */
 export const UNLOCK_TIMEOUT = 5 * 60_000;
 
 export class Host {
@@ -94,7 +94,7 @@ export class Host {
   request<K extends keyof Replies | "done">(
     body: Request,
     expect: K,
-    timeout = body.do === "request_unlock" ? UNLOCK_TIMEOUT : TIMEOUT,
+    timeout = body.do === "request_unlock" || body.do === "switch_vault" ? UNLOCK_TIMEOUT : TIMEOUT,
   ): Promise<K extends keyof Replies ? Replies[K] : undefined> {
     this.open();
     const port = this.port;

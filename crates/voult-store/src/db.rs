@@ -12,6 +12,9 @@ use crate::{LOG, StoreError};
 
 pub(crate) const DB_FILE: &str = "vault.db";
 pub(crate) const TMP_FILE: &str = "vault.db.tmp";
+/// What belongs to this computer and not to one vault (`computer.rs`).
+pub(crate) const COMPUTER_FILE: &str = "computer.db";
+pub(crate) const COMPUTER_TMP: &str = "computer.db.tmp";
 
 pub(crate) const SCHEMA: &str = "
     CREATE TABLE frames (
@@ -25,6 +28,17 @@ pub(crate) const SCHEMA: &str = "
     );
     CREATE TABLE pending (hash BLOB NOT NULL PRIMARY KEY, peer TEXT NOT NULL, bytes BLOB NOT NULL);
     CREATE INDEX pending_peer ON pending (peer);
+    CREATE TABLE local (key TEXT NOT NULL PRIMARY KEY, value BLOB NOT NULL);
+";
+
+pub(crate) const COMPUTER_SCHEMA: &str = "
+    -- The names are readable on this computer only, so that the lock screen can
+    -- say which vault it opens. They are never logged.
+    CREATE TABLE vaults (
+        id BLOB NOT NULL PRIMARY KEY,
+        name TEXT NOT NULL,
+        added_ms INTEGER NOT NULL
+    );
     CREATE TABLE local (key TEXT NOT NULL PRIMARY KEY, value BLOB NOT NULL);
     CREATE TABLE browsers (
         id TEXT NOT NULL PRIMARY KEY,
@@ -49,7 +63,7 @@ fn configure(db: &Connection) -> Result<(), StoreError> {
     Ok(())
 }
 
-/// Opens the vault file. Never creates it.
+/// Opens a database file. Never creates it.
 pub(crate) fn connect(path: &Path) -> Result<Connection, StoreError> {
     let db = open_existing(path)?;
     let mode: String = db.query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))?;
@@ -133,7 +147,7 @@ pub(crate) fn sync(path: &Path) -> io::Result<()> {
 }
 
 /// Returns whether there was something to remove.
-fn remove(path: &Path) -> io::Result<bool> {
+pub(crate) fn remove(path: &Path) -> io::Result<bool> {
     match fs::remove_file(path) {
         Ok(()) => Ok(true),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
@@ -157,11 +171,12 @@ pub(crate) fn remove_sidecars(db: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Deletes what an interrupted creation left behind.
-pub(crate) fn remove_leftovers(dir: &Path) -> io::Result<()> {
-    let tmp = dir.join(TMP_FILE);
+/// Deletes what an interrupted creation left behind; `name` is the temporary
+/// file of that creation.
+pub(crate) fn remove_leftovers(dir: &Path, name: &str) -> io::Result<()> {
+    let tmp = dir.join(name);
     if remove(&tmp)? {
-        LOG.warn("removed an unfinished vault file", Metadata::new());
+        LOG.warn("removed an unfinished database file", Metadata::new());
     }
     remove_sidecars(&tmp)
 }
@@ -191,7 +206,7 @@ impl Drop for Cleanup {
             // a leftover temporary file is removed at the next start.
             if let Err(e) = remove(path).and_then(|_| remove_sidecars(path)) {
                 LOG.warn(
-                    "could not remove an unfinished vault file",
+                    "could not remove an unfinished database file",
                     logger::metadata! { "error" => e.to_string() },
                 );
             }

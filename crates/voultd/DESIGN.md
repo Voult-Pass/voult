@@ -6,7 +6,9 @@ Fixes what plan sections 5, 9 and 10.1 leave open. Messages: `crates/voult-proto
 
 | Path | Content |
 |---|---|
-| `$XDG_DATA_HOME/voult/vault.db` (default `~/.local/share/voult/`, directory 0700, file 0600) | Everything below |
+| `$XDG_DATA_HOME/voult/` (default `~/.local/share/voult/`, directories 0700, files 0600) | The data root |
+| `vaults/<vault id in hex>/vault.db` | One vault: everything about it |
+| `computer.db` | What belongs to the computer: the vault list (id, readable name, time added), the settings, the selected vault and the approved browsers |
 | `$XDG_RUNTIME_DIR/voult/daemon.sock` | Socket; `daemon.lock` next to it is `flock`ed so only one daemon runs |
 
 `VOULT_DATA_DIR` overrides the data directory (tests, development). Logs go to stderr only.
@@ -18,13 +20,14 @@ SQLite: WAL, `synchronous=FULL`, `foreign_keys=ON`, `secure_delete=ON`. A reply 
 | `frames` | `seq INTEGER PRIMARY KEY`, `hash BLOB UNIQUE`, `bytes BLOB` |
 | `pending` | `hash BLOB PRIMARY KEY`, `peer TEXT`, `bytes BLOB`. At most 10,000 and 32 MiB per peer, oldest dropped first; the whole mailbox counts as one peer |
 | `local` | `key TEXT PRIMARY KEY`, `value BLOB`: the slots and settings below |
-| `browsers` | `id TEXT PRIMARY KEY`, `secret_hash BLOB`, `name TEXT`, `approved_ms INTEGER` |
 
 `frames` also has the `noted` and `shown` marks of core DESIGN 4.8. The engine writes frames only through `engine/ledger.rs`, which holds the store and hands it out read-only: every write notes what counted and checks `state/standing` for an undone "Take back control".
 
-`local` keys: `vault_id`, `device_pubs`, `device_keys` (sealed), `password_slot`, `recovery_slot`, `secret/<name>` (sealed: cloud tokens), `state/<name>` (settings, and non-secret sync state).
+Those are the tables of `vault.db`. Its `local` keys: `vault_id`, `device_pubs`, `device_keys` (sealed), `password_slot`, `recovery_slot`, `secret/<name>` (sealed: cloud tokens), `state/<name>` (non-secret sync state).
 
-Nothing readable about the vault is stored: no titles, addresses, names of computers or folders. Browser names ("Chrome") and settings are plain.
+The vault directories are the truth about which vaults there are; `computer.db` only labels them. It is made with the first vault and deleted with the last, so a computer without a vault has nothing on disk. If it is lost or cannot be written, no vault is lost: each is called "Vault" until it is next unlocked, and browsers have to be approved again. The one `vault.db` of an older Voult is moved to its place at start (`voult_store::adopt`), before anything is opened.
+
+Nothing readable about a vault is stored except its name, in `computer.db`, so that a locked vault can be told from another: no titles, addresses, names of computers or folders. Names are never logged. Browser names ("Chrome") and settings are plain.
 
 ## 2. Local keys
 
@@ -39,22 +42,34 @@ Nothing readable about the vault is stored: no titles, addresses, names of compu
 
 ## 3. Creating a vault
 
-`PrepareVault` builds everything in memory and returns the PDF. `CommitSetup` creates the database under a temporary name, fills it in one transaction, syncs it, then renames it into place. Before that, nothing exists on disk, and quitting or crashing leaves nothing (a leftover temporary file is deleted at start).
+`PrepareVault` builds everything in memory and returns the PDF. `CommitSetup` creates the database, in the directory named by the new vault's id, under a temporary name, fills it in one transaction, syncs it, then renames it into place. Before that, nothing exists on disk, and quitting or crashing leaves nothing (a leftover temporary file is deleted at start).
 
 ## 4. Structure
 
-- One **engine** thread owns the store and the vault, and handles requests one at a time from a channel. Argon2, SQLite and folding block only this thread.
-- A Tokio runtime serves sockets, D-Bus and timers, and later sync. It talks to the engine by messages and never holds keys, except the `net` key and cloud tokens.
+- One **engine** thread per vault owns that vault's store and handles requests one at a time from a channel. Argon2, SQLite and folding block only this thread. The **draft** is an engine without a vault: the place where one is created, restored or joined. Once written, it is that vault's engine.
+- The **hub** (`src/hub/`), one thread of its own, is in front of them and holds no keys. It keeps the list and the selection, the settings and the approved browsers, and passes every other request to the selected engine. It never waits for an engine: what it does with an answer is queued back to itself, and before each request and each answer it takes the reports that wait.
+- Engines tell the hub things over one channel, in order: events, effects, `Here` (the vault and its name, sent before the `Unlocked` and the reply that follow), `Gone` (removed from this computer), `Entry` (what the list shows) and `Ended` (the thread is over, also by a panic). Clients get the events of the selected vault only, and `VaultsChanged` when the list changes.
+- A Tokio runtime serves sockets, D-Bus and timers, and one sync task per engine. It talks to hub and engines by messages and never holds keys, except the `net` keys and cloud tokens.
 - `Engine` state: `NoVault { setup }`, `Locked { graph }`, `Unlocked { vault, root, .. }`, `Removed`. Lock drops everything but the graph.
+- A vault that cannot be opened at start, or whose engine fails, is `Damaged`: the hub answers for it, the others work, and `RemoveVaultHere` deletes it.
+
+### Switching
+
+At most one vault is open. An `Unlock` reaches an engine only if it is selected (it names its vault, so a password is never tried on another), and a vault is selected only after the one before has confirmed its lock (`Lock { Switched }`). Meanwhile commands wait in order; only `Lock` and `Quit` pass, and what was waiting before them and would open a vault is refused. A debug assertion counts open vaults after every report.
+
+`SelectVault { vault: None }` selects the draft, up to 8 vaults. The connections that asked for it, or send it a setup request, own it. When the last of them closes and the draft holds no vault and no join is running, the vault before is selected again, still locked. Selecting another vault drops the draft, and with it a setup, join or sign-in. A browser cannot select another while a setup is under way (`Busy`). The draft is never stored as the selection. After a removal the vault before is selected, else the first, else a draft.
+
 - `voultd` uses a global allocator that wipes memory on free and on reallocation, so parsing buffers and temporary strings leave nothing behind. Key-holding pages are locked with `region` where practical.
 - A key never moves by value: every key type of `voult_core::crypto` holds its bytes in an allocation of its own, filled in place and wiped on drop.
 - Handlers run in stack frames below the engine loop (`#[inline(never)]`), and after everything it runs the loop zeroes the stack under itself (`engine/stack.rs`), which no `Drop` reaches.
 - `voultd` takes only `--help` and `--version`; anything else exits before the daemon does anything.
 - A daemon whose `daemon.lock` has gone (the runtime directory was deleted) notices within 30 s and quits: no client can reach it, and a second one could start beside it.
 - `PR_SET_DUMPABLE=0`, `RLIMIT_CORE=0` before anything else. The socket checks `SO_PEERCRED` uid. The browser role can send only `browser::Request` (separate type, separate decoder, 1 MiB limit).
-- Restart always starts locked. `SIGTERM` and `Quit` lock first.
+- Restart always starts locked, with the vault selected last; all vaults are opened side by side. `SIGTERM` and `Quit` lock first.
 
 ## 5. Locking
+
+Every engine locks, and the lock is confirmed (to the sleep inhibitor too) once all have.
 
 Sources: `logind` `PrepareForSleep(true)` (take a delay inhibitor so locking finishes first), logind session `Lock` and `LockedHint`, `org.gnome.ScreenSaver` `ActiveChanged(true)`, idle, `Lock`, `Quit`.
 
@@ -64,14 +79,18 @@ Idle: `org.gnome.Mutter.IdleMonitor` `AddIdleWatch` on GNOME; `ext-idle-notify-v
 
 `RequestUnlock` starts `voult-app --unlock` (path: `VOULT_APP`, else next to `voultd`), a new process with a new window each time (plan 11.2), and waits for `Unlocked` or for that process to exit. One at a time: further requests wait for the same window. `BrowserRequest` and `JoinRequest` start `voult-app --prompt` the same way when no app is connected. With an app connected they are asked in its window: it answers `PromptSeen` once the question is on screen in a focused window. Without that within one second (behind another window, another workspace), the daemon raises a notification, whose click starts `--prompt` with the activation token; answering the prompt withdraws it. `PromptSeen` is not user activity.
 
+The unlock and join notifications name the selected vault; logs never do.
+
 The daemon starts `voult-tray` (`VOULT_TRAY`, else next to `voultd`) once its socket is open. The tray ends when the daemon does.
 
 ## 7. Browsers
 
+Approval is for the computer: one is good for every vault, and an approved browser only ever reaches the open one. Only an approved browser is told the vault list and the selection; `SwitchVault` then selects a vault and waits for its unlock as `RequestUnlock` does.
+
 `Connect { secret }`: the daemon looks up `SHA-256("voult/1/browser" ‖ secret)`. Unknown: raise `BrowserRequest`, answer `NeedsApproval`, and after approval send `BrowserApproved`. One prompt at a time, at most three refusals in 10 minutes. The secret must be at least 32 characters.
 
 The prompt shows what the daemon can check itself beside what is only claimed. The name comes from the extension and is presented as a claim. The program is read from the peer: the parent of `voult-browser-host` (the daemon's own sibling), else the peer's own executable. It does not prove who is asking. Residual risk: a program of the same user can start the real browser with its own profile and extension, or control or inject into it, and the path then truthfully says it is that browser. Approval therefore rests on the user having just set up the extension, which the prompt says.
-Approving needs the vault to be unlocked. `OpenApp` needs no approval and works without a vault: it is the button of "Set up Voult first" and "This computer was removed", and only shows a window. Every other browser request checks approval again, so removing a browser takes effect at once.
+Approving needs the selected vault to be unlocked, refusing does not. `OpenApp` needs no approval and works without a vault: it is the button of "Set up Voult first" and "This computer was removed", and only shows a window. Every other browser request checks approval again, so removing a browser takes effect at once.
 
 ### Site icons
 
@@ -100,10 +119,11 @@ Both are import sources, for this vault or any other. `PreviewImport` of a `.vou
 
 ## 11. Syncing and joining
 
-`src/sync.rs` runs on the Tokio runtime: the local network carrier, the mailbox loop, sign-ins and both join carriers. The engine tells it what may run (`Peers`, and `Wanted`: unlocked, the **Sync on local networks** setting, the connected mailbox, stopped) and sends it commands; it reports back with jobs on the engine thread, which also serves `voult_sync::Log`. Every decision about the vault is the engine's (`engine/{link,join,sync}.rs`).
+`src/sync.rs` runs on the Tokio runtime: the local network carrier, the mailbox loop, sign-ins and both join carriers. Each engine has its own, with its own endpoint and mailbox loop, so a locked vault that is not selected keeps syncing. The engine tells it what may run (`Peers`, and `Wanted`: unlocked, the **Sync on local networks** setting, the connected mailbox, stopped) and sends it commands; it reports back with jobs on the engine thread, which also serves `voult_sync::Log`. Every decision about the vault is the engine's (`engine/{link,join,sync}.rs`).
 
 - The mailbox connection (`secret/mailbox`: provider and refresh token or folder) stays in memory while locked. Made before a vault exists (joining, restoring), it is sealed when the vault is written.
-- A removed computer stops everything and drops the connection in memory at once. The sealed copy is deleted at once, also while locked: deleting it needs no key. `StartOver` deletes the database files.
+- A removed computer stops everything and drops the connection in memory at once. The sealed copy is deleted at once, also while locked: deleting it needs no key. `StartOver` and `RemoveVaultHere` delete the vault's directory.
+- Restoring or joining a vault that is here already is refused (`VaultExists`, `AlreadyHere`), and a join does not ask the vaults in the account that it has (by their tags).
 - Joining: the new computer writes nothing before `FinishJoin` has checked the password against the record in the received log; `Store::create` then puts the whole vault in place with one rename. The inviting computer stores `Add` before anything is sent, and over the mailbox uploads the log before `Welcome`.
 - A request the inviter does not take on loses its carrier: at once when unlocked, at the unlock otherwise. A carrier that is cut (mailbox disconnected, **Add on this network** ended) withdraws its question. Mailbox writes and the reading of packs during a join are tried four times.
 - After **Allow** the transfer goes on through a lock: the frames are public or sealed, so no key is kept for it. Before `Welcome` over the mailbox, rounds are repeated until one leaves nothing out (up to 5 minutes).

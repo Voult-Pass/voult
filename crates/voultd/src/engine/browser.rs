@@ -4,70 +4,30 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use logger::{Logger, Metadata, VoultContext, VoultLogger};
-use sha2::{Digest, Sha256};
-use tokio::time::Instant;
 use voult_core::fold::{Item, State as Folded};
 use voult_core::icon;
 use voult_core::items::{
     DEFAULT_FOLDER_NAME, FOLDER, PASSWORD, SSO, SsoProvider, SsoSignIn, TITLE, TYPE, URLS,
-    USERNAME, find_for_account, normalize_account, normalize_name, sso_accounts, upsert_sso,
+    USERNAME, find_for_account, normalize_account, sso_accounts, upsert_sso,
 };
 use voult_core::matching::{Rank, canonical_origin, rank};
 use voult_core::ops::{Op, Secret, Value};
 use voult_core::{FolderId, ItemId};
-use voult_proto::app::BrowserPrompt;
-use voult_proto::browser::{Login, PAGE, Reply, Request, SaveOffer, State};
-use voult_proto::{Code, Error, Event, Text};
-use voult_store::ApprovedBrowser;
+use voult_proto::browser::{Login, PAGE, Reply, Request, SaveOffer};
+use voult_proto::{Error, Text};
 
 use super::items::{
     MAX_LINE, MAX_PASSWORD, MAX_URLS, folders, icons_of, is_login, new_item, origins,
 };
-use super::{
-    BrowserReply, ConnId, Effect, Engine, LockReason, Window, fail, invalid, no_vault, not_found,
-    now_ms, removed, storage,
-};
+use super::{Engine, invalid, not_found};
 
 const LOG: VoultLogger = Logger::create(VoultContext::Browser);
 
-const MIN_SECRET: usize = 32;
-const MAX_SECRET: usize = 1_024;
-const REFUSALS: usize = 3;
-const REFUSAL_WINDOW: std::time::Duration = std::time::Duration::from_secs(600);
 /// Accounts offered for "Continue with X": a picker, not a roster.
 const ACCOUNT_CHOICES: usize = 8;
 
 /// Sites named in one `MissingIcons` answer, which keeps it far below 1 MB.
 const MAX_ORIGINS: usize = 1_000;
-
-/// A connection that said `Connect`.
-pub(super) struct Client {
-    hash: [u8; 32],
-}
-
-/// "Allow Chrome to use Voult?", waiting for an answer.
-pub(super) struct Prompt {
-    id: String,
-    hash: [u8; 32],
-    name: String,
-    program: Option<String>,
-    pub conns: BTreeSet<ConnId>,
-    pub expires: Instant,
-}
-
-impl Prompt {
-    pub(super) fn shown(&self) -> BrowserPrompt {
-        BrowserPrompt {
-            browser: self.id.clone(),
-            name: self.name.clone(),
-            program: self.program.clone(),
-        }
-    }
-}
-
-fn needs_approval() -> Error {
-    fail(Code::NeedsApproval, "Approve this browser in Voult.")
-}
 
 /// A page's origin, as the browser named it.
 fn page(origin: &str) -> Result<String, Error> {
@@ -176,47 +136,17 @@ fn captured(
 }
 
 impl Engine {
-    pub(super) fn browser(&mut self, conn: ConnId, request: Request, reply: BrowserReply) {
-        if matches!(request, Request::RequestUnlock) {
-            match self.approved(conn).and_then(|()| self.disk()) {
-                Err(error) => {
-                    let _ = reply.send(Err(error));
-                }
-                Ok(disk) => match disk.phase {
-                    super::Phase::Unlocked(_) => {
-                        let _ = reply.send(Ok(Reply::Done));
-                    }
-                    super::Phase::Removed(_) => {
-                        let _ = reply.send(Err(removed()));
-                    }
-                    super::Phase::Locked(_) => {
-                        self.unlocking.push((conn, reply));
-                        self.effect(Effect::OpenWindow(Window::Unlock));
-                    }
-                },
-            }
-            return;
-        }
-        let _ = reply.send(self.browser_request(conn, request));
-    }
-
-    fn browser_request(&mut self, conn: ConnId, request: Request) -> Result<Reply, Error> {
+    /// The requests about logins. The hub has checked that the browser is
+    /// approved, and answers the rest itself.
+    pub(super) fn browser(&mut self, request: Request) -> Result<Reply, Error> {
         use Request as R;
         match request {
-            R::Connect { secret, browser } => return self.connect(conn, &secret, &browser),
-            R::State => return Ok(self.browser_state(conn)),
-            // The popup's button when there is no vault yet, or none any more.
-            // It shows a window and tells the browser nothing.
-            R::OpenApp => {
-                self.effect(Effect::OpenWindow(Window::Main));
-                return Ok(Reply::Done);
-            }
-            _ => self.approved(conn)?,
-        }
-        match request {
-            // Handled above.
-            R::Connect { .. } | R::State | R::RequestUnlock | R::OpenApp => {}
-            R::Lock => self.lock(LockReason::Manual),
+            R::Connect { .. }
+            | R::State
+            | R::RequestUnlock
+            | R::SwitchVault { .. }
+            | R::OpenApp
+            | R::Lock => return Err(invalid("Voult cannot do that here.")),
             R::LoginsFor { origin } => return self.logins_for(&origin),
             R::Fill { item, origin } => return self.fill(item, &origin),
             R::LinkOrigin { item, origin } => self.link_origin(item, &origin)?,
@@ -352,133 +282,6 @@ impl Engine {
             Metadata::new(),
         );
         self.apply(ops)
-    }
-
-    fn is_approved(&self, hash: &[u8; 32]) -> Result<bool, Error> {
-        let Some(disk) = &self.disk else {
-            return Ok(false);
-        };
-        let known = disk.store.browsers().map_err(|e| storage(&e))?;
-        // The stored value is a hash of the secret, so timing tells nothing.
-        Ok(known.iter().any(|b| b.secret_hash == *hash))
-    }
-
-    /// Asked for every request, so removing a browser takes effect at once.
-    fn approved(&mut self, conn: ConnId) -> Result<(), Error> {
-        if self.disk.is_none() {
-            return Err(no_vault());
-        }
-        match self.browsers.get(&conn) {
-            Some(client) if self.is_approved(&client.hash)? => Ok(()),
-            _ => Err(needs_approval()),
-        }
-    }
-
-    fn state_reply(&self, state: State) -> Reply {
-        Reply::State {
-            state,
-            clear_clipboard_seconds: self.settings().clear_clipboard_seconds,
-        }
-    }
-
-    fn browser_state(&mut self, conn: ConnId) -> Reply {
-        let state = match self.approved(conn) {
-            Err(e) if e.code == Code::NoVault => State::NoVault,
-            // Nothing there to approve: every browser is told.
-            _ if self.is_removed() => State::Removed,
-            Err(_) => State::NeedsApproval,
-            Ok(()) if self.is_unlocked() => State::Unlocked,
-            Ok(()) => State::Locked,
-        };
-        self.state_reply(state)
-    }
-
-    fn connect(&mut self, conn: ConnId, secret: &Text, browser: &str) -> Result<Reply, Error> {
-        if !(MIN_SECRET..=MAX_SECRET).contains(&secret.expose().len()) {
-            return Err(invalid("That browser secret is not usable."));
-        }
-        let mut hasher = Sha256::new();
-        hasher.update(b"voult/1/browser");
-        hasher.update(secret.expose().as_bytes());
-        let hash: [u8; 32] = hasher.finalize().into();
-        self.browsers.insert(conn, Client { hash });
-        if self.disk.is_none() || self.is_removed() || self.is_approved(&hash)? {
-            return Ok(self.browser_state(conn));
-        }
-        match &mut self.prompt {
-            Some(prompt) if prompt.hash == hash => {
-                prompt.conns.insert(conn);
-            }
-            // One question at a time.
-            Some(_) => {}
-            None => {
-                self.refusals.retain(|at| at.elapsed() < REFUSAL_WINDOW);
-                if self.refusals.len() < REFUSALS {
-                    let prompt = Prompt {
-                        id: hex::encode(&hash[..8]),
-                        hash,
-                        name: normalize_name(browser).unwrap_or_else(|| "A browser".to_owned()),
-                        program: self.programs.get(&conn).cloned(),
-                        conns: BTreeSet::from([conn]),
-                        expires: Instant::now() + self.prompt_ttl,
-                    };
-                    let shown = prompt.shown();
-                    self.prompt = Some(prompt);
-                    LOG.log("a new browser asks for access", Metadata::new());
-                    self.emit(Event::BrowserRequest(shown));
-                    self.effect(Effect::OpenWindow(Window::Prompt));
-                }
-            }
-        }
-        Err(needs_approval())
-    }
-
-    /// The prompt ends for any reason: answered, expired, closed or locked.
-    #[inline(never)]
-    pub(super) fn end_prompt(&mut self) {
-        if self.prompt.take().is_some() {
-            self.emit(Event::BrowserRequestGone);
-        }
-    }
-
-    pub(super) fn answer_browser(&mut self, browser: &str, allow: bool) -> Result<(), Error> {
-        let expired = || fail(Code::NotFound, "That request has expired.");
-        // Saying no changes nothing, so it needs no unlocked vault.
-        if allow {
-            self.open()?;
-        }
-        let prompt = self.prompt.as_ref().filter(|p| p.id == browser);
-        let prompt = prompt.ok_or_else(expired)?;
-        if allow {
-            let approved = ApprovedBrowser {
-                id: prompt.id.clone(),
-                secret_hash: prompt.hash,
-                name: prompt.name.clone(),
-                approved_ms: now_ms(),
-            };
-            let (store, _) = self.open()?;
-            store.approve_browser(&approved).map_err(|e| storage(&e))?;
-            LOG.log("browser approved", Metadata::new());
-            self.emit(Event::BrowserApproved);
-        } else {
-            self.refusals.push(Instant::now());
-            LOG.log("browser refused", Metadata::new());
-        }
-        self.end_prompt();
-        Ok(())
-    }
-
-    pub(super) fn browser_list(&mut self) -> Result<Vec<voult_proto::app::Browser>, Error> {
-        let (store, _) = self.open()?;
-        let browsers = store.browsers().map_err(|e| storage(&e))?;
-        Ok(browsers
-            .into_iter()
-            .map(|b| voult_proto::app::Browser {
-                id: b.id,
-                name: b.name,
-                approved_ms: b.approved_ms,
-            })
-            .collect())
     }
 
     fn logins_for(&mut self, origin: &str) -> Result<Reply, Error> {

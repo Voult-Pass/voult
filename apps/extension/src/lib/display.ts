@@ -1,7 +1,7 @@
 // Small pure helpers for the popup and the worker. Content scripts keep their
 // own copy of what they need, because they must stay one import-free file.
 
-import type { Login, SsoProvider } from "../background/protocol.ts";
+import type { Login, SsoProvider, VaultId, VaultName } from "../background/protocol.ts";
 
 export const UNFILED = "unfiled";
 
@@ -12,6 +12,12 @@ export const UNFILED = "unfiled";
  */
 export function shown(text: string): string {
   return text.replace(/[\u202A-\u202E\u2066-\u2069\u200E\u200F\u061C]/g, "");
+}
+
+/** The selected vault's name, or null while there is none to name. */
+export function vaultName(vaults: VaultName[], selected: VaultId | null): string | null {
+  const name = vaults.find((v) => v.id === selected)?.name;
+  return name === undefined ? null : shown(name);
 }
 
 export function providerLabel(provider: SsoProvider): string {

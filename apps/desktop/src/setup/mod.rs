@@ -24,7 +24,7 @@ use crate::settings::files::{just_asked, save_recovery};
 use crate::settings::mailbox::{Connected, MailboxConnect};
 use crate::theme::{self, color};
 use crate::ui::{self, keys::Back};
-use crate::{LOG, daemon};
+use crate::{LOG, daemon, vaults};
 
 /// Leaves a view of one of the other two ways in.
 pub struct Cancelled;
@@ -51,6 +51,8 @@ pub struct Setup {
     device_name: Entity<InputState>,
     password: Entity<PasswordPair>,
     mailbox: Entity<MailboxConnect>,
+    /// Adding a vault beside others, and not setting up Voult.
+    adding: bool,
     /// Set from the moment the vault is committed until the user moves on.
     stay: bool,
     busy: bool,
@@ -81,7 +83,7 @@ const DOOR_WIDTH: Rems = theme::at(368.);
 
 /// A page at the door, which [`centred`] puts in one column.
 pub(crate) struct Sheet {
-    title: &'static str,
+    title: SharedString,
     /// The first page of a door.
     landing: bool,
     way_out: Option<ui::Button>,
@@ -96,9 +98,9 @@ impl ParentElement for Sheet {
     }
 }
 
-pub(crate) fn page(title: &'static str) -> Sheet {
+pub(crate) fn page(title: impl Into<SharedString>) -> Sheet {
     Sheet {
-        title,
+        title: title.into(),
         landing: false,
         way_out: None,
         step: None,
@@ -139,7 +141,12 @@ pub(crate) fn centred(id: &'static str, sheet: Sheet, window: &Window) -> ui::Co
     // A low window keeps no room open above the title: it has none to spare,
     // and there the column is centred, so the titles do not line up anyway.
     let low = window.viewport_size().height < window.rem_size() * 36.;
-    let title = ui::door_title(sheet.title).when_some(sheet.wrap, |t, width| t.max_w(width));
+    // A vault's name in a title may be long, and have nowhere to break.
+    let title = ui::door_title(sheet.title)
+        .max_w_full()
+        .line_clamp(3)
+        .text_ellipsis()
+        .when_some(sheet.wrap, |t, width| t.max_w(width));
     if sheet.landing {
         return ui::column(id, DOOR_WIDTH)
             .starting_at(0.27)
@@ -267,7 +274,10 @@ fn way(
 
 impl Setup {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let vault_name = ui::input_state(window, cx, "Vault name", "Personal");
+        let adding = !daemon::session(cx).read(cx).vaults().is_empty();
+        // A second "Personal" would be of no help.
+        let suggested = if adding { "" } else { "Personal" };
+        let vault_name = ui::input_state(window, cx, "Vault name", suggested);
         let device_name = ui::input_state(window, cx, "Computer name", &host_name());
         let password = cx
             .new(|cx| PasswordPair::new("Master password", "Repeat password", window, cx).tall(cx));
@@ -298,6 +308,7 @@ impl Setup {
             device_name,
             password,
             mailbox,
+            adding,
             stay: false,
             busy: false,
             chooser: None,
@@ -454,6 +465,13 @@ impl Setup {
         }
         self.chooser = None;
         match self.page {
+            // Back to the vault selected before, still locked.
+            Page::Welcome if self.adding => {
+                let session = daemon::session(cx);
+                if let Some(vault) = session.read(cx).previous_vault().map(|v| v.id) {
+                    daemon::select_vault(cx, Some(vault));
+                }
+            }
             Page::Name => {
                 self.password.update(cx, |p, cx| p.clear(cx));
                 self.welcome(window, cx);
@@ -506,31 +524,45 @@ impl Setup {
     }
 
     fn welcome_view(&self, cx: &mut Context<Self>) -> Sheet {
-        page("Welcome to Voult")
-            .landing()
-            .child(near(
+        let head = match self.adding {
+            false => page("Welcome to Voult").landing().child(near(
                 says("Your passwords, on your own computers.\nNo account needed.").text_center(),
-            ))
-            .child(apart(
-                ui::button("create", "Create a new vault")
-                    .door()
-                    .full()
-                    .focus(&self.first)
-                    .on_click(cx.listener(|this, _, window, cx| this.name_page(window, cx))),
-            ))
-            .child(near(way(
-                "join",
-                "I already have Voult on another computer",
-                "Copy it over your network, Drive or Dropbox.",
-                cx.listener(|this, _, window, cx| this.join(window, cx)),
-            )))
-            // The two lesser ways are one group: 8 apart.
-            .child(div().mt(theme::at(-8.)).child(way(
-                "restore",
-                "Restore from a recovery file",
-                "No computer left? Uses Drive or Dropbox.",
-                cx.listener(|this, _, window, cx| this.restore(window, cx)),
-            )))
+            )),
+            true => {
+                let session = daemon::session(cx);
+                let before = session.read(cx).previous_vault().map(|v| v.name.clone());
+                let before = before.map(|name| ui::short_name(&vaults::display_name(&name)));
+                page("Add a vault")
+                    .way_out(
+                        back_button()
+                            .on_click(cx.listener(|this, _, window, cx| this.back(window, cx))),
+                    )
+                    .children(
+                        before
+                            .map(|name| near(says(format!("{name} is locked while you do this.")))),
+                    )
+            }
+        };
+        head.child(apart(
+            ui::button("create", "Create a new vault")
+                .door()
+                .full()
+                .focus(&self.first)
+                .on_click(cx.listener(|this, _, window, cx| this.name_page(window, cx))),
+        ))
+        .child(near(way(
+            "join",
+            "I already have Voult on another computer",
+            "Copy it over your network, Drive or Dropbox.",
+            cx.listener(|this, _, window, cx| this.join(window, cx)),
+        )))
+        // The two lesser ways are one group: 8 apart.
+        .child(div().mt(theme::at(-8.)).child(way(
+            "restore",
+            "Restore from a recovery file",
+            "No computer left? Uses Drive or Dropbox.",
+            cx.listener(|this, _, window, cx| this.restore(window, cx)),
+        )))
     }
 
     fn name_view(&self, cx: &mut Context<Self>) -> Sheet {
@@ -547,6 +579,10 @@ impl Setup {
             .child(near(says(
                 "It is the one password you have to remember. Voult cannot look it up.",
             )))
+            .children(
+                self.adding
+                    .then(|| near(says("Each vault has its own master password."))),
+            )
             .child(apart(self.password.clone()))
             // Under what it is mostly about, and high enough to be seen in a
             // small window.
@@ -560,6 +596,7 @@ impl Setup {
                     .child(half("Vault name", &self.vault_name))
                     .child(half("This computer", &self.device_name)),
             ))
+            .child(near(says(vaults::NAME_IS_SEEN).text_size(theme::SMALL)))
             .child(near(
                 ui::button("continue", if busy { "Preparing…" } else { "Continue" })
                     .door()

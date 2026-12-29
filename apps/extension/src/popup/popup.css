@@ -142,6 +142,8 @@ p {
 }
 
 .status h1 {
+  max-width: 100%;
+  overflow-wrap: anywhere;
   font-size: 20px;
   font-weight: 600;
 }
@@ -149,6 +151,11 @@ p {
 .status p {
   max-width: 340px;
   color: var(--muted);
+}
+
+/* Or the line above would grey an error out. */
+.status p.error {
+  color: var(--danger);
 }
 
 .status .button {
@@ -168,7 +175,8 @@ p {
 }
 
 .search,
-.folders__button {
+.folders__button,
+.vaults__button {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -209,6 +217,32 @@ p {
 .folders__button span {
   flex: 1;
   text-align: left;
+}
+
+.vaults {
+  position: relative;
+  flex: none;
+}
+
+.vaults__button {
+  max-width: 180px;
+}
+
+/* The whole popup, not only the button: a click anywhere else closes. */
+.vaults .backdrop {
+  position: fixed;
+}
+
+.menu--vaults {
+  top: 36px;
+  left: 0;
+  width: max-content;
+  max-width: 320px;
+}
+
+.menu--vaults .menu__item {
+  display: flex;
+  align-items: center;
 }
 
 .backdrop {
@@ -262,7 +296,8 @@ p {
   outline-offset: -2px;
 }
 
-.menu__item[aria-selected="true"] {
+.menu__item[aria-selected="true"],
+.menu__item[aria-checked="true"] {
   background: var(--accent);
   border-left-color: var(--accent-text);
 }

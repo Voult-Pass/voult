@@ -177,7 +177,7 @@ These are the small windows you meet most often:
 | D7 | Adding a computer: cloud sign-in, compare a number and click **Allow**, type the shared password | User decision. Needs no typed code, no PAKE and no lookup server |
 | D8 | All of a user's computers share one password. A change reaches the others after they unlock and sync | User decision |
 | D9 | The extension needs the Voult app and stores no vault | User decision. Makes a single unlock possible |
-| D10 | One vault with folders. Every record carries a `vault_id`, so more vaults can come later | Smaller first release without blocking sharing |
+| D10 | Several vaults on one computer, one open at a time, each with folders (changed 2026-12-29; was one vault). See `plans/multiple-vaults.md`, which decides where this file still says "the vault" | User decision. Every record already carried a `vault_id` |
 | D11 | Sync continues while locked | Otherwise computers must be *unlocked* at the same time |
 | D12 | An edit beats a concurrent delete | An unwanted item returning is better than a lost password |
 | D13 | Clocks never decide a conflict | A wrong clock could silently discard the newest password |
@@ -664,8 +664,6 @@ Import: Chrome CSV, Bitwarden JSON, 1Password `.1pux` and CSV. A preview shows c
 
 Export: an encrypted `.voult` file, which Voult imports again with the recovery file it was made for, and a plain CSV behind a password prompt and a warning. Neither keeps history, times, trash or empty folders; the CSV also leaves out "Continue with" sign-ins, and says so.
 
-Not carried over from the old apps, on purpose: the vault name in the extension (there is one vault).
-
 **Site icons** (changed 2026-12-27; they were left out because fetching them tells others which sites the user has). They are never fetched. The extension reads the icons Chrome already keeps for visited pages and gives them to the daemon, which stores them encrypted in the vault, so they show offline and on every computer. A site without one keeps its letter tile. Rejected: fetching from the site or an icon service (reveals the logins), a set of icons shipped with the app (covers few sites, goes stale, trademarks), and a cache on each computer only (the app has no icons without that computer's browser). Details: `crates/voultd/DESIGN.md` 7.
 
 ---
@@ -674,14 +672,14 @@ Not carried over from the old apps, on purpose: the vault name in the extension 
 
 | Attacker | Outcome |
 |---|---|
-| Copies the disk of a locked or powered-off computer | Must guess the password against Argon2id. Sees device count and log size |
+| Copies the disk of a locked or powered-off computer | Must guess the password against Argon2id. Sees how many vaults there are and their names, and of each the device count and log size |
 | Gets into the Drive/Dropbox account | Sees sizes and times. Cannot read, forge or guess. Can delete, withhold or add junk, which takes a bounded amount of memory and disk. Can send a join request, which shows a notification and must still pass the number check |
 | Drive account **and** recovery file | Reads the vault. Stated when saving the file |
 | Same network | Sees that Voult is present. Cannot connect |
 | Removed computer | Keeps what it had. Gets nothing new |
 | Malicious web page | Gets a login only if the user picks one for that address |
 | Hijacked page process (a browser exploit) | Acts as any page of its site, which Chrome keeps in one process: gets the logins of that site's addresses and of related ones, since it can answer "Use here?" itself. Can also learn the account names and folder names the save card lists. Not other passwords |
-| Compromised extension | Can request logins while unlocked. Limited to the browser role: no export, device or password changes |
+| Compromised extension | Can request logins of the open vault, read the names of the others and switch to them, which locks the open one and asks for a password in the app. Limited to the browser role: no export, device or password changes |
 | Malware running as the user while unlocked | Can read the vault. Not defended, as with other desktop password managers |
 | Mailbox serves old data to a new computer | Cannot be detected with no other computer available. A computer that was already a member does detect missing history |
 
@@ -724,7 +722,7 @@ Not carried over from the old apps, on purpose: the vault name in the extension 
 - Fetching site icons, which tells the site, or an icon service, which logins you have. Since 2026-12-27 they come from the browser's own store instead (11.6).
 - An item needs only a name; it used to need a password or a sign-in method.
 - A folder renamed on one computer while another deletes it comes back, like an edited item in 6.3. It used to stay deleted.
-- The popup no longer names the vault: there is only one (D10).
+- The popup did not name the vault while there was only one. It does again since D10 changed.
 
 ---
 

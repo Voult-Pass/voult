@@ -1,23 +1,26 @@
-//! The categories of Settings, in the sidebar's place.
+//! The categories of Settings, in the sidebar's place, in two groups: what
+//! belongs to this computer and what belongs to the selected vault.
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
 
+use crate::daemon;
 use crate::settings::common::Follow;
 use crate::shell::{Nav, Place};
-use crate::theme;
+use crate::theme::{self, color};
 use crate::ui;
+use crate::vaults;
 
-/// The pages, in the order of the sidebar: how the vault opens and shuts, where
-/// it lives, who may use it, and the vault itself.
+/// The pages, in the order of the sidebar: first those of the computer (locking,
+/// starting, browsers), then those of the selected vault.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Section {
     Locking,
     Startup,
+    Browsers,
     Password,
     Sync,
     Devices,
-    Browsers,
     Vault,
 }
 
@@ -25,12 +28,15 @@ impl Section {
     pub const ALL: [Self; 7] = [
         Self::Locking,
         Self::Startup,
+        Self::Browsers,
         Self::Password,
         Self::Sync,
         Self::Devices,
-        Self::Browsers,
         Self::Vault,
     ];
+
+    /// The first page of the vault's group.
+    const FIRST_OF_VAULT: Self = Self::Password;
 
     pub fn title(self) -> &'static str {
         match self {
@@ -84,17 +90,40 @@ pub struct Categories {
     /// On the row of the open page.
     here: FocusHandle,
     follow: Follow,
-    _sub: Subscription,
+    _subs: [Subscription; 2],
+}
+
+/// The small title of a group.
+fn group(id: &'static str, title: impl Into<SharedString>) -> Div {
+    let title = title.into();
+    div().flex().flex_col().flex_none().child(
+        div()
+            .id(id)
+            .role(Role::Heading)
+            .aria_label(title.clone())
+            .px(theme::at(10.))
+            .pt(theme::at(10.))
+            .pb(theme::at(4.))
+            .truncate()
+            .text_size(theme::SMALL)
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(color(theme::MUTED))
+            .child(title),
+    )
 }
 
 impl Categories {
     pub fn new(nav: Entity<Nav>, cx: &mut Context<Self>) -> Self {
-        let sub = cx.observe(&nav, |_, _, cx| cx.notify());
+        let subs = [
+            cx.observe(&nav, |_, _, cx| cx.notify()),
+            // The vault may be renamed.
+            cx.observe(&daemon::session(cx), |_, _, cx| cx.notify()),
+        ];
         Self {
             nav,
             here: cx.focus_handle().tab_stop(true),
             follow: Follow::default(),
-            _sub: sub,
+            _subs: subs,
         }
     }
 
@@ -109,14 +138,19 @@ impl Render for Categories {
         let tight = theme::tight(window);
         let back = self.nav.clone();
         let label = if tight { "Back" } else { "Back to vault" };
+        let vault = vaults::selected_name(cx).unwrap_or_else(|| "Vault".into());
         let mut rows = vec![
-            div().flex().flex_col().flex_none().pb_3().child(
+            div().flex().flex_col().flex_none().pb_1().child(
                 ui::nav_row("back-to-vault", "arrow-left", label, None, false)
                     .aria_label("Back to vault")
                     .on_click(move |_, _, cx| back.update(cx, |nav, cx| nav.back_to_vault(cx))),
             ),
         ];
-        rows.extend(Section::ALL.into_iter().enumerate().map(|(i, section)| {
+        rows.push(group("this-computer", "This computer"));
+        for (i, section) in Section::ALL.into_iter().enumerate() {
+            if section == Section::FIRST_OF_VAULT {
+                rows.push(group("this-vault", vault.clone()));
+            }
             let here = place == Place::Settings(section);
             let nav = self.nav.clone();
             let row = ui::nav_row(("section", i), section.icon(), section.word(), None, here)
@@ -124,8 +158,8 @@ impl Render for Categories {
                 .on_click(move |_, _, cx| {
                     nav.update(cx, |nav, cx| nav.go(Place::Settings(section), cx))
                 });
-            div().flex().flex_col().flex_none().child(row)
-        }));
+            rows.push(div().flex().flex_col().flex_none().child(row));
+        }
         let rows = self.follow.parts(rows, window, cx);
         div()
             .id("categories")

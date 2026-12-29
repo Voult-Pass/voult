@@ -9,9 +9,10 @@ use voult_core::crypto::{DeviceKeys, Key, PasswordRecord};
 use voult_core::vault::Vault;
 use voult_proto::app::{JoinFailure, JoinPrompt, Joining};
 use voult_proto::{Code, Error, Event};
-use voult_store::{LocalKeys, NewVault, Store};
+use voult_store::{LocalKeys, NewVault, Store, vault_dir};
 use voult_sync::join::{Identity, Inviter, InviterEvent, Output, SessionId, session_of};
 
+use super::items::vault_name;
 use super::{
     Disk, Effect, Engine, LOG, NetCommand, Open, Phase, Window, fail, invalid, now_ms, storage,
 };
@@ -181,6 +182,11 @@ impl Engine {
                 } => {
                     let prompt = JoinPrompt {
                         session: hex::encode(session),
+                        // A request is only shown by an open vault.
+                        vault_name: self.open().map_or_else(
+                            |_| String::new(),
+                            |(_, open)| vault_name(open.vault.state()),
+                        ),
                         device_name,
                         number,
                         expires_ms,
@@ -269,17 +275,21 @@ impl Engine {
             device: device.clone(),
             vault: None,
         });
+        let here = self.here.borrow();
+        let skip = here.iter().map(voult_sync::vault_tag).collect();
+        drop(here);
         self.net.send(NetCommand::Join {
             device,
             name: device_name,
             mailbox,
+            skip,
             attempt: self.join_attempts,
         });
         self.tell_joining();
         Ok(())
     }
 
-    fn tell_joining(&self) {
+    fn tell_joining(&mut self) {
         self.emit(Event::Joining {
             progress: self.joining.as_ref().map(|j| j.progress.clone()),
         });
@@ -302,6 +312,12 @@ impl Engine {
 
     /// The log arrived, the numbers were confirmed and it checks out.
     pub(crate) fn joining_welcomed(&mut self, attempt: u64, vault: Box<Vault>) {
+        // Sent by a computer whose open vault is one that is here already: said
+        // before a password is asked for.
+        if self.join_of(attempt).is_some() && self.here.borrow().contains(&vault.id()) {
+            self.joining_failed(attempt, JoinFailure::AlreadyHere);
+            return;
+        }
         let Some(join) = self.join_of(attempt) else {
             return;
         };
@@ -384,9 +400,11 @@ impl Engine {
             .filter_map(|h| graph.get(h))
             .cloned()
             .collect();
+        // The last guard: an existing file is refused by the store too.
+        self.not_here(vault.id())?;
         // One rename puts the whole vault in place, or nothing.
         let store = Store::create(
-            &self.dir,
+            &vault_dir(&self.dir, vault.id()),
             &NewVault {
                 vault_id: vault.id(),
                 keys: &keys,
@@ -399,6 +417,8 @@ impl Engine {
         let Some(vault) = self.joining.take().and_then(|j| j.vault) else {
             return Err(not_ready());
         };
+        // Its files are there: told before anything that could still fail.
+        self.tell_here(vault.id(), vault_name(vault.state()));
         // A vault being created meanwhile cannot be written any more.
         self.setup = None;
         let store = super::ledger::Ledger::new(store, vault.graph());

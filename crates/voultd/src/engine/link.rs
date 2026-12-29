@@ -2,6 +2,8 @@
 //! engine publishes what may run ([`Peers`], [`Wanted`]) and sends commands;
 //! the runtime does the I/O and reports back through [`Peer`] jobs.
 
+use std::collections::BTreeSet;
+
 use logger::Metadata;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, watch};
@@ -55,6 +57,8 @@ pub(crate) enum NetCommand {
         device: DeviceKeys,
         name: String,
         mailbox: bool,
+        /// Vaults in the account that are here already, by their tag: not asked.
+        skip: BTreeSet<String>,
         attempt: u64,
     },
     /// The user says the other computer shows the same number.
@@ -165,6 +169,11 @@ impl Net {
 }
 
 impl Engine {
+    /// Signed out of the mailbox: only the user can mend that.
+    pub(super) fn sign_in_needed(&self) -> bool {
+        self.net.link.is_some() && self.net.mailbox == MailboxState::SignIn
+    }
+
     pub(crate) fn sync_status(&self) -> SyncStatus {
         let net = &self.net;
         let provider = net.link.as_ref().map(|l| l.provider);
@@ -197,6 +206,9 @@ impl Engine {
     /// changed. Cheap when nothing did.
     #[inline(never)]
     pub(super) fn publish(&mut self) {
+        // A rename, made here or received from another computer.
+        self.tell_name();
+        self.tell_entry();
         let mut own = self.net.peers.borrow().own.clone();
         let mut members = self.net.peers.borrow().members.clone();
         let mut grown = self.net.peers.borrow().grown;
@@ -417,7 +429,21 @@ impl Engine {
         if self.net.link.is_none() {
             return Err(fail(Code::SignIn, "Connect Drive or Dropbox first."));
         }
-        recovery::parse(file).map_err(|error| fail(Code::RecoveryFile, error.to_string()))
+        let file =
+            recovery::parse(file).map_err(|error| fail(Code::RecoveryFile, error.to_string()))?;
+        self.not_here(file.vault_id)?;
+        Ok(file)
+    }
+
+    /// Refuses to make a vault that this computer has already.
+    pub(super) fn not_here(&self, vault: VaultId) -> Result<(), Error> {
+        if self.here.borrow().contains(&vault) {
+            return Err(fail(
+                Code::VaultExists,
+                "This vault is already on this computer.",
+            ));
+        }
+        Ok(())
     }
 
     pub(super) fn restore_wanted(

@@ -13,14 +13,14 @@ use voult_core::items::normalize_name;
 use voult_core::member::MemberOp;
 use voult_core::ops::Op;
 use voult_core::vault::Vault;
-use voult_proto::app::{Device, MIN_PASSWORD, Reply, Request, Settings, Status, VaultState};
+use voult_proto::app::{Device, MIN_PASSWORD, Reply, Request, Status, VaultState};
 use voult_proto::{Code, Error, Event};
 use voult_store::{LocalKeys, StoreError};
 
 use super::sync::device_name;
 use super::{
-    ConnId, Disk, Effect, Engine, LOG, LockReason, NetCommand, Open, Phase, fail, invalid,
-    load_graph, not_found, password_record, removed, storage,
+    ConnId, Disk, Effect, Engine, LOG, NetCommand, Open, Phase, fail, invalid, load_graph,
+    not_found, password_record, removed, storage,
 };
 
 const MAX_PASSWORD: usize = 10_000;
@@ -62,15 +62,8 @@ impl Engine {
     pub(super) fn app(&mut self, conn: ConnId, request: Request) -> Result<Reply, Error> {
         use Request as R;
         match request {
-            // The server answers `Subscribe`; activity is its business too.
-            R::Subscribe => {}
             R::Activity => self.net.send(NetCommand::Focus),
-            R::PromptSeen => self.effect(Effect::PromptSeen),
             R::Status => return Ok(Reply::Status(self.status())),
-            R::Quit => {
-                self.lock(LockReason::Quit);
-                self.effect(Effect::Quit);
-            }
             R::DismissNotice { notice } => self.dismiss(&notice)?,
             R::PrepareVault {
                 name,
@@ -81,8 +74,15 @@ impl Engine {
             R::CancelSetup => {
                 self.setup.take_if(|s| s.conn == conn);
             }
-            R::Unlock { password } => self.unlock(password.expose())?,
-            R::Lock => self.lock(LockReason::Manual),
+            R::Unlock { vault, password } => {
+                // The hub checked already. A password typed for one vault is
+                // never tried on another, whoever sends it here.
+                let here = self.disk()?.store.vault_id().map_err(|e| storage(&e))?;
+                if here != vault {
+                    return Err(not_found());
+                }
+                self.unlock(password.expose())?;
+            }
             R::ChangePassword { current, new } => {
                 self.change_password(current.expose(), new.expose())?;
             }
@@ -138,12 +138,22 @@ impl Engine {
             }
             R::RemoveDevice { device } => self.remove_device(device)?,
 
-            // Answered by `Engine::request`, not here.
+            // Answered by `Engine::request`, by the server or by the hub.
             R::PrepareRestore { .. }
             | R::CheckRecoveryFile { .. }
             | R::AllowNearby { .. }
             | R::ConnectMailbox { .. }
-            | R::MailboxCode { .. } => return Err(invalid("Voult cannot do that here.")),
+            | R::MailboxCode { .. }
+            | R::Subscribe
+            | R::PromptSeen
+            | R::Lock
+            | R::Quit
+            | R::SelectVault { .. }
+            | R::Settings
+            | R::SetSettings { .. }
+            | R::Browsers
+            | R::AnswerBrowser { .. }
+            | R::RemoveBrowser { .. } => return Err(invalid("Voult cannot do that here.")),
 
             R::AnswerJoin { session, allow } => self.answer_join(&session, allow)?,
             R::StartJoin {
@@ -180,23 +190,6 @@ impl Engine {
                 return self.take_back_choices(password.as_ref().map(|p| p.expose()));
             }
             R::DismissTakeBackUndone => self.dismiss_undone()?,
-
-            R::Settings => {
-                self.open()?;
-                return Ok(Reply::Settings(self.settings()));
-            }
-            R::SetSettings { settings } => self.set_settings(settings)?,
-            R::Browsers => {
-                // The user may have installed a browser since the daemon started.
-                crate::manifests::refresh();
-                return Ok(Reply::Browsers(self.browser_list()?));
-            }
-            R::AnswerBrowser { browser, allow } => self.answer_browser(&browser, allow)?,
-            R::RemoveBrowser { browser } => {
-                let (store, _) = self.open()?;
-                store.remove_browser(&browser).map_err(|e| storage(&e))?;
-                LOG.log("browser removed", Metadata::new());
-            }
 
             R::PreviewImport { path, recovery } => {
                 let recovery = recovery.as_ref().map(|file| file.expose());
@@ -280,6 +273,8 @@ impl Engine {
             first_named(graph).get(&key).copied()
         });
         Status {
+            // The list, the selection and the browser's question are the hub's.
+            vaults: Vec::new(),
             state: self.vault_state(),
             vault_id,
             vault_name,
@@ -289,7 +284,7 @@ impl Engine {
             sync: self.sync_status(),
             join: self.inviting.prompt.as_ref().map(|p| p.1.clone()),
             joining: self.joining.as_ref().map(|j| j.progress.clone()),
-            browser: self.prompt.as_ref().map(|p| p.shown()),
+            browser: None,
             notices,
             locked_by: (self.locked_by).filter(|_| self.vault_state() == VaultState::Locked),
             take_back_undone: self.disk.as_ref().is_some_and(|d| d.store.undone()),
@@ -371,6 +366,8 @@ impl Engine {
         }
         disk.phase = Phase::Unlocked(open);
         self.locked_by = None;
+        // Before `Unlocked`, so that the list is right when clients hear it.
+        self.tell_name();
         // Whatever this replaced has just unlocked its pages.
         if let Ok((_, open)) = self.open() {
             open.repin();
@@ -389,9 +386,6 @@ impl Engine {
         self.reconcile(true);
         self.save_link();
         self.join_unlocked();
-        for (_, reply) in self.unlocking.drain(..) {
-            let _ = reply.send(Ok(voult_proto::browser::Reply::Done));
-        }
         Ok(())
     }
 
@@ -464,24 +458,6 @@ impl Engine {
         self.enter(open)
     }
 
-    fn set_settings(&mut self, settings: Settings) -> Result<(), Error> {
-        let (store, _) = self.open()?;
-        if settings
-            .idle_minutes
-            .is_some_and(|m| !(1..=240).contains(&m))
-        {
-            return Err(invalid("Choose between 1 minute and 4 hours, or never."));
-        }
-        if !(1..=3600).contains(&settings.clear_clipboard_seconds) {
-            return Err(invalid("Choose between 1 second and 1 hour."));
-        }
-        store
-            .put_state("settings", &settings)
-            .map_err(|e| storage(&e))?;
-        self.effect(Effect::IdleLimit(settings.idle_minutes));
-        Ok(())
-    }
-
     /// The secret is on the clipboard already. If a lock overtook this message,
     /// its clearing is over, so the secret is cleared now.
     pub(super) fn copied(&mut self, text: &str) -> Result<(), Error> {
@@ -516,15 +492,6 @@ impl Engine {
             metadata! { "device" => voult_core::crypto::device_tag(device) },
         );
         Ok(())
-    }
-
-    pub(super) fn is_removed(&self) -> bool {
-        self.vault_state() == VaultState::Removed
-    }
-
-    /// `Status.state`, for the browser role.
-    pub(super) fn is_unlocked(&self) -> bool {
-        self.vault_state() == VaultState::Unlocked
     }
 }
 

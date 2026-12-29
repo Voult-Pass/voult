@@ -5,7 +5,8 @@ use std::path::PathBuf;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
-use voult_proto::app::{LockedBy, Request};
+use voult_core::VaultId;
+use voult_proto::app::{LockedBy, Request, VaultEntry};
 use voult_proto::{Code, Error};
 use zeroize::Zeroizing;
 
@@ -16,6 +17,7 @@ use crate::settings::files::{just_asked, pick_file};
 use crate::settings::remove::RemoveHere;
 use crate::setup::{apart, back_button, centre, centred, near, page, says};
 use crate::ui::{self, SecretEvent, SecretField, keys::Back};
+use crate::vaults::{self, Look, Switcher};
 
 /// A recovery file is under 2 KiB; re-saved by other software, still small.
 const MAX_FILE: u64 = 1024 * 1024;
@@ -30,6 +32,11 @@ enum Stage {
 }
 
 pub struct UnlockForm {
+    /// The vault this form was made for. What is typed here is for no other.
+    vault: Option<VaultId>,
+    switcher: Entity<Switcher>,
+    /// The chosen recovery file is that of another vault on this computer.
+    other: Option<(VaultId, SharedString)>,
     stage: Stage,
     password: Entity<SecretField>,
     new: Entity<PasswordPair>,
@@ -73,7 +80,12 @@ impl UnlockForm {
             cx.observe(&daemon::session(cx), |_, _, cx| cx.notify()),
         ];
         password.focus_handle(cx).focus(window, cx);
+        // Only the main window has a place to add one.
+        let add = *cx.global::<crate::Mode>() == crate::Mode::Main;
         Self {
+            vault: daemon::session(cx).read(cx).vault(),
+            switcher: cx.new(|cx| Switcher::new(Look::Door, add, cx)),
+            other: None,
             stage: Stage::Password,
             password,
             new,
@@ -88,6 +100,10 @@ impl UnlockForm {
         }
     }
 
+    pub fn vault(&self) -> Option<VaultId> {
+        self.vault
+    }
+
     fn set_busy(&mut self, busy: bool, cx: &mut Context<Self>) {
         self.busy = busy;
         self.password.update(cx, |f, cx| f.set_read_only(busy, cx));
@@ -99,10 +115,11 @@ impl UnlockForm {
         if self.busy || self.password.read(cx).is_empty() {
             return;
         }
+        let Some(vault) = self.vault else { return };
         let password = self.password.read(cx).text();
         self.error = None;
         self.set_busy(true, cx);
-        let reply = daemon::request(cx, Request::Unlock { password });
+        let reply = daemon::request(cx, Request::Unlock { vault, password });
         cx.spawn(async move |this, cx| {
             let reply = reply.await;
             let _ = this.update(cx, |this, cx| {
@@ -132,7 +149,7 @@ impl UnlockForm {
     }
 
     fn show(&mut self, stage: Stage, window: &mut Window, cx: &mut Context<Self>) {
-        self.error = None;
+        (self.error, self.other) = (None, None);
         // Leaving the step abandons what it was waiting for.
         (self.chooser, self.checking) = (None, None);
         match stage {
@@ -196,15 +213,36 @@ impl UnlockForm {
             if std::fs::metadata(&path).ok()?.len() > MAX_FILE {
                 return None;
             }
-            std::fs::read(&path).ok().map(Zeroizing::new)
+            let file = std::fs::read(&path).ok().map(Zeroizing::new)?;
+            // Which vault it opens is written in it. The key is dropped, wiped,
+            // at once.
+            let vault = voult_core::recovery::parse(&file).ok().map(|f| f.vault_id);
+            Some((file, vault))
         });
+        let selected = self.vault;
         self.checking = Some(cx.spawn_in(window, async move |this, cx| {
             let checked = async {
                 let unreadable = || Error {
                     code: Code::RecoveryFile,
                     message: "That file could not be read as a recovery file.".into(),
                 };
-                let file = read.await.ok_or_else(unreadable)?;
+                let (file, of) = read.await.ok_or_else(unreadable)?;
+                // Said by name instead of "not the file for this vault".
+                let elsewhere = this.update(cx, |this, cx| {
+                    let session = daemon::session(cx);
+                    let found = of_another(of, selected, session.read(cx).vaults());
+                    this.other = found.map(|v| (v.id, vaults::display_name(&v.name)));
+                    this.other.as_ref().map(|(_, name)| {
+                        let name = ui::short_name(name);
+                        Error {
+                            code: Code::RecoveryFile,
+                            message: format!("This recovery file is for {name}."),
+                        }
+                    })
+                });
+                if let Ok(Some(error)) = elsewhere {
+                    return Err(error);
+                }
                 let asked = this.update(cx, |_, cx| {
                     let file = voult_proto::Bytes::new(file.to_vec());
                     daemon::request(cx, Request::CheckRecoveryFile { file })
@@ -270,11 +308,30 @@ impl Render for UnlockForm {
             .disabled(busy)
             .on_click(cx.listener(|this, _, window, cx| this.show(Stage::Password, window, cx)));
         let session = daemon::session(cx);
-        let locked_by = session.read(cx).status.as_ref().and_then(|s| s.locked_by);
+        let session = session.read(cx);
+        let locked_by = session.status.as_ref().and_then(|s| s.locked_by);
+        let several = session.vaults().len() > 1;
+        let waits = (session.vaults().iter()).any(|v| Some(v.id) == self.vault && !v.opened);
+        let name = vaults::selected_name(cx);
+        // A window too low for it all (large text in a small one) must still
+        // show the password field: nothing scrolls there by itself. The name
+        // is cut shorter and the switcher goes to the end.
+        let low = window.viewport_size().height < window.rem_size() * 24.;
+        let title: SharedString = match &name {
+            Some(name) if low && name.chars().count() > 18 => {
+                let short: String = name.chars().take(18).collect();
+                format!("Unlock {short}\u{2026}").into()
+            }
+            Some(name) => format!("Unlock {name}").into(),
+            None => "Unlock Voult".into(),
+        };
+        let name = name.unwrap_or_else(|| "your vault".into());
         let sheet = match self.stage {
-            Stage::Password => page("Unlock Voult")
+            Stage::Password => page(title)
                 .landing()
+                .children((several && !low).then(|| near(self.switcher.clone())))
                 .children(locked_by.map(|why| near(says(why_locked(why)).text_center())))
+                .children(waits.then(|| near(says("Syncs after you unlock it.").text_center())))
                 .child(apart(self.password.clone()))
                 .children(error)
                 .child(near(
@@ -292,13 +349,14 @@ impl Render for UnlockForm {
                         .on_click(
                             cx.listener(|this, _, window, cx| this.show(Stage::Forgot, window, cx)),
                         ),
-                )),
+                ))
+                .children((several && low).then(|| near(self.switcher.clone()))),
             Stage::Forgot => page("Forgot password?")
                 .way_out(back)
-                .child(near(says(
-                    "Your recovery file opens the vault and lets you choose a new password. \
-                     Without it, the vault on this computer cannot be opened.",
-                )))
+                .child(near(says(format!(
+                    "Your recovery file opens {name} and lets you choose a new password. \
+                     Without it, {name} on this computer cannot be opened.",
+                ))))
                 .child(apart(
                     ui::button("recover", "Use recovery file")
                         .door()
@@ -329,6 +387,22 @@ impl Render for UnlockForm {
                     "Choose your newest recovery file, or drop it on this window.",
                 )))
                 .children(error)
+                .children(self.other.as_ref().map(|(id, name)| {
+                    let id = *id;
+                    let name = ui::short_name(name);
+                    // A long name would not fit on the button.
+                    let label = match name.chars().count() <= 24 {
+                        true => format!("Switch to {name}"),
+                        false => "Switch to that vault".into(),
+                    };
+                    near(
+                        ui::button("switch-to", label)
+                            .name(format!("Switch to {name}"))
+                            .tall()
+                            .full()
+                            .on_click(move |_, _, cx| vaults::switch_to(Some(id), cx)),
+                    )
+                }))
                 .child(apart(
                     ui::button("choose", "Choose file…")
                         .door()
@@ -381,5 +455,36 @@ fn why_locked(by: LockedBy) -> &'static str {
         LockedBy::Idle => "Locked after a while without use.",
         LockedBy::Screen => "Locked with your screen.",
         LockedBy::Sleep => "Locked when the computer went to sleep.",
+        LockedBy::Switched => "Locked when you switched to another vault.",
+    }
+}
+
+/// The vault here that a recovery file opens, if it is not the selected one.
+fn of_another(
+    file: Option<VaultId>,
+    selected: Option<VaultId>,
+    vaults: &[VaultEntry],
+) -> Option<&VaultEntry> {
+    let file = file.filter(|_| file != selected)?;
+    vaults.iter().find(|v| v.id == file)
+}
+
+#[cfg(test)]
+mod tests {
+    // Not `super::*`: `gpui::*` brings in a `test` macro that shadows the built-in one.
+    use voult_core::VaultId;
+
+    use super::of_another;
+    use crate::vaults::tests::vault;
+
+    #[test]
+    fn a_file_of_another_vault_here_is_known() {
+        let vaults = [vault(1, "Personal"), vault(2, "Work")];
+        let (a, b) = (Some(VaultId([1; 32])), Some(VaultId([2; 32])));
+        assert_eq!(of_another(a, b, &vaults), Some(&vaults[0]));
+        assert_eq!(of_another(b, b, &vaults), None);
+        // Of a vault that is not here, or not readable: the daemon says.
+        assert_eq!(of_another(Some(VaultId([9; 32])), b, &vaults), None);
+        assert_eq!(of_another(None, b, &vaults), None);
     }
 }

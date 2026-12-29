@@ -20,7 +20,8 @@ import sys
 import time
 from pathlib import Path
 
-from daemon import ROOT, WORK, Client, Refused, environment, isolate, start, stop
+from daemon import (ROOT, WORK, Client, Refused, environment, isolate, start, stop,
+                    vault_db)
 
 BUDGET_MS = 500
 PASSWORD = "budget test password"
@@ -43,7 +44,7 @@ def main():
     env = environment(base)
     subprocess.run([str(args.tool), "seed", str(base / "data"), PASSWORD, str(args.frames)],
                    check=True, stdout=subprocess.DEVNULL)
-    size = (base / "data/vault.db").stat().st_size / 2**20
+    size = vault_db(base / "data").stat().st_size / 2**20
     print(f"{args.frames} frames, vault.db {size:.1f} MiB")
 
     rows = []

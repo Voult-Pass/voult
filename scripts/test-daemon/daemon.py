@@ -52,6 +52,25 @@ def environment(base, level="log"):
     }
 
 
+def vault_dbs(data):
+    """Every `vault.db` of a data directory, each in `vaults/<vault id>/`."""
+    return sorted(Path(data).glob("vaults/*/vault.db"))
+
+
+def vault_db(data):
+    """The only one."""
+    found = vault_dbs(data)
+    assert len(found) == 1, f"expected one vault in {data}: {found}"
+    return found[0]
+
+
+def complete(ask, do, body):
+    """`unlock` names its vault: the selected one, unless the caller chose."""
+    if do == "unlock" and "vault" not in body:
+        return {**body, "vault": ask("status")["vault_id"]}
+    return body
+
+
 class Gone(Exception):
     """The daemon closed the connection."""
 
@@ -108,6 +127,7 @@ class Client:
 
     def ask(self, do, **body):
         """One request; returns the reply's `with` (None for `done`)."""
+        body = complete(self.ask, do, body)
         self.next += 1
         self._send({"id": self.next, "body": {"do": do, **body}})
         while True:

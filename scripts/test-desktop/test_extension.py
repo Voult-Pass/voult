@@ -8,8 +8,9 @@ approval windows.
     python3 -B scripts/test-desktop/test_extension.py fill sso   # some
 
 Each test starts from a new vault. `native_tap.py` passes the native messages
-through and notes them. The one fake left is `fake_browser_daemon.py` for
-"This computer was removed", which takes a second computer to happen.
+through and notes them. `fake_browser_daemon.py` stands in for "This computer
+was removed", which takes a second computer to happen, and in `popup_vaults`,
+which looks at the menu of vaults and the save card without a daemon.
 
 Web pages are served over HTTPS under real names, all resolved to 127.0.0.1, so
 the daemon's Public Suffix List rules are the ones under test. Clicks and typing
@@ -303,6 +304,16 @@ class Tab:
     def shows(self, text, timeout=10):
         wait(lambda: text in self.body(), timeout, "page text %r, have %r" % (text, self.body()[:300]))
 
+    def key(self, name, code):
+        down = {"type": "keyDown", "key": name, "windowsVirtualKeyCode": code}
+        if name == "Enter":
+            down["text"] = "\r"  # without it a button is not pressed
+        self.cdp("Input.dispatchKeyEvent", down)
+        self.cdp("Input.dispatchKeyEvent", {"type": "keyUp", "key": name, "windowsVirtualKeyCode": code})
+
+    def focused(self):
+        return self.js("document.activeElement.getAttribute('aria-label') || document.activeElement.innerText")
+
     def press_dom(self, label):
         """Clicks the button or row of an extension page by its text or label."""
         expr = ("(() => { const b = [...document.querySelectorAll('button')].find(b => "
@@ -373,11 +384,11 @@ class World:
         return {"username": username, "password": password, "url": self.url("/login", host),
                 "title": "Shop", **extra}
 
-    def fake(self, cmd):
+    def fake(self, cmd, **args):
         with socket.socket(socket.AF_UNIX) as s:
             s.connect(os.path.join(self.run, "fake.sock"))
             with s.makefile("rw") as f:
-                f.write(json.dumps({"cmd": cmd}) + "\n")
+                f.write(json.dumps({"cmd": cmd, **args}) + "\n")
                 f.flush()
                 return json.loads(f.readline())
 
@@ -482,11 +493,21 @@ class World:
                                        version=0) if row["has_password"] else ""
         return rows
 
+    def selected(self):
+        return self.ask("status")["vault_id"]
+
     def set_state(self, state):
         if state == "locked":
             self.ask("lock")
         elif self.vault_state() != "unlocked":
-            self.ask("unlock", password=PASSWORD)
+            self.ask("unlock", vault=self.selected(), password=PASSWORD)
+
+    def add_vault(self, name):
+        """Another vault with the same password, selected and unlocked."""
+        self.ask("select_vault", vault=None)
+        self.ask("prepare_vault", name=name, device_name="Here", password=PASSWORD)
+        self.ask("commit_setup")
+        return self.selected()
 
     def seed(self, *items, state="unlocked"):
         """Replaces every item, and starts the request notes afresh."""
@@ -602,7 +623,7 @@ def test_states(w):
     popup = w.popup_tab()
     popup.shows("No logins yet")
     w.seed(w.login(), state="locked")
-    popup.shows("Voult is locked")
+    popup.shows("Test is locked")
     popup.shot("popup-locked")
     w.real_app()
     popup.press_dom("Unlock")
@@ -628,7 +649,7 @@ def test_states(w):
     shutil.rmtree(w.data)
     w.start_daemon()
     popup = w.popup_tab()
-    popup.shows("Set up Voult first")
+    popup.shows("Finish setting up")
     popup.shot("popup-no-vault")
     popup.press_dom("Open Voult")
     wait(lambda: os.path.exists(os.path.join(w.dir, "windows")), what="the app was opened")
@@ -647,7 +668,7 @@ def test_states(w):
     w.stop_daemon()
     popup.shows("Voult isn't running")
     popup.press_dom("Open Voult")  # the host starts voultd, which comes up locked
-    popup.shows("Voult is locked")
+    popup.shows("Test is locked")
     w.close(popup)
 
     # A new profile, and the app asks whether to allow it.
@@ -655,6 +676,8 @@ def test_states(w):
     w.new_vault(real_app=True)
     popup = w.popup_tab()
     w.ask_access(popup)
+    # Not yet allowed: it learns no vault's name.
+    assert popup.js("!document.querySelector('.vaults__button')")
     popup.shot("popup-approve")
     w.d.wait_window("^Voult request$", 20, focused=True)
     time.sleep(1.2)  # Allow is not ready the instant it appears
@@ -689,7 +712,7 @@ def test_first_contact(w):
     shutil.rmtree(w.data)
     w.start_daemon()
     popup = w.popup_tab()
-    popup.shows("Set up Voult first")
+    popup.shows("Finish setting up")
     w.close(popup)
     w.ask("prepare_vault", name="Test", device_name="Here", password=PASSWORD)
     w.ask("commit_setup")
@@ -1083,7 +1106,7 @@ def test_popup(w):
     w.tab.go(w.url("/login", "github.com"))
     popup = w.action_popup()
     popup.press_dom("Lock Voult")
-    popup.shows("Voult is locked")
+    popup.shows("Test is locked")
 
 
 def test_icons(w):
@@ -1146,7 +1169,7 @@ def test_one_computer_one_lock(w):
     either locks both."""
     w.seed(w.login(), state="locked")
     popup = w.popup_tab()
-    popup.shows("Voult is locked")
+    popup.shows("Test is locked")
     w.real_app()
     w.d.spawn([w.d.env["VOULT_APP"]])
     w.d.wait_window("^Voult$", 20, focused=True)
@@ -1157,7 +1180,7 @@ def test_one_computer_one_lock(w):
     time.sleep(0.8)
     w.d.screenshot(os.path.join(OUT, "walk3-app-unlocked.png"))
     w.d.key("ctrl+l")
-    popup.shows("Voult is locked")
+    popup.shows("Test is locked")
     w.d.type(PASSWORD)
     w.d.key("Return")
     popup.shows("Shop")
@@ -1165,7 +1188,7 @@ def test_one_computer_one_lock(w):
     w.tab.go(w.url("/login"))
     toolbar = w.action_popup()
     toolbar.press_dom("Lock Voult")
-    toolbar.shows("Voult is locked")
+    toolbar.shows("Test is locked")
     assert w.vault_state() == "locked"
     time.sleep(0.8)
     w.d.screenshot(os.path.join(OUT, "walk3-app-locked.png"))
@@ -1214,7 +1237,7 @@ def test_storage(w):
     assert w.worker("caches.keys().then(k => k.length)") == 0
     assert popup.js("localStorage.length + sessionStorage.length") == 0
     w.set_state("locked")
-    popup.shows("Voult is locked")
+    popup.shows("Test is locked")
     assert w.worker("chrome.storage.session.get().then(JSON.stringify)") == "{}"
     w.close(popup)
     time.sleep(2)  # Chrome writes its stores a moment later
@@ -1287,7 +1310,7 @@ def test_one_lock(w):
     popup = w.popup_tab()
     popup.shows("Shop")
     w.set_state("locked")
-    popup.shows("Voult is locked")
+    popup.shows("Test is locked")
     time.sleep(0.5)
     assert "refused" not in popup.body(), popup.body()
     w.close(popup)
@@ -1354,9 +1377,128 @@ def test_restart(w):
     w.quiet()
 
 
+def test_vaults(w):
+    """Walkthrough 4 of plans/multiple-vaults.md: a login saved only in Work is
+    not offered while the first vault is selected; choosing Work in the popup
+    asks for its password; switching back takes it off the page."""
+    first = w.selected()
+    work = w.add_vault("Work-Zq81")
+    w.save("sam@example.com", SECRET, w.url("/login"), title="Shop")
+    w.ask("select_vault", vault=first)
+    w.set_state("unlocked")
+    w.tab.go(w.url("/login"))
+    w.tab.click("#u")
+    w.quiet()
+
+    w.real_app()
+    popup = w.popup_tab()
+    popup.shows("No logins yet")
+    popup.press_dom("Vault: Test")
+    popup.press_dom("Work-Zq81")
+    w.unlock_in_app()
+    assert w.selected() == work
+    popup.shows("Shop")
+    popup.shot("popup-work")
+    w.close(popup)
+    w.tab.click("#u")
+    w.tab.see("sam@example.com")
+
+    # The other direction: open suggestions go with the switch.
+    popup = w.popup_tab()
+    popup.shows("Shop")
+    w.ask("select_vault", vault=first)
+    wait(lambda: w.tab.ui() == "", 3, "dropdown closed on switch")
+    popup.shows("Test is locked")
+    assert "Shop" not in popup.body()
+    w.close(popup)
+    w.tab.click("#u")
+    w.tab.see("Unlock Voult")
+    assert "sam@example.com" not in w.tab.ui()
+    time.sleep(2)  # Chrome writes its stores a moment later
+    assert not scan(w.chrome.profile, ["Work-Zq81"]), "a vault's name was stored"
+
+
+def test_popup_vaults(w):
+    """The menu of vaults, by mouse and keys, and the save card that names one."""
+    w.stop_daemon()
+    w.d.spawn([sys.executable, "-B", FAKE])
+    wait(lambda: w.fake("log") is not None, what="the fake daemon")
+    w.fake("vaults", names=["Personal", "Work"])
+    w.fake("select", vault="Work")
+    w.fake("state", state="unlocked")
+    w.fake("seed", items=[w.login("work@example.com", title="Work shop")])
+    w.fake("select", vault="Personal")
+    w.fake("state", state="unlocked")
+    w.fake("seed", items=[w.login()])
+
+    # The helper notices the new daemon a moment later.
+    popup = w.popup_tab()
+    popup.shows("sam@example.com", timeout=30)
+    w.close(popup)
+    w.tab.go(w.url("/login"))
+    w.tab.click("#p")
+    w.tab.see("sam@example.com")
+    popup = w.popup_tab()
+    popup.shows("sam@example.com")
+    popup.press_dom("Vault: Personal")
+    wait(lambda: popup.focused() == "Personal", what="the selected one has the focus")
+    popup.key("ArrowDown", 40)
+    assert popup.focused() == "Work"
+    popup.key("ArrowDown", 40)
+    assert popup.focused() == "Personal"
+    popup.key("Escape", 27)
+    assert popup.focused() == "Vault: Personal"
+    assert popup.js("!document.querySelector('.menu--vaults')")
+    popup.press_dom("Vault: Personal")
+    time.sleep(0.2)
+    popup.shot("popup-vault-menu")
+
+    # Picked by keyboard, and the unlock window dismissed.
+    w.fake("unlock_after", seconds=None)
+    popup.key("ArrowDown", 40)
+    popup.key("Enter", 13)
+    popup.shows("Work is locked")
+    assert "sam@example.com" not in popup.body()
+    wait(lambda: w.tab.ui() == "", 3, "dropdown closed on switch")
+    popup.shot("popup-vault-locked")
+    popup.press_dom("Vault: Work")
+    time.sleep(0.2)
+    popup.shot("popup-vault-locked-menu")
+    w.fake("unlock_after", seconds=0.3)
+    popup.press_dom("Personal")
+    popup.shows("sam@example.com")
+    assert "work@example.com" not in popup.body()
+
+    # While the app sets up a new vault, the daemon refuses and the popup says why.
+    w.fake("draft")
+    popup.shows("Finish setting up")
+    popup.press_dom("Vault: New vault")
+    popup.press_dom("Work")
+    popup.shows("Finish or cancel the new vault in Voult first.")
+    popup.shot("popup-vault-busy")
+    w.fake("select", vault="Personal")
+    w.fake("state", state="unlocked")
+    popup.shows("sam@example.com")
+    w.close(popup)
+
+    # A submitted login waits for the vault opened next, which the card names.
+    sign_in(w, "new@example.com", "brand-new-pw-1")
+    w.tab.see("Vault Personal")
+    w.tab.shot("card-save-vault")
+    w.fake("select", vault="Work")
+    wait(lambda: w.tab.ui() == "", 3, "card closed on switch")
+    w.fake("state", state="unlocked")
+    w.tab.see("Vault Work")
+    assert "Vault Personal" not in w.tab.ui()
+    w.tab.press("Save")
+    wait(lambda: len(w.fake("items")["items"]) == 2, what="saved into Work")
+    w.fake("quit")
+
+
 def audit(w):
     """The logs of the whole run name no secret, account, title or address."""
     values = [PASSWORD, SECRET, "example.com", "github.com", "github.io", "localhost", "Very-Private-Title",
+              "Work-Zq81",
               "Folder-Zq81", "-pw-", "brand-new-pw", "stored-nowhere"]
     logs, leaks = {}, []
     for name in ("daemon.log", "app.log", "chrome.log"):

@@ -11,8 +11,41 @@ use zeroize::Zeroizing;
 pub use code::{format_code, parse_code};
 pub use pdf::{MAX_FILE, RecoveryFile, RecoveryFileError, build, parse};
 
-/// Constant, so no part of the vault id leaks into backups and search indexes.
-pub const FILE_NAME: &str = "voult-recovery-kit.pdf";
+/// The longest vault name kept in a file name. File systems allow 255 bytes.
+const NAME_CHARS: usize = 64;
+const NAME_BYTES: usize = 200;
+
+/// The name a recovery file is offered under: `voult-recovery-<name>.pdf`, so
+/// that the files of several vaults do not replace each other in one folder.
+/// No part of the vault id is in it, which would leak into backups and search
+/// indexes.
+///
+/// The name may come from another computer, so it is cleaned: it cannot leave
+/// the folder, hide the file or change how the rest of the file name reads.
+pub fn file_name(vault_name: &str) -> String {
+    let mut name = String::new();
+    let mut leading = true;
+    for c in vault_name.trim().chars().take(NAME_CHARS) {
+        leading &= c == '.';
+        let c = match c {
+            '/' | '\\' => '-',
+            // A leading dot hides the file.
+            '.' if leading => '-',
+            // Controls, and the marks that reorder text on screen.
+            c if c.is_control() => '-',
+            '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => '-',
+            c => c,
+        };
+        if name.len() + c.len_utf8() > NAME_BYTES {
+            break;
+        }
+        name.push(c);
+    }
+    match name.trim_end() {
+        "" => "voult-recovery.pdf".to_owned(),
+        name => format!("voult-recovery-{name}.pdf"),
+    }
+}
 
 /// How a capped read ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

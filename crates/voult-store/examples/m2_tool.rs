@@ -3,7 +3,8 @@
 //!
 //! ```text
 //! m2_tool keys DATA_DIR PASSWORD        raw keys of a (copied) vault, as "name hex"
-//! m2_tool seed DATA_DIR PASSWORD N      a new vault of N frames, 2,000 items, 3 computers
+//! m2_tool seed DATA_DIR PASSWORD N      a new vault of N frames, 2,000 items, 3 computers,
+//!                                       in DATA_DIR/vaults/<id>
 //! m2_tool kdf RUNS                      milliseconds per Argon2id at the default settings
 //! m2_tool pipe app|browser              requests from stdin to the daemon's socket
 //! m2_tool scan PID NEEDLES              search a process's readable memory and
@@ -25,7 +26,7 @@ use voult_core::frame::{Frame, FrameKind, Header, VERSION};
 use voult_core::ops::{self, Op, Secret, Value};
 use voult_core::vault::Vault;
 use voult_core::{FrameHash, ItemId};
-use voult_store::{LocalKeys, NewVault, Store};
+use voult_store::{LocalKeys, NewVault, Store, vault_dir, vault_dirs};
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
@@ -37,8 +38,14 @@ fn unhex(text: &str) -> Vec<u8> {
         .collect()
 }
 
-fn keys(dir: &Path, password: &str) {
-    let store = Store::open(dir).expect("open").expect("a vault");
+/// `data` is a data directory holding one vault, or a vault's own directory.
+fn keys(data: &Path, password: &str) {
+    let dir = match vault_dirs(data).expect("vaults").as_slice() {
+        [] => data.to_owned(),
+        [id] => vault_dir(data, *id),
+        _ => panic!("more than one vault: give its own directory"),
+    };
+    let store = Store::open(&dir).expect("open").expect("a vault");
     let keys = store.unlock(password).expect("unlock");
     let line = |name: &str, bytes: &[u8]| println!("{name} {}", hex(bytes));
     line("local-root", keys.root.expose());
@@ -106,7 +113,7 @@ fn operations(i: usize, items: usize) -> Vec<Op> {
     }
 }
 
-fn seed(dir: &Path, password: &str, total: usize) {
+fn seed(data: &Path, password: &str, total: usize) {
     let device = DeviceKeys::generate();
     let others = [DeviceKeys::generate(), DeviceKeys::generate()];
     let record = PasswordRecord::create(password).expect("derive");
@@ -161,7 +168,7 @@ fn seed(dir: &Path, password: &str, total: usize) {
         device,
     };
     Store::create(
-        dir,
+        &vault_dir(data, vault.id()),
         &NewVault {
             vault_id: vault.id(),
             keys: &keys,

@@ -4,7 +4,7 @@ import { test } from "node:test";
 
 import { TabMemory, TTL } from "../src/background/memory.ts";
 import { looksLikeUsername, newPasswordIndexes } from "../src/content/fields.ts";
-import { accountOf, browserName, copiedMessage, hostOf, inFolder, shown, UNFILED } from "../src/lib/display.ts";
+import { accountOf, browserName, copiedMessage, hostOf, inFolder, shown, UNFILED, vaultName } from "../src/lib/display.ts";
 
 test("which password fields take a new password", () => {
   assert.deepEqual(newPasswordIndexes([""]), []);
@@ -91,6 +91,13 @@ test("display helpers", () => {
   assert.equal(copiedMessage(0), "Copied.");
   assert.equal(browserName([{ brand: "Chromium" }, { brand: "Google Chrome" }]), "Chrome");
   assert.equal(browserName([]), "Chromium");
+});
+
+test("the selected vault is named, and only it", () => {
+  const vaults = [{ id: "a", name: "Personal" }, { id: "b", name: "Wo\u202Erk" }];
+  assert.equal(vaultName(vaults, "b"), "Work");
+  assert.equal(vaultName(vaults, null), null);
+  assert.equal(vaultName(vaults, "c"), null);
 });
 
 test("the manifest asks for no more than it needs", () => {

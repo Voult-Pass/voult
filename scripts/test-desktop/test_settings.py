@@ -1618,7 +1618,7 @@ def test_behind_dialog(d, run):
         time.sleep(0.5)
         assert daemon.state() == "unlocked", "Lock was pressed through the dialog"
         assert app.find(d, "Encrypted file"), "the dialog is gone after %r" % behind
-        assert app.find(d, "Shown on all your computers."), "%r left the page" % behind
+        assert app.find(d, "Shown on all your computers. This name can be seen on this computer while the vault is locked."), "%r left the page" % behind
     d.type("def")
     time.sleep(0.5)
     now = focused(d)

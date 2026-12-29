@@ -699,7 +699,9 @@ async fn join_messages_travel_and_are_cleaned_up() {
     let mailbox = Arc::new(Mem::default());
     let session = [7; 16];
     assert_eq!(
-        join::start(mailbox.clone(), session).await.err(),
+        join::start(mailbox.clone(), session, &Default::default())
+            .await
+            .err(),
         Some(join::JoinError::NoVault)
     );
     let pack = |vault: u8| format!("v1.{vault:016x}.{:016x}.{:032x}.pack", 1, 1);
@@ -707,7 +709,9 @@ async fn join_messages_travel_and_are_cleaned_up() {
     for vault in [1, 2, 3] {
         mailbox.add(&pack(vault), pack::encode([refused(0).bytes()]).remove(0));
     }
-    let mut new = join::start(mailbox.clone(), session).await.unwrap();
+    let mut new = join::start(mailbox.clone(), session, &Default::default())
+        .await
+        .unwrap();
     new.send(&said(session, "hello")).await.unwrap();
     assert_eq!(
         mailbox
@@ -753,10 +757,50 @@ async fn join_messages_travel_and_are_cleaned_up() {
     existing.close().await;
     assert_eq!(mailbox.names().len(), 3);
 
-    mailbox.add(&pack(4), Vec::new());
+    // As many vaults as a computer can hold, and no more.
+    for vault in 4..=8 {
+        mailbox.add(&pack(vault), Vec::new());
+    }
+    assert!(
+        join::start(mailbox.clone(), session, &Default::default())
+            .await
+            .is_ok()
+    );
+    mailbox.add(&pack(9), Vec::new());
     assert_eq!(
-        join::start(mailbox.clone(), session).await.err(),
+        join::start(mailbox.clone(), session, &Default::default())
+            .await
+            .err(),
         Some(join::JoinError::TooManyVaults)
+    );
+}
+
+#[tokio::test]
+async fn a_join_passes_over_the_vaults_that_are_already_here() {
+    let mailbox = Arc::new(Mem::default());
+    let session = [8; 16];
+    let tag = |vault: u8| format!("{vault:016x}");
+    for vault in 1..=9 {
+        let name = format!("v1.{}.{:016x}.{:032x}.pack", tag(vault), 1, 1);
+        mailbox.add(&name, Vec::new());
+    }
+    // The limit is counted after leaving those out, and they are not asked.
+    let here = [tag(1), tag(3)].into();
+    let mut new = join::start(mailbox.clone(), session, &here).await.unwrap();
+    new.send(&said(session, "hello")).await.unwrap();
+    let asked: Vec<String> = mailbox
+        .names()
+        .into_iter()
+        .filter(|n| n.contains(".join."))
+        .collect();
+    assert_eq!(asked.len(), 7);
+    for vault in [1, 3] {
+        assert!(!asked.iter().any(|n| n.contains(&tag(vault))));
+    }
+    let all = (1..=9).map(tag).collect();
+    assert_eq!(
+        join::start(mailbox.clone(), session, &all).await.err(),
+        Some(join::JoinError::NoVault)
     );
 }
 
@@ -767,7 +811,9 @@ async fn an_unanswered_join_expires() {
         &format!("v1.{:016x}.{:016x}.{:032x}.pack", 1, 1, 1),
         Vec::new(),
     );
-    let mut new = join::start(mailbox, [1; 16]).await.unwrap();
+    let mut new = join::start(mailbox, [1; 16], &Default::default())
+        .await
+        .unwrap();
     new.send(b"hello").await.unwrap();
     let start = Instant::now();
     assert_eq!(new.recv().await, Err(join::JoinError::Expired));
@@ -989,7 +1035,9 @@ async fn a_joining_computer_is_given_each_frame_once_and_no_junk() {
         mailbox.add(&name, bytes);
         mailbox.add(&pack_of(&world, 1, n, &[&real]).0, junk.clone());
     }
-    let mut new = join::start(mailbox.clone(), [3; 16]).await.unwrap();
+    let mut new = join::start(mailbox.clone(), [3; 16], &Default::default())
+        .await
+        .unwrap();
     new.send(&said([3; 16], "hello")).await.unwrap();
     let (_, mut existing) = join::answer(mailbox, &vault_tag(&world.vault), &mut HashSet::new())
         .await
@@ -1006,7 +1054,9 @@ async fn a_passing_server_error_does_not_end_a_join() {
     let world = World::new(1, 10);
     let (name, bytes) = pack_of(&world, 0, 0, &[&refused(0)]);
     mailbox.add(&name, bytes);
-    let mut new = join::start(mailbox.clone(), [4; 16]).await.unwrap();
+    let mut new = join::start(mailbox.clone(), [4; 16], &Default::default())
+        .await
+        .unwrap();
     new.send(&said([4; 16], "hello")).await.unwrap();
     let (_, mut existing) = join::answer(
         mailbox.clone(),

@@ -57,8 +57,19 @@ pub enum Request {
     CommitSetup,
     CancelSetup,
 
+    // -- vaults on this computer
+    /// Makes this the vault that every client sees. Locks the one before first;
+    /// the answer comes only once that one has dropped its keys. `None` is a
+    /// place for a new vault: create, join and restore work there.
+    SelectVault {
+        vault: Option<VaultId>,
+    },
+
     // -- lock
+    /// `vault` has to be the selected one, or the answer is `NotFound`: a
+    /// password typed for one vault is never tried on another.
     Unlock {
+        vault: VaultId,
         password: Text,
     },
     Lock,
@@ -307,12 +318,16 @@ pub enum Input {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Status {
+    /// Every vault on this computer, in the order to show them. All other
+    /// fields describe the selected one, `vault_id`.
+    pub vaults: Vec<VaultEntry>,
     pub state: VaultState,
     /// Why it is locked. `None` when it is not, and after a start.
     #[serde(default)]
     pub locked_by: Option<LockedBy>,
+    /// The selected vault. `None` while a new one is being added.
     pub vault_id: Option<VaultId>,
-    /// Only while unlocked: the name is encrypted data.
+    /// Also while locked. Then it is the name at the last unlock.
     pub vault_name: Option<String>,
     pub this_device: Option<PrincipalId>,
     /// No recovery file works any more: the user has to make a new one.
@@ -331,6 +346,24 @@ pub struct Status {
     pub take_back_undone: bool,
 }
 
+/// A computer holds at most this many vaults: each keeps its log and a network
+/// endpoint in memory.
+pub const MAX_VAULTS: usize = 8;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VaultEntry {
+    pub id: VaultId,
+    pub name: String,
+    /// When it came to this computer.
+    pub added_ms: u64,
+    pub state: VaultState,
+    /// Something needs the user: signed out of the mailbox, removed, damaged.
+    pub attention: bool,
+    /// Unlocked at least once since the daemon started. Before that it has no
+    /// network keys, so it does not sync.
+    pub opened: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum VaultState {
@@ -339,6 +372,8 @@ pub enum VaultState {
     Unlocked,
     /// Another computer removed this one.
     Removed,
+    /// Its file cannot be read. It can only be removed from this computer.
+    Damaged,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -350,6 +385,8 @@ pub enum LockedBy {
     /// The screen was locked or the user switched away.
     Screen,
     Sleep,
+    /// Another vault was selected.
+    Switched,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -403,6 +440,8 @@ pub enum Provider {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JoinPrompt {
     pub session: String,
+    /// The vault that the other computer would get.
+    pub vault_name: String,
     pub device_name: String,
     /// Six digits.
     pub number: String,
@@ -434,6 +473,8 @@ pub enum JoinFailure {
     /// The other side's messages did not add up. Possibly tampering.
     Mismatch,
     NoVaultFound,
+    /// The other computer sent a vault that this one has already.
+    AlreadyHere,
     Offline,
 }
 

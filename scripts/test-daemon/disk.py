@@ -13,7 +13,8 @@ export files and the recovery file are the user's to place and lie elsewhere.
 
 Controls: the same search finds every pattern in a planted file, the things that
 are stored plain by design (vault id, browser name) in the database, and a known
-line in the log.
+line in the log. The one exception to "nothing readable" is the vault's name,
+which `computer.db` holds on purpose so that a locked vault can be named.
 """
 
 import argparse
@@ -26,11 +27,14 @@ import tempfile
 from pathlib import Path
 
 import scenario
-from daemon import ROOT, WORK, Client, Gone, Refused, environment, isolate, start, stop
+from daemon import (ROOT, WORK, Client, Gone, Refused, environment, isolate, start, stop,
+                    vault_db)
 
 BROWSER_NAME = "CanaryBrowser-Vx7q"
 ADDRESSES = {"address 1": "https://bank.example.com", "address 2": "https://shop.example.com",
              "address 3": "https://imp.example.com"}
+# Readable in `computer.db`, and nowhere else.
+NAMES_KEPT = ("vault name", "new vault name")
 
 
 class Host:
@@ -85,7 +89,7 @@ class Host:
 
     def learn(self, password):
         with tempfile.TemporaryDirectory(dir=WORK) as copy:
-            for path in (self.base / "data").iterdir():
+            for path in vault_db(self.base / "data").parent.iterdir():
                 shutil.copy(path, copy)
             out = subprocess.run([str(self.args.tool), "keys", copy, password],
                                  check=True, capture_output=True, text=True).stdout
@@ -93,7 +97,7 @@ class Host:
 
     def slots(self):
         """The sealed password slot and device keys as they are now."""
-        db = sqlite3.connect(f"file:{self.base}/data/vault.db?mode=ro", uri=True)
+        db = sqlite3.connect(f"file:{vault_db(self.base / 'data')}?mode=ro", uri=True)
         rows = db.execute("SELECT key, value FROM local "
                           "WHERE key IN ('password_slot', 'device_keys')").fetchall()
         db.close()
@@ -116,7 +120,8 @@ class Host:
     def search(self, stage):
         files = self.contents()
         for name, form, piece in self.patterns():
-            self.hits += [(stage, name, form, file) for file, data in files.items() if piece in data]
+            self.hits += [(stage, name, form, file) for file, data in files.items() if piece in data
+                          and not (name in NAMES_KEPT and file.startswith("data/computer.db"))]
         self.stages.append(stage)
         sizes = ", ".join(f"{name} {len(data)}" for name, data in files.items())
         print(f"[{stage}] searched {sizes} bytes", flush=True)
@@ -170,6 +175,9 @@ def main():
         "every pattern found in a planted file": all(piece in blob for _, _, piece in patterns),
         "vault id (plain by design) found in the database": vault_id in database,
         "browser name (plain by design) found in the database": BROWSER_NAME.encode() in database,
+        "vault name (plain by design) found in computer.db":
+            found["new vault name"].encode() in b"".join(
+                data for name, data in files.items() if name.startswith("data/computer.db")),
         "debug lines in the log": b" DEBUG " in files["log"],
         "the CSV export (plain by design) holds the item password":
             found["edited password"].encode() in (world.files / "out.csv").read_bytes(),

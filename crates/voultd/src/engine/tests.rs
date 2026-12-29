@@ -1,4 +1,5 @@
-//! The engine, driven through [`Handle`] as the socket does.
+//! The engine, driven through [`Handle`] as the socket does: the hub with one
+//! vault, or with a draft, in front of it.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -10,7 +11,7 @@ use voult_core::frame::Frame;
 use voult_core::graph::Graph;
 use voult_core::items::SsoProvider;
 use voult_core::vault::Vault;
-use voult_core::{FolderId, ItemId, recovery};
+use voult_core::{FolderId, ItemId, VaultId, recovery};
 use voult_proto::app::{
     ExportKind, Input, ItemView, List, Notice, Reply, Request as R, Settings, Status, VaultState,
 };
@@ -24,24 +25,36 @@ mod net;
 mod remove;
 mod wire;
 
-const PASSWORD: &str = "correct horse battery staple";
-const APP: ConnId = ConnId(1);
-const OTHER: ConnId = ConnId(2);
-const CHROME: ConnId = ConnId(10);
-const SECRET: &str = "browser-secret-0123456789-abcdefgh";
+pub(crate) const PASSWORD: &str = "correct horse battery staple";
+pub(crate) const APP: ConnId = ConnId(1);
+pub(crate) const OTHER: ConnId = ConnId(2);
+pub(crate) const CHROME: ConnId = ConnId(10);
+pub(crate) const SECRET: &str = "browser-secret-0123456789-abcdefgh";
+pub(crate) const PROMPT_TTL: Duration = Duration::from_secs(120);
 
-struct T {
-    dir: PathBuf,
-    handle: Handle,
-    link: Option<NetLink>,
-    peer: Peer,
-    effects: mpsc::UnboundedReceiver<Effect>,
-    events: broadcast::Receiver<Event>,
-    _temp: Option<TempDir>,
+/// The sync runtimes' ends of the engines, in the order they were started.
+pub(crate) type Links = std::sync::mpsc::Receiver<(Option<VaultId>, NetLink)>;
+
+pub(crate) struct T {
+    pub(crate) dir: PathBuf,
+    pub(crate) handle: Handle,
+    /// Of the engine that was there at the start.
+    pub(crate) link: Option<NetLink>,
+    pub(crate) peer: Peer,
+    /// Of engines started later, and of the other vaults.
+    pub(crate) links: Links,
+    pub(crate) effects: mpsc::UnboundedReceiver<Effect>,
+    pub(crate) events: broadcast::Receiver<Event>,
+    pub(crate) _temp: Option<TempDir>,
 }
 
-fn start_on(dir: PathBuf, temp: Option<TempDir>, ttl: Duration) -> T {
-    let (handle, link, effects) = start_with(dir.clone(), ttl).unwrap();
+pub(crate) fn start_on(dir: PathBuf, temp: Option<TempDir>, ttl: Duration) -> T {
+    let (send, links) = std::sync::mpsc::channel();
+    let net = Box::new(move |vault, link| {
+        let _ = send.send((vault, link));
+    });
+    let (handle, effects, _) = crate::hub::start_with(dir.clone(), net, ttl).unwrap();
+    let (_, link) = links.try_recv().unwrap();
     let peer = link.peer.clone();
     let events = handle.events.subscribe();
     T {
@@ -49,18 +62,43 @@ fn start_on(dir: PathBuf, temp: Option<TempDir>, ttl: Duration) -> T {
         handle,
         link: Some(link),
         peer,
+        links,
         effects,
         events,
         _temp: temp,
     }
 }
 
-fn fresh() -> T {
+pub(crate) fn fresh() -> T {
     let temp = tempfile::tempdir().unwrap();
     start_on(temp.path().join("data"), Some(temp), PROMPT_TTL)
 }
 
-fn block<F: std::future::Future>(future: F) -> F::Output {
+/// The directory of the only vault there.
+pub(crate) fn only_vault(dir: &std::path::Path) -> PathBuf {
+    let found = voult_store::vault_dirs(dir).unwrap();
+    assert_eq!(found.len(), 1);
+    voult_store::vault_dir(dir, found[0])
+}
+
+/// Whether nothing of a vault is on disk, not even the list.
+pub(crate) fn nothing_written(dir: &std::path::Path) -> bool {
+    std::fs::read_dir(dir).map_or(true, |mut entries| entries.next().is_none())
+}
+
+/// Drops the handle and waits for the hub and its engines to end.
+pub(crate) fn stop(handle: Handle, mut events: broadcast::Receiver<Event>) {
+    use broadcast::error::TryRecvError;
+    drop(handle);
+    let until = std::time::Instant::now() + Duration::from_secs(30);
+    // The hub holds the last sender, and lets it go once every engine has ended.
+    while events.try_recv() != Err(TryRecvError::Closed) {
+        assert!(std::time::Instant::now() < until, "the hub did not stop");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+pub(crate) fn block<F: std::future::Future>(future: F) -> F::Output {
     tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap()
@@ -79,14 +117,14 @@ fn fields(list: &[(&str, Input)]) -> BTreeMap<String, Input> {
 
 impl T {
     /// A vault, unlocked, and the bytes of its recovery file.
-    fn created() -> (Self, Vec<u8>) {
+    pub(crate) fn created() -> (Self, Vec<u8>) {
         let t = fresh();
         let file = t.prepare(APP);
         t.done(R::CommitSetup);
         (t, file)
     }
 
-    fn app_from(&self, conn: ConnId, request: R) -> Result<Reply, Error> {
+    pub(crate) fn app_from(&self, conn: ConnId, request: R) -> Result<Reply, Error> {
         let (reply, answer) = oneshot::channel();
         self.handle
             .commands
@@ -100,22 +138,22 @@ impl T {
         answer.blocking_recv().unwrap()
     }
 
-    fn app(&self, request: R) -> Result<Reply, Error> {
+    pub(crate) fn app(&self, request: R) -> Result<Reply, Error> {
         self.app_from(APP, request)
     }
 
-    fn done(&self, request: R) {
+    pub(crate) fn done(&self, request: R) {
         match self.app(request) {
             Ok(Reply::Done) => {}
             other => panic!("{other:?}"),
         }
     }
 
-    fn code(&self, request: R) -> Code {
+    pub(crate) fn code(&self, request: R) -> Code {
         self.app(request).unwrap_err().code
     }
 
-    fn prepare(&self, conn: ConnId) -> Vec<u8> {
+    pub(crate) fn prepare(&self, conn: ConnId) -> Vec<u8> {
         let request = R::PrepareVault {
             name: "Test".into(),
             device_name: "Laptop".into(),
@@ -127,32 +165,32 @@ impl T {
         }
     }
 
-    fn status(&self) -> Status {
+    pub(crate) fn status(&self) -> Status {
         match self.app(R::Status).unwrap() {
             Reply::Status(status) => status,
             other => panic!("{other:?}"),
         }
     }
 
-    fn state(&self) -> VaultState {
+    pub(crate) fn state(&self) -> VaultState {
         self.status().state
     }
 
-    fn list(&self) -> List {
+    pub(crate) fn list(&self) -> List {
         match self.app(R::List).unwrap() {
             Reply::List(list) => list,
             other => panic!("{other:?}"),
         }
     }
 
-    fn view(&self, item: ItemId) -> ItemView {
+    pub(crate) fn view(&self, item: ItemId) -> ItemView {
         match self.app(R::Item { item }).unwrap() {
             Reply::Item(view) => *view,
             other => panic!("{other:?}"),
         }
     }
 
-    fn reveal(&self, item: ItemId, field: &str, version: u32) -> String {
+    pub(crate) fn reveal(&self, item: ItemId, field: &str, version: u32) -> String {
         let request = R::Reveal {
             item,
             field: field.into(),
@@ -164,7 +202,11 @@ impl T {
         }
     }
 
-    fn save(&self, item: Option<ItemId>, list: &[(&str, Input)]) -> Result<ItemId, Error> {
+    pub(crate) fn save(
+        &self,
+        item: Option<ItemId>,
+        list: &[(&str, Input)],
+    ) -> Result<ItemId, Error> {
         let fields = fields(list);
         match self.app(R::Save { item, fields })? {
             Reply::Id(id) => Ok(id),
@@ -172,7 +214,7 @@ impl T {
         }
     }
 
-    fn login(&self, title: &str, user: &str, password: &str, url: &str) -> ItemId {
+    pub(crate) fn login(&self, title: &str, user: &str, password: &str, url: &str) -> ItemId {
         self.save(
             None,
             &[
@@ -185,18 +227,24 @@ impl T {
         .unwrap()
     }
 
-    fn unlock(&self, password: &str) -> Result<(), Error> {
+    /// The selected vault; a made up id when there is none.
+    pub(crate) fn vault(&self) -> VaultId {
+        self.status().vault_id.unwrap_or(VaultId([0; 32]))
+    }
+
+    pub(crate) fn unlock(&self, password: &str) -> Result<(), Error> {
         self.app(R::Unlock {
+            vault: self.vault(),
             password: Text::new(password),
         })
         .map(drop)
     }
 
-    fn lock(&self) {
+    pub(crate) fn lock(&self) {
         self.done(R::Lock);
     }
 
-    fn browser_from(
+    pub(crate) fn browser_from(
         &self,
         conn: ConnId,
         request: b::Request,
@@ -214,11 +262,11 @@ impl T {
         answer
     }
 
-    fn browser(&self, request: b::Request) -> Result<b::Reply, Error> {
+    pub(crate) fn browser(&self, request: b::Request) -> Result<b::Reply, Error> {
         self.browser_from(CHROME, request).blocking_recv().unwrap()
     }
 
-    fn connect(&self, conn: ConnId, secret: &str) -> Result<b::Reply, Error> {
+    pub(crate) fn connect(&self, conn: ConnId, secret: &str) -> Result<b::Reply, Error> {
         let request = b::Request::Connect {
             secret: Text::new(secret),
             browser: "Chrome".into(),
@@ -226,7 +274,7 @@ impl T {
         self.browser_from(conn, request).blocking_recv().unwrap()
     }
 
-    fn approve(&self) {
+    pub(crate) fn approve(&self) {
         assert_eq!(
             self.connect(CHROME, SECRET).unwrap_err().code,
             Code::NeedsApproval
@@ -238,23 +286,34 @@ impl T {
         });
     }
 
-    fn command(&self, command: Command) {
+    pub(crate) fn command(&self, command: Command) {
         self.handle.commands.send(command).ok().unwrap();
     }
 
-    fn events(&mut self) -> Vec<Event> {
-        std::iter::from_fn(|| self.events.try_recv().ok()).collect()
+    /// A round trip: whatever the engine said before it has passed the hub.
+    pub(crate) fn caught_up(&self) {
+        let _ = self.app(R::Status);
     }
 
-    fn effects(&mut self) -> Vec<Effect> {
+    /// Everything but `VaultsChanged`, which follows any change of a state or a
+    /// name and is checked in the hub's own tests.
+    pub(crate) fn events(&mut self) -> Vec<Event> {
+        self.caught_up();
+        std::iter::from_fn(|| self.events.try_recv().ok())
+            .filter(|e| *e != Event::VaultsChanged)
+            .collect()
+    }
+
+    pub(crate) fn effects(&mut self) -> Vec<Effect> {
+        self.caught_up();
         std::iter::from_fn(|| self.effects.try_recv().ok()).collect()
     }
 
-    fn job(&self, job: impl FnOnce(&mut Engine) + Send + 'static) {
+    pub(crate) fn job(&self, job: impl FnOnce(&mut Engine) + Send + 'static) {
         block(self.peer.run(job)).unwrap();
     }
 
-    fn frames(&self) -> Vec<Frame> {
+    pub(crate) fn frames(&self) -> Vec<Frame> {
         let (_, frames) = block(self.peer.frames(Vec::new())).unwrap().unwrap();
         frames
             .into_iter()
@@ -262,28 +321,32 @@ impl T {
             .collect()
     }
 
-    fn receive_from(&self, other: &T) {
+    pub(crate) fn receive_from(&self, other: &T) {
         block(self.peer.take("peer".into(), other.frames()))
             .unwrap()
             .unwrap();
     }
 
-    /// Stops this engine and starts another on the same directory.
-    fn restart(self) -> Self {
+    /// Stops the daemon and starts another on the same directory.
+    pub(crate) fn restart(self) -> Self {
         let Self {
-            dir, handle, _temp, ..
+            dir,
+            handle,
+            events,
+            _temp,
+            ..
         } = self;
-        drop(handle);
+        stop(handle, events);
         start_on(dir, _temp, PROMPT_TTL)
     }
 }
 
-fn secret_of(file: &[u8]) -> RecoverySecret {
+pub(crate) fn secret_of(file: &[u8]) -> RecoverySecret {
     recovery::parse(file).unwrap().secret
 }
 
 /// A second computer, added with the recovery file, as joining will later do.
-fn second(first: &T, file: &[u8]) -> T {
+pub(crate) fn second(first: &T, file: &[u8]) -> T {
     let secret = secret_of(file);
     let mut frames = first.frames();
     let genesis = frames.remove(0);
@@ -296,7 +359,7 @@ fn second(first: &T, file: &[u8]) -> T {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path().join("data");
     Store::create(
-        &dir,
+        &voult_store::vault_dir(&dir, vault.id()),
         &NewVault {
             vault_id: vault.id(),
             keys: &LocalKeys {
@@ -352,7 +415,7 @@ fn first_run() {
     t.prepare(APP);
     t.lock();
     assert_eq!(t.code(R::CommitSetup), Code::Invalid);
-    assert!(!t.dir.join("vault.db").exists());
+    assert!(nothing_written(&t.dir));
 
     t.prepare(APP);
     t.events();
@@ -379,9 +442,10 @@ fn first_run() {
     let id = t.login("GitHub", "sam", "pw", "https://github.com/login");
     let t = t.restart();
     let status = t.status();
+    // The name can be seen while locked: it is kept on this computer.
     assert_eq!(
-        (status.state, status.vault_name),
-        (VaultState::Locked, None)
+        (status.state, status.vault_name.as_deref()),
+        (VaultState::Locked, Some("Test"))
     );
     assert_eq!(t.code(R::List), Code::Locked);
     assert_eq!(t.code(R::Devices), Code::Locked);
@@ -1498,7 +1562,7 @@ fn a_computer_removed_while_locked_forgets_its_cloud_sign_in() {
     a.done(R::RemoveDevice { device });
     b.receive_from(&a);
     assert_eq!(b.state(), VaultState::Removed);
-    let store = Store::open(&b.dir).unwrap().unwrap();
+    let store = Store::open(&only_vault(&b.dir)).unwrap().unwrap();
     let keys = store.unlock(PASSWORD).unwrap();
     assert!(store.secret(&keys, "mailbox").unwrap().is_none());
 }

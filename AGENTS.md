@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Voult: a local-first password manager for Linux. One daemon per computer (`voultd`) owns keys, storage, locking and sync. App, tray and browser extension are thin clients. There is no server and no account. Drive and Dropbox are an optional encrypted mailbox, never an authority.
+Voult: a local-first password manager for Linux. One daemon per computer (`voultd`) owns keys, storage, locking and sync. App, tray and browser extension are thin clients. A computer can hold several vaults; one is open at a time, and all clients show that one. There is no server and no account. Drive and Dropbox are an optional encrypted mailbox, never an authority.
 
 ## Layout
 
@@ -20,7 +20,7 @@ Cargo workspace at the root (`crates/*`, `apps/desktop`, `apps/tray`).
 - `packaging/linux`: `.deb`, systemd user unit, signing, VM install test.
 - `scripts/test-*`: end-to-end tests in Python.
 
-Read before changing: `plans/local-first-redesign.md` (design; where a DESIGN file is more detailed, it decides), `crates/voult-core/DESIGN.md` (formats and merge/membership rules), `crates/voultd/DESIGN.md`, `crates/voult-sync/DESIGN.md`, `apps/desktop/DESIGN.md`, `docs/notes/` (GPUI, iroh, native messaging).
+Read before changing: `plans/local-first-redesign.md` (design; where a DESIGN file is more detailed, it decides), `plans/multiple-vaults.md` (several vaults on one computer), `crates/voult-core/DESIGN.md` (formats and merge/membership rules), `crates/voultd/DESIGN.md`, `crates/voult-sync/DESIGN.md`, `apps/desktop/DESIGN.md`, `docs/notes/` (GPUI, iroh, native messaging).
 
 ## Commands
 
@@ -51,6 +51,7 @@ Each script's docstring has its exact build line and options.
 | `scripts/test-sync/test_two_daemons.py` | debug `voultd`, `voult-cli` | Nothing else |
 | `scripts/test-sync/test_mailbox.py` | the same, plus `-p voult-sync --example frames` | Nothing else |
 | `scripts/test-daemon/disk.py`, `budget.py` | release `voultd`, `-p voult-store --example m2_tool` (release) | Unprivileged user namespaces |
+| `scripts/test-daemon/vaults.py` | debug `voultd`, `voult-cli` | Nothing else |
 | `scripts/test-daemon/kill.py` | release and debug `voultd` | Unprivileged user namespaces; long (1,000 kills) |
 | `scripts/test-daemon/memory.py` | see docstring (a second release build with debug assertions) | QEMU with KVM |
 | `scripts/test-lan/lan.py` (self test), `test_sync.py`, `test_daemon_lan.py` | `test_sync`: `-p voult-sync --example peer`; `test_daemon_lan` builds itself | QEMU x86_64; downloads Alpine once to `~/.cache/voult-test-lan` |
@@ -76,7 +77,8 @@ No `.env` files are read.
 
 - Only `voultd` holds keys. Clients get what is on screen. Lists never contain secrets; a secret is fetched one field at a time.
 - Locking drops the root, epoch keys, signing and sealing keys, password key and all plaintext. Only the `net` key, member list and mailbox token stay in memory, so sealed frames still move. A restart starts locked.
-- Nothing readable about the vault goes to disk: no titles, addresses, folder or computer names.
+- Nothing readable from inside a vault goes to disk: no titles, addresses, folder or computer names. The one exception is the vault's name, in `computer.db` on this computer, so that the lock screen can say which vault it opens. It never goes to the mailbox readable and is never logged.
+- At most one vault is open. `SelectVault` answers only after the vault before has dropped its keys, and an `Unlock` names its vault. Nothing passes from one vault to another. A browser learns vault names only once approved.
 - Nothing is written to disk for a new vault until the recovery file is saved.
 - The recovery slot is sealed to the recovery public key, never derived from the password.
 - Everything from another computer or the mailbox is untrusted. The engine checks every frame. Parsers have size limits, never allocate from a claimed length and never panic.
@@ -86,7 +88,7 @@ No `.env` files are read.
 - Adding a computer needs the number compared on both screens and **Allow**. No password-only restore.
 - The app and `voult-cli` set `RLIMIT_CORE=1` (not 0, which apport ignores) and must stay dumpable; the daemon and the browser host are not dumpable.
 - No telemetry and no requests for site icons. Icons come only from what the browser already has (`chrome-extension://…/_favicon/`, which reads Chrome's own store), are kept encrypted in the vault, and are checked by `voult_core::icon` on the way in and out.
-- **Never log** passwords, plaintext, keys, tokens, OAuth codes, item titles, usernames, addresses or origins. Frame hashes, device tags, counts and error codes are fine.
+- **Never log** passwords, plaintext, keys, tokens, OAuth codes, vault names, item titles, usernames, addresses or origins. Frame hashes, device tags, counts and error codes are fine.
 
 ## Gotchas
 

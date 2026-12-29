@@ -8,6 +8,8 @@ two labels are `related`, except under `pages.localhost`, which plays the part
 of a public suffix like `github.io`.
 
 `FAKE_STATE` (locked, unlocked, no_vault) and `FAKE_APPROVED=0` set the start.
+It begins with one vault, "Personal". Items, "never" and the state are those of
+the selected vault; switching locks the one before.
 Tests drive it through `voult/fake.sock`, one JSON object per line:
 
     {"cmd": "seed", "items": [...]}   {"cmd": "state", "state": "locked"}
@@ -16,6 +18,9 @@ Tests drive it through `voult/fake.sock`, one JSON object per line:
     {"cmd": "fail", "do": ["copied"]}                        answer `internal`
     {"cmd": "unlock_after", "seconds": 0.5}   what `request_unlock` does
                                               (null: the user dismisses it)
+    {"cmd": "vaults", "names": ["Personal", "Work"]}   empty ones, the first selected
+    {"cmd": "select", "vault": "Work"}       as the app would: locked
+    {"cmd": "draft"}   a new vault is being set up: `switch_vault` answers `busy`
 """
 
 import json
@@ -26,6 +31,10 @@ import struct
 import threading
 import time
 from urllib.parse import urlsplit
+
+def new_vault(name):
+    return {"id": secrets.token_hex(32), "name": name, "items": [], "never": set()}
+
 
 FOLDERS = [{"id": "a" * 32, "name": "Personal"}, {"id": "b" * 32, "name": "Work"}]
 
@@ -63,13 +72,45 @@ class Daemon:
     def __init__(self):
         self.state = os.environ.get("FAKE_STATE", "unlocked")
         self.approved = os.environ.get("FAKE_APPROVED", "1") == "1"
-        self.items, self.never, self.log, self.delays = [], set(), [], {}
+        self.vaults = [] if self.state == "no_vault" else [new_vault("Personal")]
+        self.selected = self.vaults[0] if self.vaults else None
+        self.nothing = new_vault("")  # what is there while no vault is selected
+        self.log, self.delays = [], {}
         self.failing = set()
         self.unlock_after = 0.3
         self.subscribers = []
         self.lock = threading.RLock()
 
     # -- data --------------------------------------------------------------
+
+    @property
+    def items(self):
+        return (self.selected or self.nothing)["items"]
+
+    @property
+    def never(self):
+        return (self.selected or self.nothing)["never"]
+
+    def select(self, vault):
+        """Locks the one before, then says that another is selected."""
+        if vault is self.selected:
+            return
+        if self.state == "unlocked":
+            self.set_state("locked")
+        self.selected, self.state = vault, "locked"
+        self.event("vault_selected")
+
+    def listed(self, approved):
+        if not approved:
+            return {"vaults": [], "selected": None}
+        return {"vaults": [{"id": v["id"], "name": v["name"]} for v in self.vaults],
+                "selected": self.selected and self.selected["id"]}
+
+    def find(self, key):
+        for vault in self.vaults:
+            if key in (vault["id"], vault["name"]):
+                return vault
+        raise Refused("not_found")
 
     def add(self, username="", password="", url="", title=None, folder=None, sso=()):
         item = {"item": secrets.token_hex(16), "username": username, "password": password,
@@ -127,12 +168,19 @@ class Daemon:
                 do = "state"
             if do == "state":
                 # Like `voultd`: only a connection that said `connect` is approved.
-                state = self.state if self.approved and conn["connected"] else "needs_approval"
-                return {"is": "state", "with": {"state": state, "clear_clipboard_seconds": 30}}
+                approved = self.approved and conn["connected"]
+                return {"is": "state", "with": {
+                    "state": self.state if approved else "needs_approval",
+                    "clear_clipboard_seconds": 30, **self.listed(approved)}}
             if not conn["connected"] or not self.approved:
                 raise Refused("needs_approval")
             if do == "open_app":
                 return {"is": "done"}
+            if do == "switch_vault":
+                if self.vaults and self.selected is None:
+                    raise Refused("busy", "Finish or cancel the new vault in Voult first.")
+                self.select(self.find(body["vault"]))
+                do = "request_unlock"
             if self.state == "no_vault":
                 raise Refused("no_vault")
             if self.state == "removed":
@@ -227,11 +275,22 @@ class Daemon:
         cmd = c["cmd"]
         with self.lock:
             if cmd == "seed":
-                self.items, self.never, self.log, self.delays = [], set(), [], {}
+                self.items.clear()
+                self.never.clear()
+                self.log, self.delays = [], {}
                 self.failing = set()
                 self.unlock_after = 0.3
                 return [self.add(**i)["item"] for i in c["items"]]
-            if cmd == "state":
+            if cmd == "vaults":
+                self.vaults = [new_vault(name) for name in c["names"]]
+                self.selected = self.vaults[0]
+                self.event("vault_selected")
+            elif cmd == "select":
+                self.select(self.find(c["vault"]))
+            elif cmd == "draft":
+                self.select(None)
+                self.state = "no_vault"
+            elif cmd == "state":
                 self.set_state(c["state"])
             elif cmd == "approve":
                 self.approved = True
@@ -277,8 +336,9 @@ def serve_client(daemon, sock):
         try:
             result = {"Ok": daemon.handle(envelope["body"], conn)}
         except Refused as e:
-            code = e.args[0]
-            result = {"Err": {"code": code, "message": "Voult refused (%s)." % code}}
+            code, message = e.args[0], e.args[1:]
+            result = {"Err": {"code": code,
+                              "message": message[0] if message else "Voult refused (%s)." % code}}
         send({"reply": {"id": envelope["id"], "result": result}})
 
     hello = receive(sock)

@@ -17,7 +17,7 @@ use voult_proto::{Code, Error, Event};
 use voult_store::StoreError;
 use voult_sync::{Log, Received};
 
-use super::{Effect, Engine, LOG, Phase, fail, load_graph, now_ms, removed, storage, vault_error};
+use super::{Effect, Engine, LOG, Phase, fail, load_graph, now_ms, storage, vault_error};
 
 pub(super) type Job = Box<dyn FnOnce(&mut Engine) + Send>;
 
@@ -35,7 +35,10 @@ impl Peer {
     ) -> Option<T> {
         let (done, result) = tokio::sync::oneshot::channel();
         self.post(move |engine| {
-            let _ = done.send(job(engine));
+            let answer = job(engine);
+            // Told before the answer, so whoever waits does not see older news.
+            engine.publish();
+            let _ = done.send(answer);
         });
         result.await.ok()
     }
@@ -311,10 +314,8 @@ impl Engine {
     fn removed_here(&mut self) {
         LOG.warn("this computer was removed", Metadata::new());
         self.forget_sync();
-        self.end_prompt();
-        for (_, reply) in self.unlocking.drain(..) {
-            let _ = reply.send(Err(removed()));
-        }
+        // Also when no `Locked` says so: it was locked already.
+        self.tell_entry();
         self.emit(Event::Notice(Notice::RemovedHere));
     }
 

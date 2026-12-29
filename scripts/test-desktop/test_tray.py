@@ -48,6 +48,14 @@ def wait(cond, timeout=8):
         time.sleep(0.02)
 
 
+SELECTED, OTHER = "0" * 64, "1" * 64
+
+
+def entry(vault, name, attention=False):
+    return {"id": vault, "name": name, "added_ms": 1, "state": "locked",
+            "attention": attention, "opened": True}
+
+
 class Daemon:
     """Just enough of voultd: hello, subscribe, status, lock, quit."""
 
@@ -57,6 +65,7 @@ class Daemon:
         self.state, self.requests, self.clients = "locked", [], []
         self.sync = {"mailbox": None, "state": "not_backed_up", "last_ms": None, "nearby": 0}
         self.hold, self.held, self.garbage, self.hellos = False, [], False, 0
+        self.vaults = []
         self.start()
 
     def start(self):
@@ -103,7 +112,8 @@ class Daemon:
                 reply = {"is": "done"}
                 if do == "status":
                     reply = {"is": "status", "with": {
-                        "state": self.state, "vault_id": None, "vault_name": None,
+                        "vaults": self.vaults, "take_back_undone": False,
+                        "state": self.state, "vault_id": SELECTED, "vault_name": "Quartz",
                         "this_device": None, "recovery_file_lost": False,
                         "recovery_made_ms": None, "sync": self.sync, "join": None,
                         "joining": None, "browser": None, "notices": []}}
@@ -132,6 +142,11 @@ class Daemon:
         for client, answer in self.held:
             self._write(client, answer)
         self.held = []
+
+    def set_vaults(self, *vaults):
+        self.vaults = list(vaults)
+        for client in list(self.clients):
+            self._write(client, {"event": {"event": "vaults_changed"}})
 
     def set(self, vault=None, **sync):
         self.state = vault or self.state
@@ -292,6 +307,33 @@ class TrayTest(unittest.TestCase):
         self.assertIn("Waiting for Drive", self.labels())
         self.assertEqual(self.prop("IconPixmap"), plain)
 
+    def everything_shown(self):
+        return " ".join([*self.labels(), *self.prop("ToolTip")[2:], self.prop("Title")])
+
+    def test_other_vaults(self):
+        daemon, _ = self.start()
+        plain = self.prop("IconPixmap")
+        daemon.set_vaults(entry(SELECTED, "Quartz"), entry(OTHER, "Basalt", attention=True))
+        wait(lambda: "Another vault needs attention" in self.labels())
+        self.assertEqual(self.prop("Status"), "NeedsAttention")
+        self.assertNotEqual(self.prop("IconPixmap"), plain)
+        self.assertEqual(self.prop("ToolTip")[3], "Locked · Another vault needs attention")
+        self.assertIn("Unlock…", self.labels())
+        # No vault is ever named: desktops can read what the tray shows.
+        for name in ("Quartz", "Basalt"):
+            self.assertNotIn(name, self.everything_shown())
+
+        daemon.set_vaults(entry(SELECTED, "Quartz"), entry(OTHER, "Basalt"))
+        wait(lambda: "Not backed up" in self.labels())
+        self.assertEqual(self.prop("Status"), "Active")
+
+        # Another vault is selected, and it cannot be read.
+        daemon.state = "damaged"
+        daemon.set_vaults(entry(SELECTED, "Quartz", attention=True))
+        wait(lambda: "This vault cannot be read" in self.labels())
+        self.assertEqual(self.labels(), ["Open Voult", "This vault cannot be read", "Quit Voult"])
+        self.assertEqual(self.prop("Status"), "NeedsAttention")
+
     def test_opening_the_app(self):
         daemon, _ = self.start()
         self.call("/StatusNotifierItem", SNI, "ProvideXdgActivationToken", "(s)", "tok-1")
@@ -404,7 +446,8 @@ class RealDaemonTest(TrayTest):
             self.assertEqual(app.request({"do": "status"})["state"], "locked")
             self.click("Unlock\u2026", token="tok-3")
             self.assertEqual(self.launches(1)[0][1:], ["--unlock", "tok-3"])
-            app.request({"do": "unlock", "password": PASSWORD})
+            vault = app.request({"do": "status"})["vault_id"]
+            app.request({"do": "unlock", "vault": vault, "password": PASSWORD})
             wait(lambda: "Lock" in self.labels())
         self.click("Quit Voult")
         self.assertEqual(daemon.wait(10), 0)
