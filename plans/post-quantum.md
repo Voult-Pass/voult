@@ -307,7 +307,7 @@ Delete `adopt.rs`; `sign.sh`; CI jobs; documents.
 
 ### M4. Hardening
 
-- [ ] Everything in `AGENTS.md`: CI commands, all end-to-end scripts, the fuzz targets, and `packaging/linux/test-vm.py`. *Not run: `cargo audit`, lintian, shellcheck and coverage-guided fuzzing (not installed here), macOS.*
+- [ ] Everything in `AGENTS.md`: CI commands, all end-to-end scripts, the fuzz targets, and `packaging/linux/test-vm.py`. *Not run: `cargo audit` and coverage-guided fuzzing (not installed here), macOS.*
 - [x] `memory.py` finds none of the four seeds, epoch keys or passwords after locking. It is first shown to find them while unlocked.
 - [ ] Create, restore from the recovery file, reset the password with it, replace it, remove a computer, take back control, export and import `.voult`: once each through the app. *Only by the desktop tests, not by hand.*
 - [ ] A review of `crypto.rs`, `member.rs` and `vault.rs` by somebody who did not write them. *Open.*
