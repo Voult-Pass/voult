@@ -7,7 +7,8 @@
 use logger::Metadata;
 use tokio::sync::oneshot;
 use voult_core::VaultId;
-use voult_proto::app::{MAX_VAULTS, Reply};
+use voult_proto::agent::SignIn;
+use voult_proto::app::{MAX_VAULTS, Reply, VaultState};
 use voult_proto::{Code, Error, Event, browser};
 
 use super::{Hub, LOG, damaged, lock_engine};
@@ -98,7 +99,12 @@ impl Hub {
             then,
             locked: false,
         });
-        // What was asked about the vault being left ends here.
+        // What was asked about the vault being left ends here. An agent's
+        // question that waits for the password is about none yet: the login may
+        // be in the vault the user switches to.
+        if self.selected_state() == VaultState::Unlocked {
+            self.end_sign_in(SignIn::NotSignedIn);
+        }
         self.fail_waiting(locked);
         self.end_prompt();
         self.effect(Effect::JoinGone);

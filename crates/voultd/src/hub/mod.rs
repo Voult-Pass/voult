@@ -8,6 +8,7 @@
 //! do with the answer is queued as a [`Job`]. So an answer comes through here
 //! again, after everything the engine had reported before it.
 
+mod agents;
 mod browsers;
 mod switch;
 #[cfg(test)]
@@ -22,16 +23,18 @@ use logger::{Logger, Metadata, VoultContext, VoultLogger, metadata};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::Instant;
 use voult_core::VaultId;
+use voult_proto::agent::{self, SignIn};
 use voult_proto::app::{
     Joining, Reply, Request, Settings, Status, SyncStatus, VaultEntry, VaultState,
 };
-use voult_proto::{Code, Error, Event, browser};
+use voult_proto::{Code, Error, Event, Role, browser};
 use voult_store::{Computer, StoreError, delete_vault_dir, vault_dir};
 
 use crate::engine::{
     self, AppReply, Command, ConnId, Effect, Handle, Host, LockReason, NetLink, Report, Reporter,
     Window, fail, invalid, locked, no_vault, not_found, now_ms, removed, stack, storage,
 };
+use agents::Agents;
 use browsers::{Browsers, PROMPT_TTL};
 use switch::Switch;
 
@@ -104,6 +107,7 @@ struct Hub {
     /// The selected engine has a request to join on screen.
     join_prompt: bool,
     browsers: Browsers,
+    agents: Agents,
     settings: watch::Sender<Settings>,
     /// The vaults there are, for the engines.
     here: watch::Sender<BTreeSet<VaultId>>,
@@ -153,6 +157,7 @@ pub(crate) fn start_with(
                     // A browser's secret is hashed here.
                     stack::wipe_below();
                     let expires = hub.browsers.expires();
+                    let agents = hub.agents.expires();
                     tokio::select! {
                         command = queue.recv() => match command {
                             Some(command) => {
@@ -171,6 +176,8 @@ pub(crate) fn start_with(
                         }
                         () = tokio::time::sleep_until(expires.unwrap_or_else(Instant::now)),
                             if expires.is_some() => hub.end_prompt(),
+                        () = tokio::time::sleep_until(agents.unwrap_or_else(Instant::now)),
+                            if agents.is_some() => hub.agents_tick(),
                     }
                 }
                 hub.stop().await;
@@ -190,6 +197,10 @@ fn overtakes(command: &Command) -> bool {
             }
             | Command::Browser {
                 request: browser::Request::Lock,
+                ..
+            }
+            | Command::Agent {
+                request: agent::Request::Lock,
                 ..
             }
     )
@@ -310,6 +321,7 @@ impl Hub {
             draft_joining: false,
             join_prompt: false,
             browsers: Browsers::new(prompt_ttl),
+            agents: Agents::new(prompt_ttl),
             settings: watch::Sender::new(settings),
             selected_name: watch::Sender::new(None),
             events,
@@ -612,17 +624,37 @@ impl Hub {
                 request,
                 reply,
             } => self.browser(conn, request, reply),
-            Command::Peer { conn, program } => self.browsers.peer(conn, program),
+            Command::Agent {
+                conn,
+                request,
+                reply,
+            } => self.agent(conn, request, reply),
+            Command::Peer {
+                conn,
+                role: Role::Agent,
+                program,
+                ..
+            } => {
+                if let Some(program) = program {
+                    self.agents.peer(conn, program);
+                }
+            }
+            Command::Peer {
+                conn, program, pid, ..
+            } => self.browsers.peer(conn, program, pid),
             Command::Closed(conn) => self.closed(conn),
             Command::WindowClosed(Window::Unlock) => self.fail_waiting(locked),
             // A dismissed prompt window is not a refusal; the browser may ask again.
-            Command::WindowClosed(Window::Prompt) => self.end_prompt(),
+            Command::WindowClosed(Window::Prompt) => {
+                self.end_prompt();
+                self.sign_in_window_closed();
+            }
             Command::WindowClosed(Window::Main) => {}
             Command::Lock { reason, done } => self.lock_all(reason, move |_| {
                 let _ = done.send(());
             }),
             // Only the hub sends it.
-            Command::Unused { .. } => {}
+            Command::Unused { .. } | Command::SignInEnded(_) => {}
         }
     }
 
@@ -660,6 +692,9 @@ impl Hub {
             R::AnswerBrowser { browser, allow } => {
                 self.answer_browser(&browser, allow).map(|()| Reply::Done)
             }
+            R::AnswerSignIn { id, item, browser } => self
+                .answer_sign_in(&id, item, browser.as_deref())
+                .map(|()| Reply::Done),
             R::RemoveBrowser { browser } => self.remove_browser(&browser).map(|()| Reply::Done),
             // A password typed for one vault is never tried on another, and
             // costs no key derivation.
@@ -714,6 +749,7 @@ impl Hub {
                 join: None,
                 joining: None,
                 browser: None,
+                sign_in: None,
                 notices: Vec::new(),
                 take_back_undone: false,
             };
@@ -741,9 +777,10 @@ impl Hub {
         });
     }
 
-    fn completed(&self, mut status: Status) -> Status {
+    fn completed(&mut self, mut status: Status) -> Status {
         status.vaults = self.entries();
         status.browser = self.browsers.shown();
+        status.sign_in = self.sign_in_prompt();
         if let Some(slot) = self.slot(self.selected)
             && let Some(vault) = slot.vault
         {
@@ -770,12 +807,17 @@ impl Hub {
             .map_err(|e| storage(&e))?;
         self.settings.send_replace(settings);
         self.effect(Effect::IdleLimit(settings.idle_minutes));
+        if !settings.agents {
+            self.end_sign_in(SignIn::NotSignedIn);
+        }
         Ok(Reply::Done)
     }
 
     /// Every engine locks. `then` runs once all have dropped their keys.
     fn lock_all(&mut self, reason: LockReason, then: impl FnOnce(&mut Hub) + Send + 'static) {
         self.end_prompt();
+        // Before the engines lock: its note is sealed with the open vault.
+        self.end_sign_in(SignIn::NotSignedIn);
         if let Some(switch) = &mut self.switching {
             switch.locked = true;
         }
@@ -834,6 +876,7 @@ impl Hub {
         if self.browsers.closed(conn) {
             self.end_prompt();
         }
+        self.agents_closed(conn);
         if self.draft_owners.remove(&conn) && self.draft_owners.is_empty() {
             self.give_up_draft();
         }
@@ -890,7 +933,9 @@ impl Hub {
             Report::Effect(effect) => {
                 if selected {
                     // The browser's question stays, whatever the engine asked.
-                    if matches!(effect, Effect::PromptGone) && self.browsers.asking() {
+                    if matches!(effect, Effect::PromptGone)
+                        && (self.browsers.asking() || self.agents.asking())
+                    {
                         return;
                     }
                 } else if matches!(
@@ -954,15 +999,27 @@ impl Hub {
             return;
         }
         match &event {
-            Event::JoinRequest(_) => self.join_prompt = true,
+            Event::JoinRequest(_) => {
+                self.join_prompt = true;
+                self.agents.cover();
+            }
             Event::JoinRequestGone => self.join_prompt = false,
             _ => {}
         }
         let unlocked = event == Event::Unlocked;
+        let locked = event == Event::Locked;
+        let changed = event == Event::VaultChanged;
         let join_over = matches!(event, Event::Joining { .. }) && !self.draft_joining;
         self.emit(event);
         if unlocked {
             self.answer_waiting();
+        }
+        if unlocked || changed {
+            self.load_sign_in_logins();
+        }
+        // Also a lock that nobody asked for, as after a removal.
+        if locked {
+            self.end_sign_in(SignIn::NotSignedIn);
         }
         // Its window closed while the join went on, which kept the draft. Now
         // nothing does. A no-op when a vault is selected.
@@ -1008,6 +1065,7 @@ impl Hub {
         let selected = serial == self.selected;
         if selected {
             self.end_prompt();
+            self.end_sign_in(SignIn::NotSignedIn);
             self.fail_waiting(no_vault);
         }
         // Ends its engine.
@@ -1099,6 +1157,7 @@ impl Hub {
         slot.state = VaultState::Damaged;
         if selected {
             self.end_prompt();
+            self.end_sign_in(SignIn::NotSignedIn);
             self.fail_waiting(damaged);
             if was_open {
                 self.emit(Event::Locked);

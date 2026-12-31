@@ -60,7 +60,7 @@ fn allowed(origin: &str) -> bool {
 static MEMORY: wipe::Wiping = wipe::Wiping(std::alloc::System);
 
 fn main() -> ExitCode {
-    if let Err(error) = harden::process() {
+    if let Err(error) = voult_proto::client::put_group_away().and_then(|()| harden::process()) {
         log(format_args!("cannot protect this process: {error}"));
         return ExitCode::FAILURE;
     }

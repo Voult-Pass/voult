@@ -150,6 +150,9 @@ impl Engine {
             | R::SwitchVault { .. }
             | R::OpenApp
             | R::SameSite { .. }
+            | R::SignInTask
+            | R::SignInStep { .. }
+            | R::SignInReport { .. }
             | R::Lock => return Err(invalid("Voult cannot do that here.")),
             R::LoginsFor { origin } => return self.logins_for(&origin),
             R::Fill { item, origin } => return self.fill(item, &origin),

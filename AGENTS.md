@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Voult: a local-first password manager for Linux. One daemon per computer (`voultd`) owns keys, storage, locking and sync. App, tray and browser extension are thin clients. A computer can hold several vaults; one is open at a time, and all clients show that one. There is no server and no account. Drive and Dropbox are an optional encrypted mailbox, never an authority.
+Voult: a local-first password manager for Linux. One daemon per computer (`voultd`) owns keys, storage, locking and sync. App, tray and browser extension are thin clients. Coding agents can only ask for a sign-in (`voult`). A computer can hold several vaults; one is open at a time, and all clients show that one. There is no server and no account. Drive and Dropbox are an optional encrypted mailbox, never an authority.
 
 ## Layout
 
@@ -12,6 +12,7 @@ Cargo workspace at the root (`crates/*`, `apps/desktop`, `apps/tray`).
 - `crates/voult-proto`: messages between daemon and clients.
 - `crates/voultd`: the daemon.
 - `crates/voult-browser-host`: native messaging bridge; writes browser manifests.
+- `crates/voult-agent`: the `voult` command and MCP server for coding agents; no secrets reach it.
 - `crates/voult-cli`: developer and test tool.
 - `crates/logger`: shared logger.
 - `apps/desktop`: GPUI app (main, unlock and prompt windows); package and binary `voult-app`.
@@ -20,7 +21,7 @@ Cargo workspace at the root (`crates/*`, `apps/desktop`, `apps/tray`).
 - `packaging/linux`: `.deb`, systemd user unit, signing, VM install test.
 - `scripts/test-*`: end-to-end tests in Python.
 
-Read before changing: `plans/local-first-redesign.md` (design; where a DESIGN file is more detailed, it decides), `plans/multiple-vaults.md` (several vaults on one computer), `crates/voult-core/DESIGN.md` (formats and merge/membership rules), `crates/voultd/DESIGN.md`, `crates/voult-sync/DESIGN.md`, `apps/desktop/DESIGN.md`, `docs/notes/` (GPUI, iroh, native messaging).
+Read before changing: `plans/local-first-redesign.md` (design; where a DESIGN file is more detailed, it decides), `plans/multiple-vaults.md` (several vaults on one computer), `plans/agent-access.md` (agents), `crates/voult-core/DESIGN.md` (formats and merge/membership rules), `crates/voultd/DESIGN.md`, `crates/voult-sync/DESIGN.md`, `apps/desktop/DESIGN.md`, `docs/notes/` (GPUI, iroh, native messaging).
 
 ## Commands
 
@@ -38,7 +39,7 @@ VOULT_CASES=100000 VOULT_THREADS=4 cargo test --release -p voult-core --features
 
 macOS CI also builds and tests `voult-core`, `voult-proto` and `voult-store`; keep them portable.
 
-Extension (in `apps/extension`, Node 22.18+): `npm ci`, `npm run build` (typecheck, bundle, check `content.js`), `npm test`. CI runs these too. It does not run any Python test: run them yourself.
+Extension (in `apps/extension`, Node 22.18+): `npm ci`, `npm run build` (typecheck, bundle, check `content.js` and the use of `chrome.debugger`), `npm test`. `npm run build:test` makes `dist-test/` for the Python tests, without the check for controlled tabs. CI runs these too. It does not run any Python test: run them yourself.
 
 Fuzzing: `crates/voult-core/fuzz/run.sh` (needs `cargo-fuzz` and a nightly; see its README).
 
@@ -61,16 +62,18 @@ Each script's docstring has its exact build line and options.
 | `test-desktop/test_host.py` | debug `voult-browser-host`, `voultd` | Nothing else |
 | `test-desktop/test_patterns.py` | the same as `test_extension.py` | The same |
 | `scripts/test-sites/real_sites.py` | the same | The same, and the network. By hand only, never in CI |
-| `test-desktop/test_extension.py`, `test_walkthrough.py` | those binaries, `voult-app`, extension `dist/` (walkthrough also `voult-tray`) | GNOME as above, Google Chrome, `openssl`; Orca for the `orca` walkthrough |
+| `test-desktop/test_extension.py`, `test_walkthrough.py` | those binaries, `voult-app`, extension `dist-test/` (walkthrough also `voult-tray`) | GNOME as above, Google Chrome, `openssl`; Orca for the `orca` walkthrough |
+| `test-desktop/test_agents.py` | the same as `test_extension.py`, `voult-agent`, extension `dist/` too | The same |
+| `scripts/test-agent/test_cli.py` | debug `voult-agent` | Nothing else |
 
-Package: `cargo build --release -p voultd -p voult-app -p voult-tray -p voult-browser-host`, then `packaging/linux/build-deb.sh`, then `check-deb.sh FILE.deb` (lintian and shellcheck if installed). `packaging/linux/test-vm.py OLD.deb NEW.deb path/to/voult-cli` needs QEMU with KVM. A `v<version>` tag builds, signs and drafts a release (`release-linux.yml`; its header lists the variables and secrets).
+Package: `cargo build --release -p voultd -p voult-app -p voult-tray -p voult-browser-host -p voult-agent`, then `packaging/linux/build-deb.sh`, then `check-deb.sh FILE.deb` (lintian and shellcheck if installed). `packaging/linux/test-vm.py OLD.deb NEW.deb path/to/voult-cli` needs QEMU with KVM. A `v<version>` tag builds, signs and drafts a release (`release-linux.yml`; its header lists the variables and secrets).
 
 ## Environment
 
 No `.env` files are read.
 
-- Run time: `VOULT_DATA_DIR` (default `$XDG_DATA_HOME/voult`, else `~/.local/share/voult`), `XDG_RUNTIME_DIR` (socket in `voult/`), `VOULT_LOG_LEVEL` (`debug|log|warn|error`, default `log`; `RUST_LOG` is ignored), `VOULT_APP`, `VOULT_TRAY`, `VOULT_DAEMON` (program paths; default is next to the running binary).
-- Debug builds only: `VOULT_LAN=off`, `VOULT_CLOUD_URL` (point at `scripts/test-sync/fake_cloud.py`), `VOULT_IDLE_SECONDS`, `VOULT_PAUSE_AFTER_PASSWORD_COMMIT_MS`, and run-time overrides of the three ids below.
+- Run time: `VOULT_DATA_DIR` (default `$XDG_DATA_HOME/voult`, else `~/.local/share/voult`), `XDG_RUNTIME_DIR` (socket in `voult/`), `VOULT_LOG_LEVEL` (`debug|log|warn|error`, default `log`; `RUST_LOG` is ignored), `VOULT_APP`, `VOULT_TRAY`, `VOULT_DAEMON` (program paths; default is next to the running binary; installed programs ignore them).
+- Debug builds only: `VOULT_LAN=off`, `VOULT_CLOUD_URL` (point at `scripts/test-sync/fake_cloud.py`), `VOULT_IDLE_SECONDS`, `VOULT_ALLOW_CONTROLLED_BROWSER=1` (tests steer Chrome by remote debugging), `VOULT_AGENT_LIMIT_MS`, `VOULT_PAUSE_AFTER_PASSWORD_COMMIT_MS`, and run-time overrides of the three ids below.
 - Build time: `VOULT_GOOGLE_CLIENT_ID`, `VOULT_GOOGLE_CLIENT_SECRET`, `VOULT_DROPBOX_APP_KEY` (public; a provider without them is not offered). `VOULT_RELEASE=1` or a CI tag build fails without all three.
 - Packaging: `VOULT_VERSION`, `VOULT_MAINTAINER`, `VOULT_SIGNING_KEY`, `VOULT_SIGNING_PASSPHRASE`.
 - Tests: `VOULT_CASES`, `VOULT_SEED`, `VOULT_THREADS`, `VOULT_TEST_OUT`, `VOULT_BLESS` (rewrite recovery PDF test data).
@@ -85,10 +88,13 @@ No `.env` files are read.
 - The recovery slot is sealed to the recovery public key, never derived from the password.
 - Everything from another computer or the mailbox is untrusted. The engine checks every frame. Parsers have size limits, never allocate from a claimed length and never panic.
 - Every computer must compute the same result from the same frames. Frames are stored and forwarded as received, never re-encoded. Clocks never decide a conflict. `State` never depends on local data. A rule that affects a result goes in core DESIGN with a test.
-- The socket checks the peer uid. The browser role has its own request type and decoder; do not give it app requests (export, devices, password).
-- A page's origin is Chrome's `sender.origin`. The daemon re-checks the match before filling. Related addresses need "Use here?". Never fill on load, never submit.
+- `daemon.sock` checks the peer uid and, when installed, the group `voult` that only our set-group-id programs have; clients check the daemon alike. They hold the group only while they connect (`client::put_group_away` first in `main`, `client::dial`), as libraries can be made to start programs. The browser role has its own request type and decoder; do not give it app requests (export, devices, password).
+- A page's origin is Chrome's `sender.origin`. The daemon re-checks the match before filling. Related addresses need "Use here?". Never fill on load, never submit, with one exception: in Voult's own window, for a sign-in the user has just allowed.
+- Agents have their own socket (`agent.sock`), request type and decoder. Nothing there returns a secret or says what is in the vault: every kind of no is the same answer. They never count as activity.
+- Never fill, offer or save in a tab that a program controls, and serve no browser that is controlled as a whole. `chrome.debugger` is used for `getTargets()` only.
+- Buttons that give something away or cannot be undone take only a person's press (`person_only`), not one from the accessibility interface.
 - Adding a computer needs the number compared on both screens and **Allow**. No password-only restore.
-- The app and `voult-cli` set `RLIMIT_CORE=1` (not 0, which apport ignores) and must stay dumpable; the daemon and the browser host are not dumpable.
+- The app and `voult-cli` set `RLIMIT_CORE=1` (not 0, which apport ignores) and must not make themselves undumpable; the daemon and the browser host are not dumpable.
 - No telemetry and no requests for site icons. Icons come only from what the browser already has (`chrome-extension://…/_favicon/`, which reads Chrome's own store), are kept encrypted in the vault, and are checked by `voult_core::icon` on the way in and out.
 - **Never log** passwords, plaintext, keys, tokens, OAuth codes, vault names, item titles, usernames, addresses or origins. Frame hashes, device tags, counts and error codes are fine.
 

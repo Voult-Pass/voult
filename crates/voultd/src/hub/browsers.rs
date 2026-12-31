@@ -45,8 +45,8 @@ struct Prompt {
 pub(super) struct Browsers {
     /// Connections that said `Connect`, approved or not: the hash of the secret.
     clients: HashMap<ConnId, [u8; 32]>,
-    /// The program behind each browser connection.
-    programs: HashMap<ConnId, String>,
+    /// The program behind each browser connection, and its main process.
+    peers: HashMap<ConnId, (Option<String>, Option<i32>)>,
     prompt: Option<Prompt>,
     refusals: Vec<Instant>,
     /// `RequestUnlock`s waiting for the unlock window: for the selected vault.
@@ -58,7 +58,7 @@ impl Browsers {
     pub(super) fn new(prompt_ttl: Duration) -> Self {
         Self {
             clients: HashMap::new(),
-            programs: HashMap::new(),
+            peers: HashMap::new(),
             prompt: None,
             refusals: Vec::new(),
             waiting: Vec::new(),
@@ -66,15 +66,35 @@ impl Browsers {
         }
     }
 
-    pub(super) fn peer(&mut self, conn: ConnId, program: String) {
-        self.programs.insert(conn, program);
+    pub(super) fn peer(&mut self, conn: ConnId, program: Option<String>, pid: Option<i32>) {
+        self.peers.insert(conn, (program, pid));
+    }
+
+    /// The connections of the browser with this secret, the newest first.
+    pub(super) fn connections(&self, hash: &[u8; 32]) -> Vec<ConnId> {
+        let of = self.clients.iter().filter(|(_, known)| *known == hash);
+        let mut found: Vec<ConnId> = of.map(|(conn, _)| *conn).collect();
+        found.sort_by(|a, b| b.cmp(a));
+        found
+    }
+
+    /// Whether a program controls that whole browser. Looked up every time:
+    /// debugging can be switched on while it runs. The socket names the program
+    /// behind every connection; one it could not find counts as controlled.
+    pub(super) fn controlled(&self, conn: ConnId) -> bool {
+        match self.peers.get(&conn) {
+            Some((_, Some(pid))) => crate::controlled::is(*pid),
+            Some((_, None)) => true,
+            // Only in tests that have no socket.
+            None => !cfg!(test),
+        }
     }
 
     /// Returns whether the pending question has nobody left who asked it.
     pub(super) fn closed(&mut self, conn: ConnId) -> bool {
         self.waiting.retain(|(c, _)| *c != conn);
         self.clients.remove(&conn);
-        self.programs.remove(&conn);
+        self.peers.remove(&conn);
         self.prompt
             .as_mut()
             .is_some_and(|p| p.conns.remove(&conn) && p.conns.is_empty())
@@ -129,6 +149,20 @@ impl Hub {
                         return self.lock_all(LockReason::Manual, move |_| {
                             let _ = reply.send(Ok(Reply::Done));
                         });
+                    }
+                    // Whoever controls the browser could ask for any login.
+                    _ if self.browsers.controlled(conn) => Err(fail(
+                        Code::Forbidden,
+                        "A program controls this whole browser, so Voult stays closed there.",
+                    )),
+                    Request::SignInTask => Ok(Reply::SignInTask(self.sign_in_task(conn))),
+                    Request::SignInStep {
+                        id,
+                        origin,
+                        password,
+                    } => return self.sign_in_step(conn, id, origin, password, reply),
+                    Request::SignInReport { id, state } => {
+                        (self.sign_in_report(conn, &id, state)).map(|()| Reply::Done)
                     }
                     // Says nothing about what is saved, so no vault is read.
                     Request::SameSite { origin, page } => {
@@ -216,6 +250,7 @@ impl Hub {
         Reply::State {
             state,
             clear_clipboard_seconds: self.settings.borrow().clear_clipboard_seconds,
+            controlled: approved && self.browsers.controlled(conn),
             vaults,
             selected: selected.filter(|_| approved),
         }
@@ -247,12 +282,14 @@ impl Hub {
             Some(_) => {}
             None => {
                 browsers.refusals.retain(|at| at.elapsed() < REFUSAL_WINDOW);
-                if browsers.refusals.len() < REFUSALS {
+                // Never over an agent's question: a click meant for that one
+                // could allow a browser. The extension's "Ask again" does later.
+                if browsers.refusals.len() < REFUSALS && !self.agents.asking() {
                     browsers.prompt = Some(Prompt {
                         id: hex::encode(&hash[..8]),
                         hash,
                         name: normalize_name(browser).unwrap_or_else(|| "A browser".to_owned()),
-                        program: browsers.programs.get(&conn).cloned(),
+                        program: browsers.peers.get(&conn).and_then(|p| p.0.clone()),
                         conns: BTreeSet::from([conn]),
                         expires: Instant::now() + browsers.prompt_ttl,
                     });
@@ -271,7 +308,7 @@ impl Hub {
     /// another vault selected.
     pub(super) fn end_prompt(&mut self) {
         if self.browsers.prompt.take().is_some() {
-            if !self.join_prompt {
+            if !self.join_prompt && !self.agents.asking() {
                 self.effect(Effect::PromptGone);
             }
             self.emit(Event::BrowserRequestGone);

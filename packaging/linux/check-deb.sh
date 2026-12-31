@@ -17,9 +17,11 @@ root="$work/root"
 [ -z "$(dpkg-deb --fsys-tarfile "$deb" | tar -tv --numeric-owner | awk '$2 != "0/0"')" ] ||
     fail "files not owned by root"
 [ -z "$(find "$root" -perm /022 ! -type l)" ] || fail "group or world writable files"
-for name in voultd voult-app voult-tray voult-browser-host; do
+for name in voultd voult-app voult-tray voult-browser-host voult; do
     [ -x "$root/usr/bin/$name" ] || fail "no usr/bin/$name"
 done
+# The group is given by postinst; the files themselves carry no special bit.
+[ -z "$(find "$root" -perm /7000)" ] || fail "set-user-id or set-group-id files"
 (cd "$root" && md5sum --quiet -c DEBIAN/md5sums) || fail "md5sums"
 for script in postinst prerm postrm; do
     sh -n "$root/DEBIAN/$script" || fail "$script does not parse"

@@ -18,6 +18,10 @@ struct Running {
 
 /// `Unlock` is never answered until a `Lock` arrives, which answers all of them.
 async fn start() -> Running {
+    start_at(Door::Main { group: None }).await
+}
+
+async fn start_at(door: Door) -> Running {
     let dir = tempfile::tempdir().unwrap();
     let (commands, mut queue) = mpsc::unbounded_channel();
     let (events, _) = broadcast::channel(16);
@@ -71,15 +75,18 @@ async fn start() -> Running {
                     assert_ne!(reason, LockReason::Quit);
                     let _ = done.send(());
                 }
-                Command::WindowClosed(_) | Command::Unused { .. } => {}
+                Command::Agent { reply, .. } => {
+                    let _ = reply.send(Ok(agent::Reply::Done));
+                }
+                Command::WindowClosed(_) | Command::Unused { .. } | Command::SignInEnded(_) => {}
             }
         }
     });
-    let listener = bind(dir.path()).unwrap();
+    let listener = UnixListener::from_std(bind(dir.path(), door).unwrap()).unwrap();
     let server = Arc::new(Server::new(handle, watch::channel(Instant::now()).0));
-    tokio::spawn(server.serve(listener));
+    tokio::spawn(server.serve(listener, door));
     Running {
-        path: socket(dir.path()),
+        path: socket(dir.path(), door),
         _dir: dir,
         events,
         closed: closed_rx,
@@ -179,8 +186,8 @@ async fn modes_and_stale_socket() {
     let held = lock(&private).unwrap();
     assert!(lock(&private).is_err(), "a second daemon must not start");
     drop(held);
-    drop(bind(&private).unwrap());
-    bind(&private).expect("a leftover socket is replaced");
+    drop(bind(&private, Door::Agents).unwrap());
+    bind(&private, Door::Agents).expect("a leftover socket is replaced");
     std::os::unix::fs::symlink(dir.path(), dir.path().join("link")).unwrap();
     assert!(private_dir(&dir.path().join("link")).is_err());
 }
@@ -483,4 +490,138 @@ fn a_removed_runtime_directory_is_noticed() {
     assert!(super::abandoned(temp.path(), &lock));
     let _other = super::lock(temp.path()).unwrap();
     assert!(super::abandoned(temp.path(), &lock));
+}
+
+#[test]
+fn only_an_app_that_root_put_there_gives_its_group() {
+    assert_eq!(group_of(0, 0o102_755, 990), Some(990));
+    assert_eq!(group_of(0, 0o100_755, 990), None);
+    // The user could make such a file with a group of their own.
+    assert_eq!(group_of(1000, 0o102_755, 990), None);
+}
+
+/// A connection that is closed before or after the hello, without an answer.
+fn turned_away(path: &Path, role: Role) -> bool {
+    let mut stream = raw(path);
+    let hello = Hello {
+        protocol: PROTOCOL,
+        role,
+    };
+    // Closed at once, it may fail to write.
+    let _ = write(&mut stream, &hello);
+    !matches!(read::<HelloReply>(&mut stream, MAX_APP), Ok(Some(_)))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn each_role_has_its_own_socket() {
+    let main = start().await;
+    let agents = start_at(Door::Agents).await;
+    let (main_path, agents_path) = (main.path.clone(), agents.path.clone());
+    assert_ne!(main_path.file_name(), agents_path.file_name());
+    blocking(move || {
+        assert!(turned_away(&main_path, Role::Agent));
+        assert!(turned_away(&agents_path, Role::App));
+        assert!(turned_away(&agents_path, Role::Browser));
+        hello(&main_path, Role::App);
+        hello(&main_path, Role::Browser);
+        hello(&agents_path, Role::Agent);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn programs_without_the_group_are_turned_away() {
+    let own = rustix::process::getegid().as_raw();
+    let ours = start_at(Door::Main { group: Some(own) }).await;
+    let theirs = Door::Main {
+        group: Some(own + 1),
+    };
+    let theirs = start_at(theirs).await;
+    let (ours_path, theirs_path) = (ours.path.clone(), theirs.path.clone());
+    blocking(move || {
+        hello(&ours_path, Role::App);
+        assert!(turned_away(&theirs_path, Role::App));
+        assert!(turned_away(&theirs_path, Role::Browser));
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_can_only_send_agent_requests() {
+    let running = start_at(Door::Agents).await;
+    let path = running.path.clone();
+    let events = running.events.clone();
+    blocking(move || {
+        let mut agent = hello(&path, Role::Agent);
+        let item = voult_core::ItemId([0; 16]);
+        // Not `Status` and `Lock`: the same words are requests of an agent too,
+        // with an answer of their own.
+        let app = [
+            Request::Subscribe,
+            Request::List,
+            Request::AgentLog,
+            Request::Item { item },
+            Request::Reveal {
+                item,
+                field: "password".into(),
+                version: 0,
+            },
+            Request::Unlock {
+                vault: voult_core::VaultId([0; 32]),
+                password: Text::new("p"),
+            },
+            Request::AnswerSignIn {
+                id: "1".into(),
+                item: Some(item),
+                browser: None,
+            },
+        ];
+        let browser = [
+            browser::Request::State,
+            browser::Request::SignInTask,
+            browser::Request::LoginsFor {
+                origin: "https://a.example".into(),
+            },
+            browser::Request::Fill {
+                item,
+                origin: "https://a.example".into(),
+            },
+        ];
+        let mut id = 0;
+        for request in &app {
+            id += 1;
+            ask(&mut agent, id, request);
+            assert_eq!(id_of(answer(&mut agent)), (id, Err(Code::Forbidden)));
+        }
+        for request in &browser {
+            id += 1;
+            ask(&mut agent, id, request);
+            assert_eq!(id_of(answer(&mut agent)), (id, Err(Code::Forbidden)));
+        }
+        // No event reaches an agent: nobody listens for it.
+        assert!(events.send(Event::Unlocked).is_err());
+        ask(&mut agent, 99, agent::Request::Lock);
+        assert_eq!(id_of(answer(&mut agent)), (99, Ok(())));
+        let limit = u32::try_from(agent::MAX_AGENT + 1).unwrap();
+        agent.write_all(&limit.to_le_bytes()).unwrap();
+        assert!(closed_by_server(&mut agent));
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn agents_are_few_at_a_time() {
+    let running = start_at(Door::Agents).await;
+    let path = running.path.clone();
+    blocking(move || {
+        let mut held: Vec<_> = (0..MAX_AGENTS).map(|_| hello(&path, Role::Agent)).collect();
+        assert!(turned_away(&path, Role::Agent));
+        held.pop();
+        let until = Instant::now() + Duration::from_secs(5);
+        while turned_away(&path, Role::Agent) {
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    })
+    .await;
 }

@@ -69,6 +69,7 @@ pub struct Dialog {
     dismiss: Option<Dismiss>,
     dropped: Option<Dropped>,
     priority: usize,
+    whole_title: bool,
 }
 
 /// `.child(..)` adds to the body, `.action(..)` to the button row.
@@ -81,6 +82,7 @@ pub fn dialog(focus: &DialogFocus, title: impl Into<SharedString>) -> Dialog {
         dismiss: None,
         dropped: None,
         priority: 0,
+        whole_title: false,
     }
 }
 
@@ -100,6 +102,13 @@ impl Dialog {
     /// Higher is above: a request that arrives over a screen's own dialog.
     pub fn priority(mut self, priority: usize) -> Self {
         self.priority = priority;
+        self
+    }
+
+    /// For a title that must be read to its end, however long: it scrolls with
+    /// the body instead of being cut.
+    pub fn whole_title(mut self) -> Self {
+        self.whole_title = true;
         self
     }
 
@@ -124,10 +133,25 @@ impl RenderOnce for Dialog {
         let rise = ElementId::Name(format!("rise-{}", self.title).into());
         let risen = glide(rise, 1., Some(0.), SETTLE, window, cx);
         let follow = window.use_keyed_state(id, cx, |_, _| Follow::default());
-        let parts = self
-            .body
-            .into_iter()
-            .map(|part| div().flex_none().child(part));
+        let title = |title: SharedString| {
+            div()
+                .flex_none()
+                .text_size(theme::SECTION)
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(title)
+        };
+        let (above, within) = match self.whole_title {
+            true => (None, Some(title(self.title.clone()))),
+            false => (
+                Some(title(self.title.clone()).line_clamp(3).text_ellipsis()),
+                None,
+            ),
+        };
+        let parts = within.into_iter().chain(
+            self.body
+                .into_iter()
+                .map(|part| div().flex_none().child(part)),
+        );
         let (parts, scroll) = follow.update(cx, |follow, cx| {
             let parts = follow.parts(parts.collect(), window, cx);
             (parts, follow.scroll.clone())
@@ -173,15 +197,7 @@ impl RenderOnce for Dialog {
             // It rises into place; it can be used from the first frame.
             .top(theme::at(10. * (1. - risen)))
             .opacity(0.4 + 0.6 * risen)
-            .child(
-                div()
-                    .flex_none()
-                    .line_clamp(3)
-                    .text_ellipsis()
-                    .text_size(theme::SECTION)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(self.title),
-            )
+            .children(above)
             .child(body)
             .child(
                 div()

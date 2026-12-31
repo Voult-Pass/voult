@@ -354,6 +354,7 @@ impl JoinView {
                             div().flex_1().child(
                                 ui::button("matches", "Yes, it matches")
                                     .door()
+                                    .person_only()
                                     .full()
                                     .on_click(cx.listener(|this, _, _, cx| this.confirm(cx))),
                             ),

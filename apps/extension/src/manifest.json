@@ -33,7 +33,8 @@
     "storage",
     "activeTab",
     "favicon",
-    "scripting"
+    "scripting",
+    "debugger"
   ],
   "commands": {
     "fill-best-match": {

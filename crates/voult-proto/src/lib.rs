@@ -9,6 +9,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod agent;
 pub mod app;
 pub mod browser;
 mod display;
@@ -30,6 +31,9 @@ pub enum Role {
     App,
     /// Only `voult-browser-host`. May send nothing but `browser::Request`.
     Browser,
+    /// Any program of the user, on a socket of its own. May send nothing but
+    /// `agent::Request`.
+    Agent,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -58,7 +62,7 @@ pub enum ServerMessage<T> {
 }
 
 /// Sent to subscribers. Browser clients get only `Locked`, `Unlocked`,
-/// `VaultChanged`, `VaultSelected` and `BrowserApproved`.
+/// `VaultChanged`, `VaultSelected`, `BrowserApproved` and `SignInWaiting`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum Event {
@@ -82,6 +86,13 @@ pub enum Event {
     /// The browser prompt was answered or expired.
     BrowserRequestGone,
     BrowserApproved,
+    /// `Status.sign_in` changed: an agent asks for a sign-in, or more is known
+    /// about the question.
+    SignInRequest,
+    /// The question was answered, expired or withdrawn.
+    SignInRequestGone,
+    /// To browsers: the one that was chosen should ask for its `SignInTask`.
+    SignInWaiting,
     /// `Status.recovery_file_lost` changed.
     RecoveryFileLost {
         lost: bool,
@@ -164,6 +175,9 @@ mod tests {
             }),
             Event::BrowserRequestGone,
             Event::BrowserApproved,
+            Event::SignInRequest,
+            Event::SignInRequestGone,
+            Event::SignInWaiting,
             Event::RecoveryFileLost { lost: true },
             Event::Notice(Notice::RemovedHere),
             Event::TakeBackUndone,

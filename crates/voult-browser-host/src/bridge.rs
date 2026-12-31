@@ -44,7 +44,7 @@ fn hello(wait: Duration) -> Result<UnixStream, FrameError> {
     let path = client::socket_path()
         .filter(|p| p.is_absolute())
         .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
-    let mut stream = UnixStream::connect(path)?;
+    let mut stream = client::dial(&path)?;
     // Zero is not a timeout the socket accepts.
     stream.set_read_timeout(Some(wait.max(Duration::from_millis(50))))?;
     let ours = Hello {
@@ -235,7 +235,7 @@ impl Host {
 
 fn daemon_path() -> io::Result<PathBuf> {
     // A bare name would be searched for in `PATH`.
-    match absolute("VOULT_DAEMON") {
+    match absolute("VOULT_DAEMON").filter(|_| !client::installed()) {
         Some(path) => Ok(path),
         None => Ok(std::env::current_exe()?.with_file_name("voultd")),
     }

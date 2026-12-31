@@ -137,7 +137,7 @@ fn sentence(id: &'static str, before: &str, value: String, window: &Window) -> D
 
 /// A row with a switch, which stays at the right also in a small window.
 #[track_caller]
-fn toggle_row(
+pub(super) fn toggle_row(
     title: &'static str,
     about: impl Into<SharedString>,
     switch: impl IntoElement,
@@ -176,6 +176,7 @@ impl SettingsScreen {
                 rows.extend(self.never_list(cx));
                 rows
             }
+            Section::Agents => self.agents_page(cx),
             Section::Vault => self.vault_page(window, cx),
             // A screen of its own.
             Section::Devices => Vec::new(),

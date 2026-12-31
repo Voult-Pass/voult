@@ -511,7 +511,7 @@ impl Engine {
     }
 
     /// A value sealed under the local root.
-    fn sealed<T: serde::de::DeserializeOwned>(&mut self, name: &str) -> Option<T> {
+    pub(super) fn sealed<T: serde::de::DeserializeOwned>(&mut self, name: &str) -> Option<T> {
         let (store, open) = self.open().ok()?;
         match store.secret(&open.keys, name) {
             Ok(bytes) => serde_json::from_slice(&bytes?).ok(),
@@ -522,7 +522,7 @@ impl Engine {
         }
     }
 
-    fn put_sealed<T: Serialize>(&mut self, name: &str, value: &T) -> Result<(), Error> {
+    pub(super) fn put_sealed<T: Serialize>(&mut self, name: &str, value: &T) -> Result<(), Error> {
         let refused = self.refuses_writes();
         let (store, open) = self.open()?;
         let bytes = serde_json::to_vec(value)

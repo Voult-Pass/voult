@@ -25,6 +25,13 @@ line, answered with one line:
     {"cmd": "joining", "progress": {"step": "failed", "reason": "refused"}}
     ("join" takes a "device_name", "browser" a "name"; "join_expire" drops the
     request without saying so)
+    {"cmd": "agent_sign_in"}  (an agent asks to sign in; takes any of "id",
+    "site", "program", "name", "reason", "logins" (a number, a list, or null) and
+    "browsers" (names). With the id of the pending one, only what is given
+    changes)
+    {"cmd": "agent_sign_in_gone"}
+    {"cmd": "agent_log", "entries": [{"at_ms": 0, "site": "https://a.example",
+    "program": "/usr/bin/x", "result": "signed_in"}]}  (newest first)
     {"cmd": "notice", "notice": "device_added", "device_name": "Laptop"}
     {"cmd": "notice", "notice": "recovery_file_replaced", "device_name": "Desk", "at_ms": 0}
     {"cmd": "delay", "do": "unlock", "seconds": 2}
@@ -241,6 +248,7 @@ def safe_args(r):
         "move_items": ["items", "folder"], "export": ["kind", "overwrite"],
         "commit_import": ["include_duplicates"], "take_back_control": ["keep", "history"],
         "remove_vault_here": ["vault"], "forget_never_site": ["origin"],
+        "answer_sign_in": ["id", "item", "browser"],
     }.get(do, []) if k in r})
     if "fields" in r:
         safe["fields"] = sorted(r["fields"])  # names only
@@ -253,7 +261,11 @@ class Daemon:
         self.lock = threading.RLock()
         self.clients = {}  # socket -> subscribed
         self.args = args
-        self.settings = {"idle_minutes": 15, "sync_nearby": True, "clear_clipboard_seconds": 30}
+        self.settings = {"idle_minutes": 15, "sync_nearby": True, "clear_clipboard_seconds": 30,
+                         "agents": False}
+        # The sign-in an agent waits on (`sign_in` is taken by the mailbox's),
+        # and the log of those answered.
+        self.agent_prompt, self.agent_log = None, []
         self.browsers = [{"id": "b1", "name": "Chrome", "approved_ms": now_ms() - 5 * DAY}]
         self.browser = self.joining = self.join_name = None
         self.join_attempt, self.attempt = 0, 0
@@ -388,6 +400,22 @@ class Daemon:
                 "number": "482913",
                 "expires_ms": now_ms() + 600_000}
 
+    def agent_sign_in(self, c):
+        """A new request, or a change to the pending one with the same id."""
+        old = self.agent_prompt
+        prompt = dict(old) if old and c.get("id", old["id"]) == old["id"] else {
+            "id": "a1", "site": "https://bookstore.example", "program": "/usr/local/bin/claude",
+            "name": None, "reason": None, "logins": 1, "browsers": ["Chrome"]}
+        prompt.update({k: v for k, v in c.items() if k != "cmd"})
+        if isinstance(prompt["logins"], int):
+            people = ["sam@example.com", "sam.work@example.com", ""]
+            prompt["logins"] = [
+                {"item": hex_id("agent%d" % i), "title": "Bookstore" + (" %d" % (i + 1) if i else ""),
+                 "username": people[i % 3]} for i in range(prompt["logins"])]
+        prompt["browsers"] = [b if isinstance(b, dict) else {"id": "b%d" % (i + 1), "name": b}
+                              for i, b in enumerate(prompt["browsers"])]
+        self.agent_prompt = prompt
+
     def status(self):
         unlocked = self.state == "unlocked"
         exists = self.state != "none"
@@ -408,6 +436,10 @@ class Daemon:
             "recovery_made_ms": None if self.recovery_lost or not exists else self.recovery_made,
             "sync": self.sync, "join": self.join, "joining": self.joining,
             "browser": self.browser, "notices": notices, "take_back_undone": self.take_back_undone,
+            # Which logins there are is only known to an open vault.
+            "sign_in": self.agent_prompt and {
+                **self.agent_prompt,
+                "logins": self.agent_prompt["logins"] if unlocked else None},
         }
 
     def device_list(self, devices):
@@ -544,7 +576,8 @@ class Daemon:
                 raise Refused("not_member", "This computer was removed from the vault.")
         elif do not in self.OPEN and not before:
             # Refusing a browser needs no open vault; allowing it does.
-            if not (do == "answer_browser" and not r["allow"]):
+            if not (do == "answer_browser" and not r["allow"]
+                    or do == "answer_sign_in" and r["item"] is None):
                 self.need_unlocked()
         v = self.vault
         if do == "subscribe":
@@ -853,6 +886,21 @@ class Daemon:
                 after.append(("browser_approved", {}))
             after.append(("browser_request_gone", {}))
             self.browser = None
+        elif do == "answer_sign_in":
+            prompt = self.agent_prompt
+            if not prompt or prompt["id"] != r["id"]:
+                raise Refused("not_found", "That request has expired.")
+            if r["item"] is not None and (
+                    r["item"] not in [l["item"] for l in prompt["logins"] or []]
+                    or r["browser"] not in [b["id"] for b in prompt["browsers"]]):
+                raise Refused("invalid", "That choice is not offered.")
+            self.agent_log.insert(0, {
+                "at_ms": now_ms(), "site": prompt["site"], "program": prompt["program"],
+                "result": "not_signed_in" if r["item"] is None else "signed_in"})
+            self.agent_prompt = None
+            after.append(("sign_in_request_gone", {}))
+        elif do == "agent_log":
+            return reply("agent_log", self.agent_log), after
         elif do == "dismiss_notice":
             self.notices = [n for n in self.notices if n != r["notice"]]
         elif do == "remove_browser":
@@ -1045,6 +1093,14 @@ class Daemon:
                 self.browser = {"browser": "b2", "name": c.get("name", "Chromium"),
                                 "program": c.get("program", "/usr/lib/chromium/chromium")}
                 self.emit("browser_request", **self.browser)
+            elif cmd == "agent_sign_in":
+                self.agent_sign_in(c)
+                self.emit("sign_in_request")
+            elif cmd == "agent_sign_in_gone":
+                self.agent_prompt = None
+                self.emit("sign_in_request_gone")
+            elif cmd == "agent_log":
+                self.agent_log = c["entries"]
             elif cmd == "joining":
                 self.joining = c["progress"]
                 self.emit("joining", progress=self.joining)

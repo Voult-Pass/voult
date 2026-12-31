@@ -88,10 +88,11 @@ fn app_path() -> PathBuf {
     program("VOULT_APP", "voult-app")
 }
 
-/// The program `variable` names, else `name` next to this one.
+/// The program `variable` names, else `name` next to this one. An installed
+/// daemon takes no other than ours: whoever starts it sets its environment.
 fn program(variable: &str, name: &str) -> PathBuf {
     std::env::var_os(variable)
-        .filter(|v| !v.is_empty())
+        .filter(|v| !v.is_empty() && !crate::harden::installed())
         .map(PathBuf::from)
         .or_else(|| Some(std::env::current_exe().ok()?.with_file_name(name)))
         .unwrap_or_else(|| name.into())

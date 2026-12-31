@@ -108,6 +108,27 @@ export function signsIn(text: string): boolean {
   return LOGIN.test(words(text)) || SIGNUP.test(words(text));
 }
 
+/** Asking for a code, or to confirm on another device: something only the user can do. */
+const CONFIRM =
+  /(sent|texted|emailed) (you )?(an? |the |your )?([a-z0-9]+ ){0,3}code|code (was|has been) sent|enter (the |your |a )?([0-9]+ )?(digit )?(verification |security |authentication |confirmation )?code|check your (e ?mail|phone|messages|texts) for (a |the |your )?code|approve (the |this |your )?(sign ?in|log ?in|request|notification)|check your (phone|device)|open your authenticator|verify (it s|it is|that it s|that it is) you|verify (it'?s|it’?s) you|verify your identity|code (wurde )?(gesendet|geschickt)|code (vous )?a été envoyé|(hemos enviado|enviamos) (un|el) código/;
+
+export function asksForCode(text: string): boolean {
+  // Not `words`, which cuts its input short.
+  return CONFIRM.test(text.toLowerCase().replace(/[\s\-]+/g, " "));
+}
+
+const NEXT = /(?<![a-z])(next|continue|proceed|submit|verder|weiter|suivant|continuer|siguiente|continuar|avanti|continua|dalej|devam|далее|продолжить)(?![a-z])|次へ|下一步|다음/;
+/** Buttons beside the one that sends: eyes, ways back and ways out. */
+const ASIDE = /(?<![a-z])(show|hide|toggle|reveal|clear|cancel|back|close|help|passkey|security key|sso|magic link)(?![a-z])/;
+
+/** What a sign-in button's words make of it: the one to press, a likely one, or not it. */
+export function buttonRank(text: string): "login" | "next" | "plain" | "other" {
+  const said = words(text);
+  if (ASIDE.test(said) || RECOVER.test(said) || (SIGNUP.test(said) && !LOGIN.test(said))) return "other";
+  if (LOGIN.test(said)) return "login";
+  return NEXT.test(said) ? "next" : "plain";
+}
+
 interface Field {
   index: number;
   facts: FieldFacts;

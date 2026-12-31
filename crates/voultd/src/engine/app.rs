@@ -153,8 +153,13 @@ impl Engine {
             | R::SetSettings { .. }
             | R::Browsers
             | R::AnswerBrowser { .. }
-            | R::RemoveBrowser { .. } => return Err(invalid("Voult cannot do that here.")),
+            | R::RemoveBrowser { .. }
+            | R::AnswerSignIn { .. } => return Err(invalid("Voult cannot do that here.")),
 
+            R::AgentLog => {
+                self.open()?;
+                return Ok(Reply::AgentLog(self.agent_log()));
+            }
             R::AnswerJoin { session, allow } => self.answer_join(&session, allow)?,
             R::StartJoin {
                 device_name,
@@ -285,6 +290,7 @@ impl Engine {
             join: self.inviting.prompt.as_ref().map(|p| p.1.clone()),
             joining: self.joining.as_ref().map(|j| j.progress.clone()),
             browser: None,
+            sign_in: None,
             notices,
             locked_by: (self.locked_by).filter(|_| self.vault_state() == VaultState::Locked),
             take_back_undone: self.disk.as_ref().is_some_and(|d| d.store.undone()),

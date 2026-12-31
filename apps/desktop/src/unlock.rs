@@ -34,6 +34,8 @@ enum Stage {
 pub struct UnlockForm {
     /// The vault this form was made for. What is typed here is for no other.
     vault: Option<VaultId>,
+    /// Why the password is wanted, where a question waits behind it.
+    asked: Option<SharedString>,
     switcher: Entity<Switcher>,
     /// The chosen recovery file is that of another vault on this computer.
     other: Option<(VaultId, SharedString)>,
@@ -84,6 +86,7 @@ impl UnlockForm {
         let add = *cx.global::<crate::Mode>() == crate::Mode::Main;
         Self {
             vault: daemon::session(cx).read(cx).vault(),
+            asked: None,
             switcher: cx.new(|cx| Switcher::new(Look::Door, add, cx)),
             other: None,
             stage: Stage::Password,
@@ -102,6 +105,14 @@ impl UnlockForm {
 
     pub fn vault(&self) -> Option<VaultId> {
         self.vault
+    }
+
+    /// Says what the password is wanted for.
+    pub fn asked(&mut self, why: Option<SharedString>, cx: &mut Context<Self>) {
+        if self.asked != why {
+            self.asked = why;
+            cx.notify();
+        }
     }
 
     fn set_busy(&mut self, busy: bool, cx: &mut Context<Self>) {
@@ -331,6 +342,10 @@ impl Render for UnlockForm {
                 .landing()
                 .children((several && !low).then(|| near(self.switcher.clone())))
                 .children(locked_by.map(|why| near(says(why_locked(why)).text_center())))
+                .children(
+                    (self.asked.clone().filter(|_| !low))
+                        .map(|why| near(ui::text(why).text_center())),
+                )
                 .children(waits.then(|| near(says("Syncs after you unlock it.").text_center())))
                 .child(apart(self.password.clone()))
                 .children(error)
@@ -350,6 +365,7 @@ impl Render for UnlockForm {
                             cx.listener(|this, _, window, cx| this.show(Stage::Forgot, window, cx)),
                         ),
                 ))
+                .children((self.asked.clone().filter(|_| low)).map(|why| near(ui::text(why))))
                 .children((several && low).then(|| near(self.switcher.clone()))),
             Stage::Forgot => page("Forgot password?")
                 .way_out(back)

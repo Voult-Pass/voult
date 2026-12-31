@@ -5,7 +5,7 @@ the real app, daemon, tray, browser host, extension and Chrome, from an empty
 home directory, in one private GNOME session.
 
     cargo build -p voultd -p voult-app -p voult-tray -p voult-browser-host
-    (cd apps/extension && npm run build)
+    (cd apps/extension && npm run build:test)
     python3 -B scripts/test-desktop/test_walkthrough.py            # all
     python3 -B scripts/test-desktop/test_walkthrough.py first orca # in this order
 
@@ -76,6 +76,7 @@ class Computer:
             "VOULT_DAEMON": wrapper(os.path.join(self.root, "start-voultd"),
                                     os.path.join(TARGET, "voultd"),
                                     os.path.join(OUT, name + "-voultd.log")),
+            "VOULT_ALLOW_CONTROLLED_BROWSER": "1",  # the tests steer Chrome
             **env,
         }
 

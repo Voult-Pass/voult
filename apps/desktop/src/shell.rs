@@ -249,7 +249,7 @@ impl MainWindow {
         self.sync_prompt(window, cx);
     }
 
-    /// Join and browser prompts appear over the unlocked window.
+    /// Join, browser and sign-in prompts appear over the unlocked window.
     fn sync_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let session = daemon::session(cx);
         let session = session.read(cx);
@@ -258,11 +258,16 @@ impl MainWindow {
             .as_ref()
             .filter(|_| session.unlocked())
             .and_then(Prompt::from_status);
-        let shown = self.prompt.as_ref().map(|p| p.read(cx).prompt().clone());
-        if shown != prompt {
-            self.close_prompt(window, cx);
-            self.prompt = prompt.map(|p| cx.new(|cx| PromptView::in_dialog(p, window, cx)));
-            cx.notify();
+        match (self.prompt.clone(), prompt) {
+            (None, None) => {}
+            (Some(view), Some(prompt)) if view.read(cx).prompt().same_question(&prompt) => {
+                view.update(cx, |view, cx| view.follow(prompt, window, cx));
+            }
+            (_, prompt) => {
+                self.close_prompt(window, cx);
+                self.prompt = prompt.map(|p| cx.new(|cx| PromptView::in_dialog(p, window, cx)));
+                cx.notify();
+            }
         }
         // Every time: the daemon starts waiting anew when a question is raised.
         self.seen(window, cx);

@@ -422,6 +422,81 @@ def test_settings(d, run):
     shot(d, "settings-bottom")
 
 
+def group_file(d, gid):
+    """A group file where the group `input` has the number `gid`."""
+    path = os.path.join(d.root, "group-%d" % gid)
+    with open(path, "w") as f:
+        f.write("root:x:0:\ninput:x:%d:\n" % gid)
+    return path
+
+
+def agents_page(d, run, gid):
+    daemon = run("unlocked")
+    daemon.app(VOULT_GROUP_FILE=group_file(d, gid))
+    app.wait_node(d, "Lock", "button")
+    time.sleep(0.4)
+    app.turn_to(d, "Agents")
+    return daemon
+
+
+def test_agents(d, run):
+    """The switch turns on only for a person, then the lines that set an agent up
+    and the sign-ins asked for are shown."""
+    daemon = agents_page(d, run, 4_000_000_000)  # a group nobody here is in
+    switch = "Let agents ask Voult to sign in"
+    claude = "claude mcp add --scope user voult -- voult mcp"
+    said(d, "Agents never see your passwords.")
+    assert claude not in app.names(d)
+    assert not any("gpasswd" in n for n in app.names(d))
+    assert "Sign-ins" not in app.names(d), "off and never asked: nothing to show"
+    shot(d, "agents-off")
+    d.move(5, 5)
+    app.a11y_press(app.wait_node(d, switch, "toggle button"))
+    time.sleep(1.0)
+    assert not daemon.seen("set_settings"), "the accessibility interface turned agents on"
+    now = app.focused(d)
+    assert now and now[1] == switch, now
+    d.key("space")
+    d.wait(lambda: daemon.seen("set_settings"), 5)
+    kept = daemon.seen("set_settings")[-1]["settings"]
+    assert kept == {"idle_minutes": 15, "sync_nearby": True, "clear_clipboard_seconds": 30,
+                    "agents": True}, kept
+    said(d, claude)
+    said(d, "codex mcp add voult -- voult mcp")
+    app.wait_node(d, "No agent has asked yet.")
+    click(d, "Copy the command Claude Code", "button")
+    said(d, "Copied.")
+    assert not daemon.seen("copied"), "a command is no secret to be cleared"
+
+    now_ms = int(time.time() * 1000)
+    daemon.control("agent_log", entries=[
+        {"at_ms": now_ms - 60_000, "site": "https://bookstore.example",
+         "program": "/usr/local/bin/claude", "result": "signed_in"},
+        {"at_ms": now_ms - 3_600_000, "site": "http://localhost:3000",
+         "program": None, "result": "controlled"}])
+    daemon.control("agent_sign_in_gone")  # one ended: the log is read again
+    said(d, "bookstore.example")
+    said(d, "localhost:3000")
+    said(d, "claude · ")
+    said(d, "Signed in")
+    said(d, "Browser was controlled")
+    shot(d, "agents-on")
+    # Turning it off takes something away from others: any press will do.
+    app.a11y_press(app.wait_node(d, switch, "toggle button"))
+    d.wait(lambda: len(daemon.seen("set_settings")) == 2, 5)
+    assert daemon.seen("set_settings")[-1]["settings"]["agents"] is False
+
+
+def test_agents_key_readers(d, run):
+    """An account in the group `input` is told what that means."""
+    agents_page(d, run, os.getgid())
+    said(d, "your master password too")
+    said(d, "sudo gpasswd -d ")
+    shot(d, "agents-input")
+    click(d, "Copy the command that leaves the group", "button")
+    said(d, "Copied.")
+
+
 def test_startup(d, run):
     """What Voult does when it is opened and at login is kept in files, which are
     read before there is a daemon to ask."""

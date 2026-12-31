@@ -1,7 +1,8 @@
 #!/bin/sh
 set -e
 
-# Nothing under any home directory is ever touched.
+# Nothing under any home directory is ever touched. The group `voult` stays: its
+# number must not be given to another one while a copy of a program has it.
 if [ "$1" = remove ] || [ "$1" = purge ]; then
     cat <<'TEXT'
 voult: your vaults were NOT deleted. They stay in ~/.local/share/voult of each

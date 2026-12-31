@@ -66,10 +66,71 @@ pub mod client {
         dir.is_absolute().then(|| dir.join("voult/daemon.sock"))
     }
 
+    /// The group of a packaged program, once [`put_group_away`] has run.
+    #[cfg(target_os = "linux")]
+    static GROUP: std::sync::OnceLock<rustix::process::Gid> = std::sync::OnceLock::new();
+
+    /// The packaged programs are set-group-id, so that the daemon knows them.
+    /// This puts the group where only this program can take it up again, and
+    /// [`dial`] does so for the moment of connecting. Call first thing in
+    /// `main`, before another thread and before any library.
+    ///
+    /// Without it, whatever this program starts would have the group and pass
+    /// for Voult. That is not only what we start ourselves: a D-Bus address may
+    /// be `unixexec:path=...`, which makes the D-Bus library run a program, and
+    /// addresses come from the environment and from other programs.
+    pub fn put_group_away() -> io::Result<()> {
+        #[cfg(target_os = "linux")]
+        {
+            let (user, own) = (rustix::process::getgid(), rustix::process::getegid());
+            if user != own {
+                let _ = GROUP.set(own);
+                rustix::thread::set_thread_res_gid(user, user, own)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether this is one of the packaged programs. They take no other
+    /// program's path from their environment: whoever starts one chooses that.
+    pub fn installed() -> bool {
+        #[cfg(target_os = "linux")]
+        return GROUP.get().is_some();
+        #[cfg(not(target_os = "linux"))]
+        false
+    }
+
+    /// Connects to the daemon, with the group if this program has one, and makes
+    /// sure that a packaged program talks to the packaged daemon: it is about to
+    /// send a master password. The kernel notes the group at this moment, for
+    /// both sides.
+    pub fn dial(path: &std::path::Path) -> io::Result<UnixStream> {
+        #[cfg(target_os = "linux")]
+        if let Some(&group) = GROUP.get() {
+            let user = rustix::process::getgid();
+            // Of this thread only: what another one starts meanwhile has none.
+            rustix::thread::set_thread_res_gid(user, group, group)?;
+            let stream = UnixStream::connect(path);
+            if rustix::thread::set_thread_res_gid(user, user, group).is_err() {
+                // Never on with the group in hand.
+                std::process::abort();
+            }
+            let stream = stream?;
+            if rustix::net::sockopt::socket_peercred(&stream)?.gid != group {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "that is not the Voult daemon",
+                ));
+            }
+            return Ok(stream);
+        }
+        UnixStream::connect(path)
+    }
+
     /// Connects and says hello. A different protocol number is `Malformed`.
     pub fn connect(role: Role) -> Result<UnixStream, FrameError> {
         let path = socket_path().ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
-        let mut stream = UnixStream::connect(path)?;
+        let mut stream = dial(&path)?;
         // A daemon that hangs must not hang its clients too.
         stream.set_read_timeout(Some(Duration::from_secs(5)))?;
         write(

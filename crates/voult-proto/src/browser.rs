@@ -118,6 +118,40 @@ pub enum Request {
     },
     OpenApp,
     Lock,
+    /// After `Event::SignInWaiting`: the sign-in this browser was chosen for.
+    /// Given once; any other time, and to any other browser, `None`.
+    SignInTask,
+    /// The login the user chose, for the page Voult's own window is on now.
+    /// `password`: with the password, which is given once. Without it, for a
+    /// page that asks only for the name, it is empty.
+    SignInStep {
+        id: String,
+        origin: String,
+        password: bool,
+    },
+    SignInReport {
+        id: String,
+        state: SignInState,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SignInState {
+    Working,
+    PersonNeeded,
+    SignedIn,
+    NoForm,
+    Controlled,
+    /// Refused by the site, closed by the user, or given up.
+    Closed,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignInTask {
+    pub id: String,
+    /// The page with the form.
+    pub url: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -132,6 +166,9 @@ pub enum Reply {
         vaults: Vec<VaultName>,
         /// `None` also while a new vault is being added in the app.
         selected: Option<VaultId>,
+        /// A program controls the whole browser, so it gets nothing but this,
+        /// `RequestUnlock`, `SwitchVault`, `Lock` and `OpenApp`.
+        controlled: bool,
     },
     Logins(Vec<Login>),
     Credentials {
@@ -157,6 +194,7 @@ pub enum Reply {
     SameSite(bool),
     /// By origin; those without one are left out.
     Icons(BTreeMap<String, String>),
+    SignInTask(Option<SignInTask>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

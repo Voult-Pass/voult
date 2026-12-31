@@ -10,6 +10,7 @@ use super::super::common::{Opened, actions, muted, page, warning};
 use super::super::recovery::RecoveryDialog;
 use super::{DevicesEvent, DevicesScreen};
 use crate::daemon;
+use crate::programs;
 use crate::theme::{self, color};
 use crate::ui;
 use crate::ui::keys::{Open, SelectFirst, SelectLast, SelectNext, SelectPrevious};
@@ -141,7 +142,7 @@ impl DevicesScreen {
                                     .link()
                                     .icon("external-link"),
                             };
-                            change.on_click(move |_, _, cx| cx.open_url(&url))
+                            change.on_click(move |_, _, cx| programs::open_url(cx, &url))
                         }))
                 })
                 .collect()
@@ -165,7 +166,7 @@ impl DevicesScreen {
                 cx.listener(move |this, _: &SelectLast, _, cx| this.move_to(count, count, cx)),
             )
             .on_action(cx.listener(move |_, _: &Open, _, cx| match &chosen {
-                Some((_, Some(url))) => cx.open_url(url),
+                Some((_, Some(url))) => programs::open_url(cx, url),
                 Some((id, None)) => cx.emit(DevicesEvent::Show(*id)),
                 None => {}
             }))

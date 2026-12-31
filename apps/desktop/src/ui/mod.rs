@@ -4,7 +4,8 @@
 //! - [`frame`] + [`title_bar`]: the root element of a window. `corners` for
 //!   anything with its own background that touches a window corner.
 //! - Buttons: [`button`] (`.primary()`, `.door()` at the door, `.danger()`, `.link()`, `.ghost()`,
-//!   `.icon(..)`, `.disabled(..)`, `.full()`, `.focus(&handle)`) and
+//!   `.icon(..)`, `.disabled(..)`, `.full()`, `.focus(&handle)`,
+//!   `.person_only()` for what gives something away or cannot be undone) and
 //!   [`icon_button`] (the name is tooltip and screen-reader name). [`menu_button`]
 //!   opens a menu: `menu_button(id, name).dropdown_menu(|m, _, _| m.item(..))`.
 //! - Text: `input_state` + `text_field`, `textarea_state` + `text_area`,
@@ -14,8 +15,8 @@
 //!   traps focus, returns it, `Esc`. `dialog_open` covers the title bar too.
 //! - Static text a screen reader must find goes through [`text`] (plain GPUI
 //!   text is not in the accessibility tree).
-//! - [`switch`] for what takes effect at once, [`checkbox`] for what waits for a
-//!   button, [`slider`] for a few ordered values.
+//! - [`switch`] for what takes effect at once, [`checkbox`] and [`radio`] for
+//!   what waits for a button, [`slider`] for a few ordered values.
 //! - [`toast`], [`notice`], [`empty`], [`empty_with`], [`error_line`],
 //!   [`heading`], [`number`], [`nav_row`], [`item_tile`], [`icon`], [`ago`], [`date`].
 //! - [`glide`]: every motion goes through it (DESIGN 3, Motion).
@@ -42,6 +43,7 @@ mod frame;
 mod icons;
 pub mod keys;
 mod motion;
+mod person;
 mod scroll;
 mod secret;
 mod secret_buf;
@@ -60,7 +62,7 @@ pub use motion::{SETTLE, glide};
 pub use scroll::{Column, column};
 pub use secret::{SecretEvent, SecretField};
 pub use slider::{Stop, slider};
-pub use switch::{checkbox, switch};
+pub use switch::{checkbox, radio, switch};
 pub use text::{input, input_state, labelled, text_area, text_field, textarea_state};
 pub use toast::toast;
 pub use widgets::*;

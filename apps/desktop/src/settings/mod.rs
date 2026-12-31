@@ -1,6 +1,7 @@
 //! Settings: one page per category, chosen in the sidebar. The shell creates the
 //! screens when the vault is unlocked and drops them on lock.
 
+mod agents;
 mod categories;
 pub mod common;
 mod devices;
@@ -52,6 +53,8 @@ pub struct SettingsScreen {
     browsers: Option<Vec<Browser>>,
     /// "Never for this site".
     never: Vec<String>,
+    /// The page of Agents.
+    agents: agents::Agents,
     mailbox: Entity<MailboxConnect>,
     dialog: Option<Opened>,
     ask: Option<Ask>,
@@ -76,6 +79,7 @@ impl SettingsScreen {
             }),
             cx.subscribe(&session, |this, _, event, cx| match event {
                 Event::BrowserApproved | Event::BrowserRequestGone => this.load_browsers(cx),
+                Event::SignInRequestGone => this.load_agent_log(cx),
                 // The sites are synced: the browser or another computer adds one.
                 Event::VaultChanged => this.load_never(cx),
                 _ => {}
@@ -90,6 +94,13 @@ impl SettingsScreen {
                 ui::toast(cx, format!("Connected to {name}."));
             }),
             cx.observe(&mailbox, |_, _, cx| cx.notify()),
+            // A sign-in ends in the browser, a while after it was allowed: the
+            // log is read again when the user comes back.
+            cx.observe_window_activation(window, |this, window, cx| {
+                if window.is_window_active() && this.section == Section::Agents {
+                    this.load_agent_log(cx);
+                }
+            }),
         ];
         let mut this = Self {
             section: Section::Locking,
@@ -101,6 +112,7 @@ impl SettingsScreen {
             loaded: None,
             browsers: None,
             never: Vec::new(),
+            agents: agents::Agents::default(),
             mailbox,
             dialog: None,
             ask: None,
@@ -120,6 +132,9 @@ impl SettingsScreen {
             self.section = section;
             self.error = None;
             self.follow = Follow::default();
+            if section == Section::Agents {
+                self.open_agents(cx);
+            }
             cx.notify();
         }
     }
@@ -193,6 +208,9 @@ impl SettingsScreen {
         self.load(cx);
         self.load_browsers(cx);
         self.load_never(cx);
+        if self.section == Section::Agents {
+            self.open_agents(cx);
+        }
         cx.notify();
     }
 

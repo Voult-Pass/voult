@@ -19,7 +19,7 @@ use voult_proto::app::{Reply, Request, VaultState};
 use voult_proto::{Envelope, MAX_APP, ServerMessage};
 use zbus::OwnedVariant;
 
-use crate::{LOG, daemon, instance};
+use crate::{LOG, bus, daemon, instance, programs};
 
 /// How long the desktop gets to say whether it shows tray icons.
 const TRAY_ANSWER: Duration = Duration::from_secs(2);
@@ -138,11 +138,9 @@ fn tray_is_shown() -> bool {
 
 /// For a daemon that has lost its tray. A second one leaves at once.
 fn start_tray() -> bool {
-    let path = std::env::var_os("VOULT_TRAY")
-        .map(Into::into)
-        .or_else(|| Some(std::env::current_exe().ok()?.with_file_name("voult-tray")));
+    let path = programs::path("VOULT_TRAY", "voult-tray");
     let started = path.ok_or(ErrorKind::NotFound.into()).and_then(|path| {
-        Command::new(path)
+        bus::child(&mut Command::new(path))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .process_group(0)

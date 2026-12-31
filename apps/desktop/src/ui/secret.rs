@@ -510,6 +510,8 @@ impl Render for SecretField {
                     eye,
                     format!("{name} {}", self.label.to_lowercase()),
                 )
+                // The editor's holds a stored password.
+                .person_only()
                 .on_click(cx.listener(|this, _, _, cx| this.reveal(!this.revealed, cx))),
             );
         if self.refusals == 0 {

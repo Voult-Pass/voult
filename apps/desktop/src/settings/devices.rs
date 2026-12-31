@@ -387,6 +387,7 @@ impl DevicesScreen {
                  another computer\". To connect over your network, allow it here first.",
                 ui::button("add", "Add a computer")
                     .primary()
+                    .person_only()
                     .icon("plus")
                     .focus(&self.add)
                     .on_click(allow(true)),

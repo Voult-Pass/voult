@@ -8337,6 +8337,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
+name = "voult-agent"
+version = "0.2.0"
+dependencies = [
+ "serde_json",
+ "voult-proto",
+]
+
+[[package]]
 name = "voult-app"
 version = "0.2.0"
 dependencies = [
@@ -8409,6 +8417,7 @@ dependencies = [
 name = "voult-proto"
 version = "0.2.0"
 dependencies = [
+ "rustix",
  "serde",
  "serde_json",
  "thiserror 2.0.24",

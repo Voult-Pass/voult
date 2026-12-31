@@ -9,13 +9,17 @@ import type { Card, DocumentMessage, Done, PageMessage, Suggestions, Waiting } f
 import { keepGenerated, startCapture, watchSignIn } from "./capture.ts";
 import { cardOpen, closeCard, showCard } from "./card.ts";
 import { credentialForms, deepActive, eventTarget, formOf, isVisible, type CredentialForm } from "./detect.ts";
-import { closeDropdown, dropdownFor, loginRow, showDropdown, type Row } from "./dropdown.ts";
+import { closeDropdown, dropdownFor, loginRow, showDropdown, showLine, type Row } from "./dropdown.ts";
 import { setInputValue } from "./fill.ts";
 import { recovers } from "./fields.ts";
 import { clearHighlight, highlight } from "./highlight.ts";
 import { findOffers, PROVIDER_LABELS, providerForClick, providerForFrame } from "./oauth.ts";
 import { closeOffer, offerOpen, showOffer } from "./offer.ts";
 import { passwordPlan, type PasswordPlan } from "./rules.ts";
+import { clearSignIn, fillSignIn, look } from "./signin.ts";
+
+/** The worker's copy is in `lib/display.ts`; a test holds them equal. */
+const OFF_TAB = "Voult is off here: a program controls this tab, or developer tools are open.";
 
 /** An orphaned script (extension reloaded) goes quiet instead of throwing. */
 async function send<T>(message: PageMessage): Promise<T | undefined> {
@@ -73,6 +77,10 @@ async function suggest(field: HTMLInputElement): Promise<void> {
   // Too late: the user has moved on, or is typing it themselves.
   if (!result || deepActive() !== field || field.value !== before) return;
 
+  if (result.state === "controlled") {
+    showLine(field, OFF_TAB);
+    return;
+  }
   if (result.state === "locked") {
     const pick = () => void unlockThenSuggest(field);
     showDropdown(field, [note("Unlock Voult", plan ? "Then generate a password here" : "Then pick a login here", pick)]);
@@ -107,7 +115,14 @@ function use(login: Login, anchor: HTMLElement, usernameOnly: boolean): void {
     return;
   }
   picked = anchor instanceof HTMLInputElement ? anchor : null;
-  void send<Done>({ page: "fill", item: login.item, link: login.rank === "related", usernameOnly });
+  void send<Done>({ page: "fill", item: login.item, link: login.rank === "related", usernameOnly }).then((done) =>
+    sayOff(anchor, done),
+  );
+}
+
+/** A tool may have attached since the list was shown: then say so. */
+function sayOff(anchor: HTMLElement, done: Done | undefined): void {
+  if (done?.off && anchor.isConnected) showLine(anchor, OFF_TAB);
 }
 
 /**
@@ -225,7 +240,7 @@ const TRIES = 5;
 function generate(field: HTMLInputElement, plan: PasswordPlan, step = 0, tries = 1): void {
   making = { field, plan, step, tries };
   const { symbol_set: symbols, ...options } = plan.options[step];
-  void send<Done>({ page: "generate", options, symbols });
+  void send<Done>({ page: "generate", options, symbols }).then((done) => sayOff(field, done));
 }
 
 function fillNew(password: string): void {
@@ -323,7 +338,25 @@ addEventListener("blur", (e) => {
 
 chrome.runtime.onMessage.addListener((message: DocumentMessage, sender, respond) => {
   if (sender.id !== chrome.runtime.id) return false;
+  // The three of Voult's own sign-in window.
+  if (message.do === "signin_look") {
+    respond(look());
+    return false;
+  }
+  if (message.do === "signin_fill") {
+    void fillSignIn(message.username, message.password).then(
+      ({ result, press }) => {
+        respond({ result });
+        press?.();
+      },
+      () => respond({ result: "nothing" }),
+    );
+    return true;
+  }
   switch (message.do) {
+    case "signin_clear":
+      clearSignIn();
+      break;
     case "ping":
       break;
     case "fill":
@@ -383,6 +416,7 @@ addEventListener("pagehide", () => {
 });
 addEventListener("pageshow", (e) => {
   if (!e.persisted) return;
+  void send({ page: "signin" });
   void refreshCard();
   lookSoon();
 });
@@ -400,6 +434,8 @@ document.addEventListener("visibilitychange", () => {
   lookSoon();
 });
 
+// In Voult's own window the worker then looks at this page and fills it.
+void send({ page: "signin" });
 void refreshCard();
 void offerSignIns();
 // Pages that draw themselves late may show a sign-in form, or a part of one, first.

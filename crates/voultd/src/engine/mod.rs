@@ -5,6 +5,7 @@
 //! windows or timers; it asks for those with [`Effect`]s, which reach the hub
 //! in one ordered channel with everything else it says ([`Report`]).
 
+mod agents;
 mod app;
 mod browser;
 mod items;
@@ -32,7 +33,7 @@ use voult_core::ops::{Op, Value};
 use voult_core::vault::{Vault, VaultError};
 use voult_core::{PrincipalId, VaultId};
 use voult_proto::app::{Joining, LockedBy, Notice, Settings, VaultState};
-use voult_proto::{Code, Error, Event};
+use voult_proto::{Code, Error, Event, Role};
 use voult_store::{LocalKeys, Store, StoreError};
 
 pub(crate) use join::{Carrier, Outgoing};
@@ -104,6 +105,7 @@ pub enum Window {
 
 pub(crate) type AppReply = oneshot::Sender<Result<voult_proto::app::Reply, Error>>;
 pub(crate) type BrowserReply = oneshot::Sender<Result<voult_proto::browser::Reply, Error>>;
+pub(crate) type AgentReply = oneshot::Sender<Result<voult_proto::agent::Reply, Error>>;
 
 pub(crate) enum Command {
     App {
@@ -117,12 +119,24 @@ pub(crate) enum Command {
         request: voult_proto::browser::Request,
         reply: BrowserReply,
     },
-    /// Sent before a browser connection's first request: what the runtime could
-    /// see of the program behind it.
+    /// The reply may be sent much later (`Status` with `after`).
+    Agent {
+        conn: ConnId,
+        request: voult_proto::agent::Request,
+        reply: AgentReply,
+    },
+    /// Sent before the first request of a browser's or an agent's connection:
+    /// what the runtime could see of the program behind it.
     Peer {
         conn: ConnId,
-        program: String,
+        role: Role,
+        /// The path of its executable.
+        program: Option<String>,
+        /// The browser's main process, for a browser.
+        pid: Option<i32>,
     },
+    /// From the hub: a sign-in for an agent is over.
+    SignInEnded(voult_proto::app::AgentLogEntry),
     Closed(ConnId),
     /// An unlock or prompt window's process ended.
     WindowClosed(Window),
@@ -471,8 +485,9 @@ impl Engine {
                 let _ = reply.send(self.browser(request));
             }
             Command::Closed(conn) => self.closed(conn),
-            // Both are the hub's business.
-            Command::Peer { .. } | Command::WindowClosed(_) => {}
+            Command::SignInEnded(entry) => self.sign_in_ended(entry),
+            // All the hub's business.
+            Command::Agent { .. } | Command::Peer { .. } | Command::WindowClosed(_) => {}
             Command::Lock { reason, done } => {
                 self.lock(reason);
                 // Told before it is confirmed: the hub must not see the next
@@ -523,7 +538,7 @@ impl Engine {
         }
     }
 
-    fn emit(&mut self, event: Event) {
+    pub(crate) fn emit(&mut self, event: Event) {
         let gone = matches!(event, Event::JoinRequestGone);
         if gone && self.inviting.prompt.is_none() {
             self.effect(Effect::PromptGone);

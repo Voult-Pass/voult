@@ -34,7 +34,7 @@ use voult_core::VaultId;
 use voult_proto::app::{ItemRow, List, Notice, Reply, Request, Status, VaultEntry, VaultState};
 use voult_proto::{Code, Envelope, Error, Event, FrameError, MAX_APP, Role, ServerMessage, client};
 
-use crate::{LOG, ui};
+use crate::{LOG, bus, programs, ui};
 
 /// How long a started daemon gets before the app says it is not running.
 const START_TIMEOUT: Duration = Duration::from_secs(5);
@@ -391,7 +391,12 @@ impl Session {
                     }
                 }
                 Event::TakeBackUndone => status.take_back_undone = true,
-                Event::VaultChanged
+                // No data comes with these: the status is asked for below. The
+                // one to browsers is not for the app.
+                Event::SignInRequest
+                | Event::SignInRequestGone
+                | Event::SignInWaiting
+                | Event::VaultChanged
                 | Event::VaultSelected
                 | Event::VaultsChanged
                 | Event::Locked => {}
@@ -406,7 +411,9 @@ impl Session {
                 self.refresh(cx);
                 self.load_list(cx);
             }
-            Event::VaultsChanged => self.refresh(cx),
+            Event::VaultsChanged | Event::SignInRequest | Event::SignInRequestGone => {
+                self.refresh(cx)
+            }
             _ => {}
         }
         cx.emit(event);
@@ -657,15 +664,14 @@ pub fn reach() -> Option<UnixStream> {
     }
 }
 
-/// Starts `VOULT_DAEMON`, or the `voultd` next to this binary, detached. The
-/// flag turns true if that process ends.
+/// Starts the `voultd` next to this binary (or `VOULT_DAEMON`, in a build that
+/// is not installed), detached. The flag turns true if that process ends.
 fn start_daemon() -> Arc<AtomicBool> {
     let exited = Arc::new(AtomicBool::new(false));
-    let path = std::env::var_os("VOULT_DAEMON")
-        .map(Into::into)
-        .or_else(|| Some(std::env::current_exe().ok()?.with_file_name("voultd")));
-    let Some(path) = path else { return exited };
-    let spawned: io::Result<_> = Command::new(&path)
+    let Some(path) = programs::path("VOULT_DAEMON", "voultd") else {
+        return exited;
+    };
+    let spawned: io::Result<_> = bus::child(&mut Command::new(&path))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         // Its own group: closing a terminal must not take the daemon along.

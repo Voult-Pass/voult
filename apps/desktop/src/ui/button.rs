@@ -1,5 +1,6 @@
 //! Buttons. Every one is a tab stop with a keyboard-only focus ring, and fires
-//! on click, Enter and Space.
+//! on click, Enter and Space. What gives something away or cannot be undone is
+//! `person_only` (`person.rs`).
 
 use std::rc::Rc;
 
@@ -8,6 +9,7 @@ use gpui::*;
 use gpui_component::tooltip::Tooltip;
 
 use super::icons::icon;
+use super::person::Person;
 use crate::theme::{self, color};
 
 type Handler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
@@ -53,6 +55,7 @@ pub struct Button {
     tall: bool,
     name: Option<SharedString>,
     focus: Option<FocusHandle>,
+    person_only: bool,
     on_click: Option<Handler>,
 }
 
@@ -70,6 +73,7 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Butto
         tall: false,
         name: None,
         focus: None,
+        person_only: false,
         on_click: None,
     }
 }
@@ -109,8 +113,16 @@ impl Button {
         self.kind = Kind::Careful;
         self
     }
+    /// Takes something away, so it is `person_only` too.
     pub fn danger(mut self) -> Self {
         self.kind = Kind::Danger;
+        self.person_only = true;
+        self
+    }
+    /// For what gives something away or cannot be undone: another program cannot
+    /// press it through the accessibility interface (`person.rs`).
+    pub fn person_only(mut self) -> Self {
+        self.person_only = true;
         self
     }
     pub fn link(mut self) -> Self {
@@ -162,7 +174,13 @@ impl Button {
 }
 
 impl RenderOnce for Button {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let person = self.person_only.then(|| Person::of(&self.id, window, cx));
+        // A handle of our own, to which the keyboard can be moved.
+        let focus = match &person {
+            Some(person) => self.focus.clone().or_else(|| Some(person.focus.clone())),
+            None => self.focus.clone(),
+        };
         // Fill, under the pointer, pressed, text.
         let (bg, hover, down, fg) = match self.kind {
             Kind::Normal => (
@@ -244,7 +262,7 @@ impl RenderOnce for Button {
                     .active(move |s| s.bg(color(down)))
             })
             .when(!self.disabled || self.busy, |d| {
-                d.map(|d| match &self.focus {
+                d.map(|d| match &focus {
                     Some(handle) => d.track_focus(&handle.clone().tab_stop(true)),
                     None => d.tab_index(0),
                 })
@@ -257,8 +275,21 @@ impl RenderOnce for Button {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .when_some(self.icon, |d, name| d.child(icon(name, color(fg))))
             .when(!self.icon_only, |d| d.child(label))
-            .when_some(self.on_click.filter(|_| !off), |d, f| {
-                d.on_click(move |event, window, cx| f(event, window, cx))
+            .map(|d| {
+                let Some(f) = self.on_click.filter(|_| !off) else {
+                    return d;
+                };
+                match (person, &focus) {
+                    (Some(person), Some(focus)) => {
+                        let d = person.guard(d, focus);
+                        d.on_click(move |event, window, cx| {
+                            if person.pressed(event) {
+                                f(event, window, cx)
+                            }
+                        })
+                    }
+                    _ => d.on_click(move |event, window, cx| f(event, window, cx)),
+                }
             })
     }
 }

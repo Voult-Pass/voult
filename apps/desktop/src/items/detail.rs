@@ -19,6 +19,7 @@ use voult_proto::{Event, Text};
 use super::common::{self, act};
 use super::model;
 use crate::daemon;
+use crate::programs;
 use crate::settings::common::Follow;
 use crate::theme::{self, color};
 use crate::ui;
@@ -260,6 +261,7 @@ impl Detail {
         let id = SharedString::from(format!("reveal-{field}-{version}"));
         ui::icon_button(id, icon, word)
             .name(format!("{word} {of}"))
+            .person_only()
             .on_click(cx.listener(move |this, _, _, cx| this.toggle(field, version, cx)))
     }
 
@@ -273,6 +275,7 @@ impl Detail {
         let id = SharedString::from(format!("copy-{field}-{version}"));
         ui::icon_button(id, "copy", "Copy")
             .name(format!("Copy {of}"))
+            .person_only()
             .on_click(cx.listener(move |this, _, _, cx| this.copy(field, version, cx)))
     }
 
@@ -290,12 +293,14 @@ impl Detail {
             .ghost()
             .icon(icon)
             .name(format!("{word} {of}"))
+            .person_only()
             .on_click(cx.listener(move |this, _, _, cx| this.toggle(field, 0, cx)));
         let copy = (field == items::PASSWORD).then(|| {
             ui::button("copy-password-0", "Copy")
                 .primary()
                 .icon("copy")
                 .name("Copy password")
+                .person_only()
                 .on_click(cx.listener(|this, _, _, cx| this.copy(items::PASSWORD, 0, cx)))
         });
         well().child(
@@ -463,7 +468,7 @@ impl Detail {
             let open = model::web_address(url).map(|address| {
                 ui::icon_button(("open", i), "external-link", "Open website")
                     .name(format!("Open {url}"))
-                    .on_click(move |_, _, cx| cx.open_url(&address))
+                    .on_click(move |_, _, cx| programs::open_url(cx, &address))
                     .into_any_element()
             });
             let address = url.clone();

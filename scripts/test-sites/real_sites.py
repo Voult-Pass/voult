@@ -3,7 +3,7 @@
 `scripts/test-desktop`, through the real `voult-browser-host` to a throwaway
 `voultd` with invented logins. Never the user's Chrome profile or vault.
 
-    cargo build -p voult-browser-host -p voultd -p voult-app && (cd apps/extension && npm run build)
+    cargo build -p voult-browser-host -p voultd -p voult-app && (cd apps/extension && npm run build:test)
     python3 -B scripts/test-sites/real_sites.py survey                  # what is on each page
     python3 -B scripts/test-sites/real_sites.py check --only github-login,medium-login
     python3 -B scripts/test-sites/real_sites.py report target/sites [OTHER_RUN]
@@ -104,7 +104,7 @@ def build_paths(args):
         at = os.path.abspath(args.build)
         return {name: os.path.join(at, name) for name in ("dist", "voultd", "voult-browser-host", "voult-app")}
     debug = os.path.join(ROOT, "target", "debug")
-    return {"dist": os.path.join(ROOT, "apps", "extension", "dist"),
+    return {"dist": os.path.join(ROOT, "apps", "extension", "dist-test"),
             **{name: os.path.join(debug, name) for name in ("voultd", "voult-browser-host", "voult-app")}}
 
 
@@ -126,7 +126,7 @@ def session(args, extension):
                 d.env.update(TAP_DIR=tap, VOULT_DAEMON=os.path.join(tap, "voultd"),
                              VOULT_APP=os.path.join(tap, "voult-app"), VOULT_TRAY="/nonexistent",
                              VOULT_DATA_DIR=os.path.join(d.root, "data"), VOULT_LOG_LEVEL="log",
-                             VOULT_LAN="off")
+                             VOULT_LAN="off", VOULT_ALLOW_CONTROLLED_BROWSER="1")
                 # The test tap, pointed at the build under test.
                 with open(te.TAP) as f:
                     source = f.read().replace("def main():", "HOST = %r\n\n\ndef main():" % te.HOST, 1)

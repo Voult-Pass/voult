@@ -23,6 +23,7 @@ export const ROW_STYLE = `
 `;
 
 const STYLE = `
+.line { padding: 4px 12px 8px; overflow-wrap: anywhere; }
 .surface { width: 320px; max-height: 320px; overflow-y: auto; padding: 4px 0; }
 .head { display: flex; justify-content: space-between; gap: 8px; padding: 4px 12px; }
 ${ROW_STYLE}`;
@@ -179,16 +180,23 @@ export function rowButton(ui: Layer, row: Row, close: () => void): HTMLButtonEle
 export function showDropdown(anchor: HTMLElement, rows: Row[]): void {
   closeDropdown();
   if (!rows.length) return;
+  openUnder(anchor, (ui) => rows.map((row) => rowButton(ui, row, closeDropdown)));
+}
+
+/** One line in place of the list, with nothing to press. */
+export function showLine(anchor: HTMLElement, text: string): void {
+  closeDropdown();
+  openUnder(anchor, () => [el("div", "line", text)]);
+}
+
+function openUnder(anchor: HTMLElement, content: (ui: Layer) => HTMLElement[]): void {
   const ui = layer(STYLE);
   const box = el("div", "surface");
   box.setAttribute("role", "group");
   box.setAttribute("aria-label", "Voult suggestions");
   const head = el("div", "head muted", "Voult");
   if (location.protocol === "http:") head.append(el("span", "", "This page is not encrypted"));
-  box.append(head);
-  for (const row of rows) {
-    box.append(rowButton(ui, row, closeDropdown));
-  }
+  box.append(head, ...content(ui));
   ui.root.append(box);
   ui.show(anchor);
   open = { layer: ui, anchor, seen: "", frame: 0 };

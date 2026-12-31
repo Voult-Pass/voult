@@ -259,9 +259,10 @@ impl ksni::Tray for VoultTray {
     }
 }
 
-/// `VOULT_APP`, else the binary next to this one.
+/// `VOULT_APP`, unless this is the packaged tray, else the binary next to it.
 fn app_path() -> PathBuf {
     std::env::var_os("VOULT_APP")
+        .filter(|_| !voult_proto::client::installed())
         .map(PathBuf::from)
         .unwrap_or_else(|| {
             std::env::current_exe()
@@ -341,6 +342,7 @@ mod tests {
             join: None,
             joining: None,
             browser: None,
+            sign_in: None,
             notices: Vec::new(),
             take_back_undone: false,
         }

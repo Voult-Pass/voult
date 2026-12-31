@@ -88,7 +88,23 @@ export type Request =
   | { do: "same_site"; origin: string; page: string }
   | { do: "copied"; text: string }
   | { do: "open_app" }
-  | { do: "lock" };
+  | { do: "lock" }
+  /** After `sign_in_waiting`: the sign-in this browser was chosen for, once. */
+  | { do: "sign_in_task" }
+  /**
+   * The login the user chose, for the page Voult's own window is on. With
+   * `password` the password, which is given once; without, it is empty.
+   */
+  | { do: "sign_in_step"; id: string; origin: string; password: boolean }
+  | { do: "sign_in_report"; id: string; state: SignInState };
+
+export type SignInState = "working" | "person_needed" | "signed_in" | "no_form" | "controlled" | "closed";
+
+export interface SignInTask {
+  id: string;
+  /** The page with the form. */
+  url: string;
+}
 
 export type DaemonState = "needs_approval" | "no_vault" | "removed" | "locked" | "unlocked";
 
@@ -106,6 +122,11 @@ export interface Replies {
     vaults: VaultName[];
     /** Null also while a new vault is being added in the app. */
     selected: VaultId | null;
+    /**
+     * A program controls the whole browser, so it gets nothing but this,
+     * `request_unlock`, `switch_vault`, `lock` and `open_app`.
+     */
+    controlled: boolean;
   };
   logins: Login[];
   credentials: { username: string; password: string };
@@ -119,6 +140,7 @@ export interface Replies {
   origins: string[];
   /** PNGs in base64, by origin. */
   icons: Record<string, string>;
+  sign_in_task: SignInTask | null;
 }
 
 export type Reply = { is: "done" } | { [K in keyof Replies]: { is: K; with: Replies[K] } }[keyof Replies];
@@ -128,7 +150,8 @@ export type ErrorCode =
   | "not_member" | "not_found" | "invalid" | "needs_approval" | "recovery_file"
   | "sign_in" | "offline" | "busy" | "storage" | "internal";
 
-export type DaemonEvent = "locked" | "unlocked" | "vault_changed" | "vault_selected" | "browser_approved";
+export type DaemonEvent =
+  | "locked" | "unlocked" | "vault_changed" | "vault_selected" | "browser_approved" | "sign_in_waiting";
 
 export type ServerMessage =
   | { reply: { id: number; result: { Ok: Reply } | { Err: { code: ErrorCode; message: string } } } }

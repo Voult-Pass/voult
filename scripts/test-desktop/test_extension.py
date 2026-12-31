@@ -3,7 +3,7 @@
 `voult-browser-host` to the real `voultd`, with `voult-app` for the unlock and
 approval windows.
 
-    cargo build -p voult-browser-host -p voultd -p voult-app && (cd apps/extension && npm run build)
+    cargo build -p voult-browser-host -p voultd -p voult-app && (cd apps/extension && npm run build:test)
     python3 -B scripts/test-desktop/test_extension.py            # all
     python3 -B scripts/test-desktop/test_extension.py fill sso   # some
 
@@ -43,7 +43,7 @@ from test_host import App  # noqa: E402
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 HOST = os.path.join(ROOT, "target", "debug", "voult-browser-host")
-DIST = os.path.join(ROOT, "apps", "extension", "dist")
+DIST = os.path.join(ROOT, "apps", "extension", "dist-test")
 TAP = os.path.join(HERE, "native_tap.py")
 DAEMON = os.path.join(ROOT, "target", "debug", "voultd")
 APP = os.path.join(ROOT, "target", "debug", "voult-app")
@@ -1545,7 +1545,9 @@ def main():
         # Chrome passes its environment to the host, which starts voultd with it.
         d.env.update(TAP_DIR=tap, VOULT_DAEMON=os.path.join(tap, "voultd"),
                      VOULT_APP=os.path.join(tap, "voult-app"), VOULT_TRAY="/nonexistent",
-                     VOULT_DATA_DIR=os.path.join(d.root, "data"), VOULT_LOG_LEVEL="debug")
+                     VOULT_DATA_DIR=os.path.join(d.root, "data"), VOULT_LOG_LEVEL="debug",
+                     # Chrome is steered by remote debugging here; see also `dist-test`.
+                     VOULT_ALLOW_CONTROLLED_BROWSER="1")
         world = World(d, server.server_port)
         # Every name is this computer: no page of this run is outside it.
         chrome = Chrome(d, extra_args=["--host-resolver-rules=MAP * 127.0.0.1",
