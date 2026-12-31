@@ -8349,6 +8349,7 @@ dependencies = [
  "logger",
  "rustix",
  "serde_json",
+ "voult-capture",
  "voult-core",
  "voult-proto",
  "zbus 6.8.0",
@@ -8362,6 +8363,17 @@ dependencies = [
  "serde_json",
  "voult-proto",
  "zeroize",
+]
+
+[[package]]
+name = "voult-capture"
+version = "0.1.0"
+dependencies = [
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "raw-window-handle",
+ "windows-sys 0.61.2",
+ "zbus 6.8.0",
 ]
 
 [[package]]

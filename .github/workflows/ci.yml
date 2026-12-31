@@ -24,6 +24,9 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --features voult-core/testkit -- -D warnings
       - run: cargo test --workspace --features voult-core/testkit
+      # Needs no linker, so the Windows code can be checked here.
+      - run: rustup target add x86_64-pc-windows-msvc
+      - run: cargo clippy -p voult-capture --target x86_64-pc-windows-msvc -- -D warnings
 
   # The crates without a UI must stay portable (plan section 12).
   macos:
@@ -31,7 +34,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup show
-      - run: cargo test -p voult-core -p voult-proto -p voult-store --features voult-core/testkit
+      - run: cargo test -p voult-core -p voult-proto -p voult-store -p voult-capture --features voult-core/testkit
 
   extension:
     runs-on: ubuntu-24.04
