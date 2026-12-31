@@ -1,11 +1,11 @@
-//! The logo: the bolt of `packaging/linux/voult.svg` on its plum tile, as an
-//! outline that can be painted at any size and lit in the storm.
+//! The logo: the bolt of `packaging/linux/voult.svg` as an outline that can be
+//! painted at any size and lit in the storm. In the app it stands alone; its
+//! plum tile is only for the launcher icon.
 
 use gpui::*;
 
 use crate::theme::color;
 
-const TILE: u32 = 0x3F072C;
 const GLYPH: u32 = 0xF2F4F7;
 
 /// The outline of the bolt, in parts of the tile's side. Flattened from the
@@ -76,14 +76,19 @@ pub const BOLT: [(f32, f32); 63] = [
     (0.6975, 0.1455),
 ];
 
-/// The logo, `size` high and wide. Decoration: the name stands beside it.
-pub fn mark(size: Rems) -> impl IntoElement {
+/// The box around `BOLT`: left, top, width and height, in parts of the tile.
+const BOUNDS: (f32, f32, f32, f32) = (0.2606, 0.1334, 0.4789, 0.7332);
+
+/// The bare bolt, `height` high and as wide as it needs, without the empty
+/// edge it has on its tile. Decoration: the window's title says the name.
+pub fn mark(height: Rems) -> impl IntoElement {
+    let (left, top, wide, high) = BOUNDS;
     canvas(
         |_, _, _| (),
-        |area, _, window, _| {
-            let side = area.size.width;
-            window.paint_quad(fill(area, color(TILE)).corner_radii(side * (26. / 120.)));
-            let at = |(x, y): (f32, f32)| area.origin + point(side * x, side * y);
+        move |area, _, window, _| {
+            // The side of the tile whose bolt fills this area.
+            let side = area.size.height / high;
+            let at = |(x, y): (f32, f32)| area.origin + point(side * (x - left), side * (y - top));
             let mut path = PathBuilder::fill();
             path.move_to(at(BOLT[0]));
             for p in &BOLT[1..] {
@@ -95,6 +100,7 @@ pub fn mark(size: Rems) -> impl IntoElement {
             }
         },
     )
-    .size(size)
+    .h(height)
+    .w(rems(height.0 * wide / high))
     .flex_none()
 }
