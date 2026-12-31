@@ -4,6 +4,7 @@
 
 #![forbid(unsafe_op_in_unsafe_fn)]
 
+mod capture;
 mod daemon;
 mod harden;
 mod instance;
@@ -218,7 +219,10 @@ fn open(mode: Mode, cx: &mut App) {
         app_id: Some(APP_ID.into()),
         ..Default::default()
     };
+    // Both before the first frame, so that no recording gets even that.
+    capture::before_window();
     let opened = cx.open_window(options, move |window, cx| {
+        capture::cover(window);
         window.set_window_title(title);
         if mode != Mode::Main {
             announce_focus(window, cx);

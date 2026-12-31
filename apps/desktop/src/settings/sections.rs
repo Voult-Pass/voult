@@ -6,11 +6,13 @@ use voult_proto::app::{Request, Settings, SyncState, SyncStatus};
 
 use super::common::{actions, entry, muted, provider_name, row, row_with, ruled, section, warning};
 use super::{Section, SettingsScreen, export, import, password, recovery, remove};
+use crate::capture;
 use crate::daemon;
 use crate::startup::Choice;
 use crate::theme;
 use crate::ui::{self, Stop};
 use crate::vaults;
+use voult_capture::Support;
 
 /// Idle lock in minutes.
 const IDLE: [u32; 6] = [1, 5, 15, 30, 60, 240];
@@ -168,6 +170,7 @@ impl SettingsScreen {
                 Some(settings) => self.locking(settings, window, cx),
                 None => Vec::new(),
             },
+            Section::Screen => vec![self.capture_row(cx)],
             Section::Startup => self.startup_page(cx),
             Section::Password => self.password_page(window, cx),
             Section::Sync => self.sync_page(cx),
@@ -267,6 +270,57 @@ impl SettingsScreen {
             clear,
         );
         vec![toggle, idle, ruled().pt(theme::at(24.)).child(clear)]
+    }
+
+    /// Without a switch where it would do nothing: the user must not believe
+    /// that they are covered.
+    fn capture_row(&self, cx: &mut Context<Self>) -> Div {
+        let title = "Hide Voult from screen captures";
+        let about = match voult_capture::support() {
+            Support::Full => {
+                "Screenshots, recordings and shared screens leave out Voult's windows. \
+                 Turn this off to show Voult to somebody on a call."
+            }
+            Support::NotScreenshots => {
+                "Recordings and shared screens leave out Voult's windows. Screenshots can still \
+                 show them on this version of your desktop."
+            }
+            Support::Partial => {
+                "Leaves Voult's windows out of some screenshots and recordings. Many apps on \
+                 this system can still see them, so lock Voult before you share your screen."
+            }
+            Support::None => {
+                return ruled()
+                    .flex()
+                    .flex_col()
+                    .gap(theme::at(2.))
+                    .py(theme::at(20.))
+                    .child(
+                        ui::text("Screen captures can show Voult").font_weight(FontWeight::MEDIUM),
+                    )
+                    .child(
+                        muted(
+                            "Voult cannot hide its windows on this desktop. Lock it before you \
+                             share or record your screen, or share a single window instead.",
+                        )
+                        .max_w(theme::at(520.)),
+                    );
+            }
+        };
+        let hidden = self.hidden_from_capture;
+        toggle_row(
+            title,
+            about,
+            ui::switch(
+                "hide-from-capture",
+                title,
+                hidden,
+                cx.listener(move |this, _, window, cx| {
+                    this.choose(Choice::Hidden, !hidden, cx);
+                    capture::apply(window, cx);
+                }),
+            ),
+        )
     }
 
     fn startup_page(&self, cx: &mut Context<Self>) -> Vec<Div> {
