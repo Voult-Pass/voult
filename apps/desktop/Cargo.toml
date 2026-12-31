@@ -8,6 +8,7 @@ description = "The Voult desktop app"
 [dependencies]
 voult-core = { path = "../../crates/voult-core" }
 voult-proto = { path = "../../crates/voult-proto" }
+voult-capture = { path = "../../crates/voult-capture" }
 logger = { path = "../../crates/logger" }
 gpui = "0.3"
 gpui_platform = { version = "0.3", features = ["wayland", "x11"] }

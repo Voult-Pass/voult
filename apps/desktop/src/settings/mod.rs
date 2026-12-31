@@ -46,6 +46,7 @@ pub struct SettingsScreen {
     settings: Option<Settings>,
     opens_window: bool,
     starts_at_login: bool,
+    hidden_from_capture: bool,
     /// The settings as they were when first read, which the sliders keep a
     /// place for.
     loaded: Option<Settings>,
@@ -98,6 +99,7 @@ impl SettingsScreen {
             settings: None,
             opens_window: Choice::Window.is_on(),
             starts_at_login: Choice::Login.is_on(),
+            hidden_from_capture: Choice::Hidden.is_on(),
             loaded: None,
             browsers: None,
             never: Vec::new(),
@@ -255,6 +257,7 @@ impl SettingsScreen {
         // What is really stored, also after a failure.
         self.opens_window = Choice::Window.is_on();
         self.starts_at_login = Choice::Login.is_on();
+        self.hidden_from_capture = Choice::Hidden.is_on();
         cx.notify();
     }
 

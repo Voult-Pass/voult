@@ -12,10 +12,11 @@ use crate::ui;
 use crate::vaults;
 
 /// The pages, in the order of the sidebar: first those of the computer (locking,
-/// starting, browsers), then those of the selected vault.
+/// screen captures, starting, browsers), then those of the selected vault.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Section {
     Locking,
+    Screen,
     Startup,
     Browsers,
     Password,
@@ -25,8 +26,9 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Locking,
+        Self::Screen,
         Self::Startup,
         Self::Browsers,
         Self::Password,
@@ -41,6 +43,7 @@ impl Section {
     pub fn title(self) -> &'static str {
         match self {
             Self::Locking => "Locking",
+            Self::Screen => "Screen",
             Self::Startup => "Startup",
             Self::Password => "Password and recovery",
             Self::Sync => "Sync and backup",
@@ -63,6 +66,7 @@ impl Section {
     pub fn about(self) -> &'static str {
         match self {
             Self::Locking => "When Voult shuts by itself, and how long a copied password stays.",
+            Self::Screen => "Whether screenshots and shared screens can show Voult.",
             Self::Startup => "How Voult opens, and whether it is there when you log in.",
             Self::Password => "The two things that open your vault.",
             Self::Sync => "How your computers stay the same, and where a copy is kept.",
@@ -75,6 +79,7 @@ impl Section {
     fn icon(self) -> &'static str {
         match self {
             Self::Locking => "clock",
+            Self::Screen => "eye-off",
             Self::Startup => "power",
             Self::Password => "shield",
             Self::Sync => "cloud",

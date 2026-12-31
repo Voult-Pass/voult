@@ -1,5 +1,5 @@
-//! What happens when Voult is started: two choices of the user, and opening
-//! Voult without its window.
+//! What happens when Voult is started: opening it without its window, and the
+//! choices of the user that are needed that early.
 //!
 //! The choices belong to this account, not to the vault, and are needed before
 //! there is a daemon or a password. Each is an empty file in
@@ -30,6 +30,8 @@ pub enum Choice {
     Window,
     /// Voult starts at login, and so after a restart.
     Login,
+    /// The windows are kept out of screenshots and shared screens.
+    Hidden,
 }
 
 impl Choice {
@@ -45,6 +47,7 @@ impl Choice {
             Self::Window => "no-window",
             // Also named in packaging/linux/voultd.service.
             Self::Login => "no-autostart",
+            Self::Hidden => "allow-capture",
         }))
     }
 

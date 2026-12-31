@@ -20,6 +20,7 @@ When the vault is locked, the main window shows the unlock form in place. When i
 |---|---|
 | `daemon.rs` | One connection. Requests from any view as `cx`-friendly tasks, events as an entity views observe. Reconnects. Replies arriving after a lock are dropped |
 | `theme.rs` | The only place with colours, sizes and type |
+| `capture.rs` | Keeps every window out of screen captures where the system can (`crates/voult-capture`) |
 | `startup.rs` | What opening Voult does, and whether it starts at login |
 | `scene/` | The door: the logo in scrambled text beside the unlock and first-run forms |
 | `ui/` | Small shared pieces: window frame with title bar, `TextField`, `SecretField`, buttons, switch, slider, rows, dialog, toast, empty state, menu, motion, and the centred column that scrolls and follows the keyboard |
@@ -57,6 +58,7 @@ Plain and short, sentence case. Buttons say what happens ("Move to Trash", "Remo
 - Search is focused on open. Typing filters titles, usernames and addresses as you type; Down moves into the results; nothing is selected until then.
 - Moving through the list only selects; `Enter` or a click opens. `Ctrl+E` edits. `Esc` goes back one step and never discards edits without asking; in the search field it clears the search first. `Ctrl+C` copies the password only when no text is selected.
 - Revealed secrets hide again after 30 s, on lock, and when another item is opened. Copy does not reveal.
+- Every window asks to be left out of screenshots, recordings and shared screens, before its first frame. The choice "Hide Voult from screen captures" (Settings, Screen) is on unless `$XDG_CONFIG_HOME/voult/allow-capture` exists. Where the system cannot do it, as on GNOME, the page says so and has no switch: nobody may believe they are covered when they are not. What each system does: `docs/notes/screen-capture.md`.
 - Copying sends `Copied` to the daemon and shows "Copied. Clears in 30 s."
 - "Two versions": the detail view shows both, when and on which computer each was saved, each can be revealed and copied, and **Use this one** settles it.
 - Every icon-only control has a tooltip and a name for screen readers. Every action is reachable by keyboard; dialogs trap focus and give it back.

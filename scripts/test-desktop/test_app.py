@@ -352,7 +352,7 @@ def nodes(d):
 
 
 # The pages of Settings: the word in the list, and the title.
-PAGES = {"Locking": "Locking", "Startup": "Startup", "Password": "Password and recovery",
+PAGES = {"Locking": "Locking", "Screen": "Screen", "Startup": "Startup", "Password": "Password and recovery",
          "Sync": "Sync and backup", "Devices": "Devices", "Browsers": "Browsers",
          "Vault": "Vault"}
 

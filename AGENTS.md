@@ -13,6 +13,7 @@ Cargo workspace at the root (`crates/*`, `apps/desktop`, `apps/tray`).
 - `crates/voultd`: the daemon.
 - `crates/voult-browser-host`: native messaging bridge; writes browser manifests.
 - `crates/voult-cli`: developer and test tool.
+- `crates/voult-capture`: hides windows from screen captures, one file per platform.
 - `crates/logger`: shared logger.
 - `apps/desktop`: GPUI app (main, unlock and prompt windows); package and binary `voult-app`.
 - `apps/tray`: tray icon; package and binary `voult-tray`.
@@ -20,7 +21,7 @@ Cargo workspace at the root (`crates/*`, `apps/desktop`, `apps/tray`).
 - `packaging/linux`: `.deb`, systemd user unit, signing, VM install test.
 - `scripts/test-*`: end-to-end tests in Python.
 
-Read before changing: `plans/local-first-redesign.md` (design; where a DESIGN file is more detailed, it decides), `plans/multiple-vaults.md` (several vaults on one computer), `crates/voult-core/DESIGN.md` (formats and merge/membership rules), `crates/voultd/DESIGN.md`, `crates/voult-sync/DESIGN.md`, `apps/desktop/DESIGN.md`, `docs/notes/` (GPUI, iroh, native messaging).
+Read before changing: `plans/local-first-redesign.md` (design; where a DESIGN file is more detailed, it decides), `plans/multiple-vaults.md` (several vaults on one computer), `crates/voult-core/DESIGN.md` (formats and merge/membership rules), `crates/voultd/DESIGN.md`, `crates/voult-sync/DESIGN.md`, `apps/desktop/DESIGN.md`, `docs/notes/` (GPUI, iroh, native messaging, screen capture).
 
 ## Commands
 
@@ -36,7 +37,7 @@ cargo test --workspace --features voult-core/testkit   # poppler-utils and ghost
 VOULT_CASES=100000 VOULT_THREADS=4 cargo test --release -p voult-core --features testkit --test convergence -- edits_delivered
 ```
 
-macOS CI also builds and tests `voult-core`, `voult-proto` and `voult-store`; keep them portable.
+macOS CI also builds and tests `voult-core`, `voult-proto`, `voult-store` and `voult-capture`; keep them portable. The Windows part of `voult-capture` is only checked: `cargo clippy -p voult-capture --target x86_64-pc-windows-msvc`.
 
 Extension (in `apps/extension`, Node 22.18+): `npm ci`, `npm run build` (typecheck, bundle, check `content.js`), `npm test`. CI runs these too. It does not run any Python test: run them yourself.
 

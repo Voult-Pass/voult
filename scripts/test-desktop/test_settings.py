@@ -438,6 +438,15 @@ def test_startup(d, run):
     shot(d, "settings-startup")
 
 
+def test_screen(d, run):
+    """GNOME lets no app hide its windows: the page says so, and has no switch
+    that would do nothing."""
+    settings(d, run, "Screen")
+    app.wait_node(d, "Screen captures can show Voult")
+    assert not app.find(d, "Hide Voult from screen captures")
+    shot(d, "settings-screen")
+
+
 def test_mailbox(d, run):
     """Connect, see the state, sign in again, disconnect with a question."""
     urls = fake_browser(d)
