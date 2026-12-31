@@ -5,7 +5,7 @@ use gpui::*;
 use voult_proto::app::VaultState;
 
 use crate::daemon::{self, Link};
-use crate::prompts::{Answered, Prompt, PromptView};
+use crate::prompts::{self, Answered, Prompt, PromptView};
 use crate::scene::{self, Art};
 use crate::setup::{centred, near, page, says};
 use crate::theme::{self, color};
@@ -95,14 +95,30 @@ impl SmallWindow {
             return finish(false, window, cx);
         }
         if locked {
+            // What for, when an agent's question waits behind the password.
+            let asked = self
+                .prompt
+                .then_some(status.sign_in.as_ref())
+                .flatten()
+                .map(|s| format!("An agent asks to sign in to {}.", prompts::host(&s.site)));
             // A form of its own for each vault.
             if !matches!(&self.content, Content::Unlock(f) if f.read(cx).vault() == vault) {
                 self.content = Content::Unlock(cx.new(|cx| UnlockForm::new(window, cx)));
                 cx.notify();
             }
-        } else if let Some(wanted) = wanted
-            && !matches!(&self.content, Content::Prompt(p) if *p.read(cx).prompt() == wanted)
-        {
+            if let Content::Unlock(form) = &self.content {
+                form.update(cx, |form, cx| form.asked(asked.map(Into::into), cx));
+            }
+        } else if let Some(wanted) = wanted {
+            if let Some(height) = wanted.height() {
+                crate::grow_prompt(height, cx);
+            }
+            if let Content::Prompt(view) = &self.content
+                && view.read(cx).prompt().same_question(&wanted)
+            {
+                view.update(cx, |view, cx| view.follow(wanted, window, cx));
+                return;
+            }
             let view = cx.new(|cx| PromptView::new(wanted, window, cx));
             self._subs.truncate(1);
             self._subs.push(

@@ -15,7 +15,7 @@ use voult_core::{FolderId, ItemId, VaultId, recovery};
 use voult_proto::app::{
     ExportKind, Input, ItemView, List, Notice, Reply, Request as R, Settings, Status, VaultState,
 };
-use voult_proto::{Bytes, Code, Event, Text, browser as b};
+use voult_proto::{Bytes, Code, Event, Role, Text, browser as b};
 use voult_store::{LocalKeys, NewVault, Store};
 
 use super::*;
@@ -596,6 +596,7 @@ fn settings_lock_and_devices() {
         idle_minutes: None,
         sync_nearby: false,
         clear_clipboard_seconds: 5,
+        agents: false,
     };
     t.effects();
     t.done(R::SetSettings { settings });
@@ -913,7 +914,9 @@ fn browser_approval() {
     };
     t.command(Command::Peer {
         conn: CHROME,
-        program: "/opt/google/chrome/chrome".into(),
+        role: Role::Browser,
+        program: Some("/opt/google/chrome/chrome".into()),
+        pid: Some(std::process::id() as i32),
     });
     ask(&t, CHROME, 0);
     let prompt = t.status().browser.unwrap();

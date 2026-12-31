@@ -15,6 +15,7 @@ use voult_proto::app::{ItemRow, Reply, Request};
 use super::model::{self, Index};
 use super::{ItemsScreen, Then, common};
 use crate::daemon::{self, Listing};
+use crate::programs;
 use crate::shell::Place;
 use crate::theme::{self, color};
 use crate::ui::{self, keys};
@@ -278,6 +279,7 @@ impl ItemsScreen {
                 d.child(
                     ui::icon_button(id("password"), "key", "Copy password (Ctrl+C)")
                         .name(format!("Copy password of {title}"))
+                        .person_only()
                         .on_click(cx.listener(move |_, _, _, cx| {
                             let request = Request::Reveal {
                                 item,
@@ -299,7 +301,7 @@ impl ItemsScreen {
                     .map(|url| {
                         ui::icon_button(id("open"), "external-link", "Open website")
                             .name(format!("Open website of {title}"))
-                            .on_click(move |_, _, cx| cx.open_url(&url))
+                            .on_click(move |_, _, cx| programs::open_url(cx, &url))
                     }),
             )
     }

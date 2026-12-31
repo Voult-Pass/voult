@@ -5,6 +5,11 @@ import type { Login, SsoProvider, VaultId, VaultName } from "../background/proto
 
 export const UNFILED = "unfiled";
 
+/** Said wherever Voult refuses a tab. `content/content.ts` has its own copy. */
+export const OFF_TAB = "Voult is off here: a program controls this tab, or developer tools are open.";
+/** Said in the popup when the daemon finds the whole browser controlled. */
+export const OFF_BROWSER = "A program controls this whole browser, so Voult stays closed here. Restart Chrome normally.";
+
 /**
  * Text from a vault or a page as it may be put on screen: without the bidi
  * controls, which reorder what follows (`...\u202Egpj.exe` reads as `...exe.jpg`).

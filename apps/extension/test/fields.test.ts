@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { classify, fits, type FieldFacts, type ScopeFacts } from "../src/content/fields.ts";
+import { asksForCode, buttonRank, classify, fits, type FieldFacts, type ScopeFacts } from "../src/content/fields.ts";
 
 /** "type:name" plus whatever else the real field says. */
 function f(spec: string, more: Partial<FieldFacts> = {}): FieldFacts {
@@ -188,4 +188,30 @@ test("lengths are counted in characters", () => {
   assert.ok(fits("\u{1F600}\u{1F600}", 2));
   assert.ok(!fits("abc", 2));
   assert.ok(!fits(1, 2));
+});
+
+test("words that leave the sign-in to the user", () => {
+  for (const text of [
+    "We sent a code to your phone.",
+    "We've texted you a 6 digit code",
+    "Enter the 6-digit code from your app",
+    "A verification code has been sent to s***@a.example",
+    "Approve the sign-in request",
+    "Check your phone",
+    "Verify it’s you",
+  ]) {
+    assert.ok(asksForCode(text), text);
+  }
+  for (const text of ["Your books", "Enter a promo code at checkout", "Two-factor authentication: off", "Postal code"]) {
+    assert.ok(!asksForCode(text), text);
+  }
+});
+
+test("which button of a sign-in form is pressed", () => {
+  for (const text of ["Sign in", "Log in", "Anmelden", "Sign in or create account"]) assert.equal(buttonRank(text), "login", text);
+  for (const text of ["Next", "Continue", "Weiter"]) assert.equal(buttonRank(text), "next", text);
+  for (const text of ["", "OK"]) assert.equal(buttonRank(text), "plain", text);
+  for (const text of ["Show password", "Forgot password?", "Create account", "Sign up", "Cancel", "Sign in with a passkey"]) {
+    assert.equal(buttonRank(text), "other", text);
+  }
 });

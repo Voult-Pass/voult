@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Copy, ExternalLink, Eye, EyeOff } from "lucide-react";
 import type { Login } from "../../background/protocol.ts";
-import { hostOf, providerLabel, shown } from "../../lib/display.ts";
+import { hostOf, OFF_TAB, providerLabel, shown } from "../../lib/display.ts";
 import { call, openTab } from "../api.ts";
 import { Tile } from "./Tile.tsx";
 
@@ -11,6 +11,7 @@ export function ItemDetails({
   match,
   origin,
   folder,
+  off,
   onCopy,
   onError,
 }: {
@@ -20,6 +21,8 @@ export function ItemDetails({
   match: Login | undefined;
   origin: string | null;
   folder: string;
+  /** A program controls the tab: showing and copying stay, filling does not. */
+  off: boolean;
   onCopy: (value: () => Promise<string>) => void;
   onError: (error: unknown) => void;
 }) {
@@ -89,7 +92,11 @@ export function ItemDetails({
       </div>
 
       <footer className="details__foot">
-        {!match ? (
+        {off ? (
+          <button type="button" className="button button--primary button--wide" disabled title={OFF_TAB}>
+            Fill
+          </button>
+        ) : !match ? (
           <p className="muted">Voult fills a login only on the site it is saved for.</p>
         ) : asking ? (
           <div className="ask">

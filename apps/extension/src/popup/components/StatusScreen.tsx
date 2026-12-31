@@ -1,4 +1,5 @@
 import { Lock } from "lucide-react";
+import { OFF_BROWSER } from "../../lib/display.ts";
 import type { PopupMessage, Status } from "../../lib/messages.ts";
 import { openTab } from "../api.ts";
 
@@ -77,6 +78,43 @@ export function StatusScreen({
           autoFocus
           onClick={() => (action.message === "download" ? openTab(DOWNLOAD) : run(action.message))}
         >
+          {action.label}
+        </button>
+      )}
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+    </main>
+  );
+}
+
+/** The daemon finds the whole browser controlled: only unlocking and locking are left. */
+export function ControlledScreen({
+  status,
+  busy,
+  error,
+  run,
+}: {
+  status: Status;
+  busy: boolean;
+  error: string | null;
+  run: (message: PopupMessage) => void;
+}) {
+  const action =
+    status === "locked"
+      ? { label: "Unlock", message: { popup: "unlock" } as const }
+      : status === "unlocked"
+        ? { label: "Lock", message: { popup: "lock" } as const }
+        : null;
+  return (
+    <main className="status">
+      <Lock size={24} aria-hidden="true" />
+      <h1>Voult is off in this browser</h1>
+      <p>{OFF_BROWSER}</p>
+      {action && (
+        <button type="button" className="button button--primary" disabled={busy} autoFocus onClick={() => run(action.message)}>
           {action.label}
         </button>
       )}

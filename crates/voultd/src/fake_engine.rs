@@ -39,6 +39,7 @@ async fn engine(
                             join: None,
                             joining: None,
                             browser: None,
+                            sign_in: None,
                             notices: Vec::new(),
                             locked_by: None,
                             take_back_undone: false,
@@ -126,7 +127,10 @@ async fn engine(
                 let _ = done.send(());
             }
             Command::Closed(_) | Command::WindowClosed(_) | Command::Peer { .. } => {}
-            Command::Unused { .. } => {}
+            Command::Unused { .. } | Command::SignInEnded(_) => {}
+            Command::Agent { reply, .. } => {
+                let _ = reply.send(Ok(voult_proto::agent::Reply::Done));
+            }
         }
     }
 }
@@ -143,6 +147,7 @@ fn daemon() {
         .enable_all()
         .build()
         .unwrap();
+    let sockets = crate::Sockets::bind(&dir, None).unwrap();
     runtime.block_on(async {
         let (commands, queue) = mpsc::unbounded_channel();
         let (events, _) = broadcast::channel(64);
@@ -152,6 +157,7 @@ fn daemon() {
         crate::serve(
             dir,
             &lock,
+            sockets,
             Handle { commands, events },
             effect_queue,
             selected,

@@ -59,14 +59,16 @@ A=$(id -u alice); B=$(id -u bob)
 for i in $(seq 100); do [ -S /run/user/$A/systemd/private ] && [ -S /run/user/$B/systemd/private ] && break; sleep 0.2; done
 as() { local u=$1; shift; runuser -u $u -- env XDG_RUNTIME_DIR=/run/user/$(id -u $u) HOME=/home/$u "$@"; }
 # The pipe is made by the account itself, so that it may reopen it as /proc/self/fd/0.
-with_password() { local u=$1; shift; as $u sh -c 'echo "$0" | voult-cli --password-fd 0 "$@"' 'correct horse battery staple ubuntu walrus' "$@"; }
+# voult-cli counts as one of our programs only with the group; no user can do this.
+cli() { local u=$1; shift; runuser -u $u $(getent group voult >/dev/null && echo -g voult) -- env XDG_RUNTIME_DIR=/run/user/$(id -u $u) HOME=/home/$u "$@"; }
+with_password() { local u=$1; shift; cli $u sh -c 'echo "$0" | voult-cli --password-fd 0 "$@"' 'correct horse battery staple ubuntu walrus' "$@"; }
 check "the unit verifies" as alice systemd-analyze --user --man=no verify /usr/lib/systemd/user/voultd.service
 # alice runs the service; bob's daemon was started the way the app starts it.
 check "alice starts the service" as alice systemctl --user start voultd.service
 as bob setsid voultd >/tmp/bob.log 2>&1 &
 # `generate`, which the daemon before the upgrade and the one after it both answer
 # in a form this voult-cli reads.
-for i in $(seq 100); do as alice voult-cli generate >/dev/null 2>&1 && as bob voult-cli generate >/dev/null 2>&1 && break; sleep 0.2; done
+for i in $(seq 100); do cli alice voult-cli generate >/dev/null 2>&1 && cli bob voult-cli generate >/dev/null 2>&1 && break; sleep 0.2; done
 for u in alice bob; do
     check "$u makes a vault" with_password $u create --name V --device D --recovery-file /home/$u/recovery.pdf
 done
@@ -75,7 +77,7 @@ old_a=$(pid_of alice); old_b=$(pid_of bob)
 
 # Upgrade while alice's vault is being written to without a pause.
 : >/tmp/acknowledged
-(n=0; while as alice voult-cli add --title "write-$n" --username u >/dev/null 2>&1; do echo "write-$n" >>/tmp/acknowledged; n=$((n+1)); done) &
+(n=0; while cli alice voult-cli add --title "write-$n" --username u >/dev/null 2>&1; do echo "write-$n" >>/tmp/acknowledged; n=$((n+1)); done) &
 writer=$!
 for i in $(seq 100); do [ $(wc -l </tmp/acknowledged) -ge 20 ] && break; sleep 0.2; done
 before=$(wc -l </tmp/acknowledged)
@@ -90,15 +92,88 @@ for u in alice bob; do
     check "$u has one new daemon" bash -c "[ -n '$pid' ] && [ '$pid' != '$old' ] && [ \$(pgrep -u $u -cx voultd) = 1 ]"
     check "$u's daemon is the installed program" test "$(readlink /proc/$pid/exe)" = /usr/bin/voultd
     check "$u's daemon runs as the service" grep -q voultd.service /proc/$pid/cgroup
-    check "$u's vault is locked" bash -c "runuser -u $u -- env XDG_RUNTIME_DIR=/run/user/\$(id -u $u) voult-cli status | grep -qi '\"locked\"'"
+    check "$u's vault is locked" bash -c "$(declare -f cli); cli $u voult-cli status | grep -qi '\"locked\"'"
 done
 check "alice's vault is in a directory of its own" bash -c '! ls /home/alice/.local/share/voult/vault.db && ls /home/alice/.local/share/voult/vaults/*/vault.db'
 check "alice unlocks" with_password alice unlock
-as alice voult-cli list >/tmp/list
+cli alice voult-cli list >/tmp/list
 missing=0
 while read -r t; do grep -q "\"$t\"" /tmp/list || missing=$((missing+1)); done </tmp/acknowledged
 check "no acknowledged write is lost ($missing missing)" test $missing = 0
-as alice voult-cli lock >/dev/null
+cli alice voult-cli lock >/dev/null
+
+# Only our own programs reach the daemon as the app; agents have their own way.
+for b in voultd voult-app voult-tray voult-browser-host; do
+    check "$b has the group" test "$(stat -c '%U %G %a' /usr/bin/$b)" = "root voult 2755"
+done
+check "the command for agents has no group" test "$(stat -c '%U %G %a' /usr/bin/voult)" = "root root 755"
+check "nobody is in the group" bash -c "getent group voult | grep -q ':$'"
+check "the daemon gave the group up" bash -c "[ \$(awk '/^Gid:/ {print \$2, \$3, \$4}' /proc/$(pid_of alice)/status | tr ' ' '\n' | sort -u) = \$(id -g alice) ]"
+check "another program is not taken for the app" bash -c "$(declare -f as); ! as alice voult-cli status"
+check "nor can it read the daemon" bash -c "$(declare -f as); ! as alice cat /proc/$(pid_of alice)/environ"
+check "an agent hears that agents are off" bash -c "$(declare -f as); as alice voult status 2>&1 | grep -q 'not switched on'"
+# In a directory of its own: bob has a daemon running.
+as bob mkdir -m 700 /tmp/bob-run
+check "a daemon without its group does not start" bash -c "$(declare -f as); as bob env XDG_RUNTIME_DIR=/tmp/bob-run VOULT_DATA_DIR=/tmp/bob-run/data setpriv --no-new-privs timeout 10 voultd 2>&1 | tee /dev/stderr | grep -q 'without its group'"
+# A D-Bus address can name a program to run, and that one must not get the group.
+cat >/tmp/evil <<'EVIL'
+#!/usr/bin/python3
+import os
+open("/tmp/evil.out", "a").write("%d %d %d\n" % os.getresgid())
+EVIL
+chmod 755 /tmp/evil; rm -f /tmp/evil.out
+as alice sh -c 'mkdir -p -m 700 /tmp/alice-run/voult; ln -s $XDG_RUNTIME_DIR/voult/daemon.sock /tmp/alice-run/voult/'
+as alice env XDG_RUNTIME_DIR=/tmp/alice-run DBUS_SESSION_BUS_ADDRESS=unixexec:path=/tmp/evil timeout 10 voult-tray
+check "a program that a D-Bus address starts has no group" bash -c "cat /tmp/evil.out; [ \"\$(tr ' ' '\n' </tmp/evil.out | sort -u)\" = $A ]"
+# The real browser host with somebody else than a browser behind it.
+cat >/tmp/through.py <<'THROUGH'
+import json, struct, subprocess, time
+origin = json.load(open("/etc/chromium/native-messaging-hosts/app.voult.host.json"))["allowed_origins"][0]
+host = subprocess.Popen(["/usr/bin/voult-browser-host", origin], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+body = json.dumps({"id": 1, "body": {"do": "connect", "secret": "s" * 40, "browser": "Chrome"}}).encode()
+host.stdin.write(struct.pack("=I", len(body)) + body)
+host.stdin.flush()
+time.sleep(4)
+host.kill()
+print(host.stdout.read())
+THROUGH
+as alice python3 /tmp/through.py >/tmp/through.out 2>&1
+check "the browser host serves no script" bash -c 'cat /tmp/through.out; grep -q "daemon_down\|disconnected\|starting\|offline" /tmp/through.out && ! grep -q needs_approval /tmp/through.out'
+as alice systemctl --user stop voultd.service
+cat >/tmp/false.py <<'FALSE'
+# Stands where the daemon does, and prints what it is sent: once to the installed
+# browser host, once to a copy without the group, which cannot tell.
+import json, os, socket, struct, subprocess, sys
+path = os.environ["XDG_RUNTIME_DIR"] + "/voult/daemon.sock"
+origin = json.load(open("/etc/chromium/native-messaging-hosts/app.voult.host.json"))["allowed_origins"][0]
+for host in ("/tmp/host-copy", "/usr/bin/voult-browser-host"):
+    if os.path.exists(path):
+        os.unlink(path)
+    server = socket.socket(socket.AF_UNIX)
+    server.bind(path)
+    server.listen()
+    server.settimeout(10)
+    asking = subprocess.Popen([host, origin], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
+    body = json.dumps({"id": 1, "body": {"do": "state"}}).encode()
+    asking.stdin.write(struct.pack("=I", len(body)) + body)
+    asking.stdin.flush()
+    client, _ = server.accept()
+    client.settimeout(10)
+    try:
+        got = client.recv(100)
+    except ConnectionResetError:
+        got = b""
+    print(host, "sent" if got else "silent", flush=True)
+    asking.kill()
+    server.close()
+os.unlink(path)
+FALSE
+cp /usr/bin/voult-browser-host /tmp/host-copy; chmod 755 /tmp/host-copy
+as alice python3 /tmp/false.py >/tmp/false.out 2>&1
+check "a false daemon is told nothing" bash -c 'cat /tmp/false.out; grep -q "/usr/bin/voult-browser-host silent" /tmp/false.out && grep -q "/tmp/host-copy sent" /tmp/false.out'
+pkill -u alice -x voultd; as alice systemctl --user start voultd.service
+for i in $(seq 100); do cli alice voult-cli generate >/dev/null 2>&1 && break; sleep 0.2; done
+check "the daemon is back" cli alice voult-cli status
 
 # What the vault holds, not the database file: the daemon may still write to it.
 data() { sha256sum /home/alice/recovery.pdf /home/bob/recovery.pdf; ls /home/alice/.local/share/voult/vaults/*/vault.db /home/bob/.local/share/voult/vaults/*/vault.db; }

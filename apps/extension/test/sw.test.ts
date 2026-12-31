@@ -48,6 +48,7 @@ const nothing = () => undefined;
     setBadgeText: async ({ tabId, text }: { tabId: number; text: string }) => void badges.set(tabId, text),
     setBadgeBackgroundColor: async () => undefined,
   },
+  debugger: { getTargets: async () => [] },
   commands: { onCommand: { addListener: nothing } },
   scripting: { executeScript: async () => [] },
 };
@@ -73,7 +74,7 @@ const answer = (id: number, is: string, value?: unknown) =>
 
 async function state(state: string, selected: string) {
   const request = await asked("state");
-  answer(request.id, "state", { state, selected, vaults: VAULTS, clear_clipboard_seconds: 30 });
+  answer(request.id, "state", { state, selected, vaults: VAULTS, clear_clipboard_seconds: 30, controlled: false });
   await tick();
 }
 
@@ -94,6 +95,7 @@ test("a switch of vault", async (t) => {
   answer(connect.id, "state");
   await state("unlocked", "a");
   answer((await asked("missing_icons")).id, "origins", []);
+  answer((await asked("sign_in_task")).id, "sign_in_task", null);
 
   await t.test("is not for pages to ask", async () => {
     assert.equal(await say({ popup: "switch", vault: "b" }, page), "ignored");
@@ -169,7 +171,7 @@ test("a switch of vault", async (t) => {
     let done = false;
     void say({ page: "card", signIn, login }, from).then((c) => ((card = c), (done = true)));
     const replies: Record<string, [string, unknown?]> = {
-      state: ["state", { state: "unlocked", selected: "a", vaults: VAULTS, clear_clipboard_seconds: 30 }],
+      state: ["state", { state: "unlocked", selected: "a", vaults: VAULTS, clear_clipboard_seconds: 30, controlled: false }],
       same_site: ["same_site", same],
       check_login: ["save_offer", offer === "update" ? { offer, item: "i", title: "A" } : { offer }],
       folders: ["folders", { folders: [], default: null }],

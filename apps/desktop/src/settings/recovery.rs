@@ -501,6 +501,7 @@ impl Render for RecoveryDialog {
                 .action(
                     ui::button("without", "I don't have it")
                         .busy(busy)
+                        .person_only()
                         .on_click(
                             cx.listener(|this, _, window, cx| this.prepare(None, window, cx)),
                         ),
@@ -529,6 +530,7 @@ impl Render for RecoveryDialog {
                 .action(
                     ui::button("save", "Save recovery file…")
                         .primary()
+                        .person_only()
                         .focus(&self.first)
                         .busy(busy)
                         .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
@@ -544,6 +546,7 @@ impl Render for RecoveryDialog {
                 .action(
                     ui::button("retry", "Try again")
                         .primary()
+                        .person_only()
                         .focus(&self.first)
                         .busy(busy)
                         .on_click(cx.listener(|this, _, window, cx| this.commit(window, cx))),
@@ -575,6 +578,7 @@ impl Render for RecoveryDialog {
                     (false, false) => "Take back control",
                 };
                 let take = ui::button("take", label)
+                    .person_only()
                     .disabled(
                         (listed.is_none() && !self.removed) || self.password.read(cx).is_empty(),
                     )

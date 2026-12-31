@@ -354,7 +354,7 @@ def nodes(d):
 # The pages of Settings: the word in the list, and the title.
 PAGES = {"Locking": "Locking", "Startup": "Startup", "Password": "Password and recovery",
          "Sync": "Sync and backup", "Devices": "Devices", "Browsers": "Browsers",
-         "Vault": "Vault"}
+         "Agents": "Agents", "Vault": "Vault"}
 
 
 def find(d, name, role=None):
@@ -862,6 +862,135 @@ def test_browser_prompt(d, run):
     assert daemon.seen("answer_browser") == [{"do": "answer_browser", "allow": True}]
 
 
+def checked(d, node):
+    return node.get_state_set().contains(atspi(d).StateType.CHECKED)
+
+
+def test_sign_in_prompt(d, run):
+    """One login is chosen already; several, and several browsers, are chosen by
+    the person, and a change to what is offered keeps the choice."""
+    daemon = run("unlocked", fake=True)
+    daemon.control("agent_sign_in", name="Claude", reason="to order the book you asked about")
+    app = daemon.app("--prompt", title="Voult request")
+    wait_node(d, "Sign in to bookstore.example?")
+    assert checked(d, wait_node(d, "Bookstore, sam@example.com", "radio button"))
+    assert find(d, "Chrome") is None, "one browser is no choice"
+    wait_node(d, "It says: “to order the book you asked about” and calls itself “Claude”.")
+    d.screenshot(OUT + "/sign-in-one.png")
+    d.key("Return")  # Allow is not the default
+    time.sleep(0.9)
+    assert app.poll() is None and not daemon.seen("answer_sign_in")
+    click(d, "Allow", "button", window="Voult request")
+    assert app.wait(10) == 0
+    assert daemon.seen("answer_sign_in") == [{
+        "do": "answer_sign_in", "id": "a1", "item": fake_voultd.hex_id("agent0"), "browser": "b1"}]
+
+    daemon = run("unlocked", fake=True)
+    daemon.control("agent_sign_in", logins=3, browsers=["Chrome", "Chromium"])
+    app = daemon.app("--prompt", title="Voult request")
+    wait_node(d, "Sign in to bookstore.example?")
+    d.screenshot(OUT + "/sign-in-three.png")
+    time.sleep(0.9)
+
+    def press_allow():
+        click(d, "Allow", "button", window="Voult request")
+        time.sleep(0.5)
+        assert app.poll() is None and not daemon.seen("answer_sign_in"), "something was left unchosen"
+
+    press_allow()
+    click(d, "Bookstore 2, sam.work@example.com", "radio button", window="Voult request")
+    press_allow()  # which browser?
+    # Another browser connects: the login stays chosen.
+    daemon.control("agent_sign_in", browsers=["Chrome", "Chromium", "Brave"])
+    wait_node(d, "Brave", "radio button")
+    assert checked(d, wait_node(d, "Bookstore 2, sam.work@example.com", "radio button"))
+    click(d, "Chromium", "radio button", window="Voult request")
+    time.sleep(0.9)
+    d.screenshot(OUT + "/sign-in-two-browsers.png")
+    click(d, "Allow", "button", window="Voult request")
+    assert app.wait(10) == 0
+    assert daemon.seen("answer_sign_in") == [{
+        "do": "answer_sign_in", "id": "a1", "item": fake_voultd.hex_id("agent1"), "browser": "b2"}]
+
+
+def test_sign_in_nothing_saved(d, run):
+    """While the logins are being looked for there is only No; with none saved
+    there is only Close. Both answer no."""
+    daemon = run("unlocked", fake=True)
+    daemon.control("agent_sign_in", logins=None)
+    app = daemon.app("--prompt", title="Voult request")
+    wait_node(d, "Looking for your logins…")
+    assert find(d, "Allow", "button") is None
+    click(d, "Don't allow", "button", window="Voult request")
+    assert app.wait(10) == 0
+    no = {"do": "answer_sign_in", "id": "a1", "item": None, "browser": None}
+    assert daemon.seen("answer_sign_in") == [no]
+
+    daemon = run("unlocked", fake=True)
+    daemon.control("agent_sign_in", logins=0)
+    app = daemon.app("--prompt", title="Voult request")
+    wait_node(d, "No login with a password is saved for this site.")
+    assert find(d, "Allow", "button") is None and find(d, "Don't allow", "button") is None
+    d.screenshot(OUT + "/sign-in-none.png")
+    # The title bar has a "Close" too: Tab from the top goes to the answer first.
+    d.key("Tab")
+    now = focused(d)
+    assert now and now[1] == "Close", now
+    d.key("Return")
+    assert app.wait(10) == 0
+    assert daemon.seen("answer_sign_in") == [no]
+
+
+def test_sign_in_locked(d, run):
+    """The unlock form says what for, then the question follows."""
+    daemon = run("locked", fake=True)
+    daemon.control("agent_sign_in")
+    app = daemon.app("--prompt", title="Voult request")
+    wait_node(d, "An agent asks to sign in to bookstore.example.")
+    d.screenshot(OUT + "/sign-in-locked.png")
+    d.type(PASSWORD)
+    d.key("Return")
+    wait_node(d, "Sign in to bookstore.example?")
+    assert checked(d, wait_node(d, "Bookstore, sam@example.com", "radio button"))
+    daemon.control("agent_sign_in_gone")
+    assert app.wait(10) == 1
+
+
+def test_sign_in_dialog(d, run):
+    """Over the main window, with a long host named whole, also with text twice
+    as large."""
+    host = "accounts.signin.secure-verification.bookstore-of-the-very-long-name.example:8443"
+    daemon = run("unlocked", fake=True)
+    daemon.app()
+    wait_node(d, "Lock", "button")
+    daemon.control("agent_sign_in", site="https://" + host, logins=3, browsers=["Chrome", "Chromium"],
+                   name="An agent with a rather long name for itself",
+                   reason="I need to look at the order history to find the invoice you asked for, "
+                          "and then download it into your folder for this year's receipts.")
+    wait_node(d, "Sign in to %s?" % host)
+    d.screenshot(OUT + "/sign-in-dialog.png")
+    click(d, "Don't allow", "button")
+    gone(d, "Sign in to %s?" % host)
+    assert daemon.seen("answer_sign_in")[0]["item"] is None
+
+    subprocess.run(["gsettings", "set", "org.gnome.desktop.interface", "text-scaling-factor", "2.0"],
+                   env=d.env, check=True)
+    try:
+        daemon = run("unlocked", fake=True)
+        daemon.control("agent_sign_in", site="https://" + host, logins=3,
+                       browsers=["Chrome", "Chromium"], reason="to find an invoice")
+        app = daemon.app("--prompt", title="Voult request")
+        wait_node(d, "Sign in to %s?" % host)
+        time.sleep(0.5)
+        d.screenshot(OUT + "/sign-in-large.png")
+        # The buttons stay on screen and work; the rest scrolls.
+        click(d, "Don't allow", "button", window="Voult request")
+        assert app.wait(10) == 0
+    finally:
+        subprocess.run(["gsettings", "reset", "org.gnome.desktop.interface", "text-scaling-factor"],
+                       env=d.env, check=True)
+
+
 def test_prompt_dialog(d, run):
     """The main window shows a join request as a dialog."""
     daemon = run("unlocked", fake=True)
@@ -873,6 +1002,88 @@ def test_prompt_dialog(d, run):
     time.sleep(0.9)  # Allow arms half a second after the window has focus
     click(d, "Allow", "button")
     gone(d, "Add MacBook to Sam's vault?")
+    assert daemon.seen("answer_join") == [{"do": "answer_join", "allow": True}]
+
+
+def a11y_press(node):
+    """What a program does through the accessibility interface: no pointer and
+    no key."""
+    action = node.get_action_iface()
+    assert action and action.get_n_actions(), "nothing to press: %r" % node.get_name()
+    action.do_action(0)
+
+
+def under(d, node):
+    """Other controls whose middle lies on `node`. The press the toolkit makes up
+    for one of them lands on whatever is on top there."""
+    def rect(n):
+        return n.get_component_iface().get_extents(atspi(d).CoordType.WINDOW)
+
+    target, found = rect(node), []
+    for role, name, other in nodes(d):
+        try:
+            action = other.get_action_iface()
+            if not action or not action.get_n_actions() or name == node.get_name():
+                continue
+            r = rect(other)
+        except Exception:  # a node that went away
+            continue
+        x, y = r.x + r.width // 2, r.y + r.height // 2
+        if target.x + 2 <= x < target.x + target.width - 2 and target.y + 2 <= y < target.y + target.height - 2:
+            found.append((role, name, other))
+    return found
+
+
+def test_allow_needs_a_person(d, run):
+    """Another program cannot press Allow: not through the accessibility
+    interface, and not by pressing something that lies under the button. A
+    pointer and the keyboard can."""
+    daemon = run("unlocked", "--join-prompt", fake=True)
+    app = daemon.app("--prompt", title="Voult request")
+    wait_node(d, "4 8 2, 9 1 3")
+    time.sleep(0.9)  # armed
+    d.move(5, 5)  # the pointer is nowhere near
+    a11y_press(wait_node(d, "Allow", "button"))
+    time.sleep(1.0)
+    assert not daemon.seen("answer_join"), "the accessibility interface pressed Allow"
+    # It is where a screen reader user presses Enter.
+    now = focused(d)
+    assert now and now[1] == "Allow", now
+    d.key("Return")
+    assert app.wait(10) == 0
+    assert daemon.seen("answer_join") == [{"do": "answer_join", "allow": True}]
+
+    # The main window: rows of the list lie under the dialog.
+    daemon = run("unlocked", fake=True)
+    daemon.app()
+    wait_node(d, "Lock", "button")
+    daemon.control("join")
+    wait_node(d, "Add MacBook to Sam's vault?")
+    time.sleep(0.9)
+    d.move(5, 5)
+    behind = under(d, wait_node(d, "Allow", "button"))
+    print("    under Allow:", [name for _, name, _ in behind], flush=True)
+    for _, _, node in behind:
+        a11y_press(node)
+        time.sleep(0.5)
+    assert not daemon.seen("answer_join"), "a press on what lies under Allow pressed it"
+    click(d, "Allow", "button")
+    d.wait(lambda: daemon.seen("answer_join"), 5)
+    assert daemon.seen("answer_join") == [{"do": "answer_join", "allow": True}]
+
+    # Nothing in today's windows lies under Allow. A layout may put something
+    # there, so a debug build can be told to take the made-up press as it comes,
+    # in the middle of Allow: the pointer still has to be there.
+    daemon = run("unlocked", "--join-prompt", fake=True)
+    app = daemon.app("--prompt", title="Voult request", VOULT_TEST_MADE_UP_PRESS="1")
+    wait_node(d, "4 8 2, 9 1 3")
+    time.sleep(0.9)
+    d.move(5, 5)
+    a11y_press(wait_node(d, "Allow", "button"))
+    time.sleep(1.0)
+    assert not daemon.seen("answer_join"), "a press the pointer never made counted"
+    click(d, "Allow", "button", window="Voult request")
+    assert app.wait(10) == 0
     assert daemon.seen("answer_join") == [{"do": "answer_join", "allow": True}]
 
 

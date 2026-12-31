@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds voult_<version>_<arch>.deb from release binaries that are already built:
-#   cargo build --release -p voultd -p voult-app -p voult-tray -p voult-browser-host
+#   cargo build --release -p voultd -p voult-app -p voult-tray -p voult-browser-host -p voult-agent
 #   packaging/linux/build-deb.sh [--bin-dir DIR] [--out DIR] [--release]
 # Needs dpkg-dev (dpkg-deb, dpkg-shlibdeps), python3, cargo with the crates of
 # Cargo.lock fetched (for their licences) and, if present, uses strip.
@@ -33,13 +33,13 @@ if [ -n "$release" ]; then
     [ -n "$reach" ] || { echo "a release needs VOULT_MAINTAINER='Name <address>'" >&2; exit 1; }
 fi
 
-binaries=(voultd voult-app voult-tray voult-browser-host)
+binaries=(voultd voult-app voult-tray voult-browser-host voult)
 for name in "${binaries[@]}"; do
     [ -x "$bin_dir/$name" ] || { echo "missing $bin_dir/$name: build it first" >&2; exit 1; }
 done
 
 # The shipped crates carry the version; they must agree.
-versions=$(for dir in crates/voultd apps/desktop apps/tray crates/voult-browser-host; do
+versions=$(for dir in crates/voultd apps/desktop apps/tray crates/voult-browser-host crates/voult-agent; do
     sed -n 's/^version = "\(.*\)"$/\1/p' "$root/$dir/Cargo.toml" | head -n 1
 done | sort -u)
 [ "$(wc -l <<<"$versions")" = 1 ] && [ -n "$versions" ] ||
@@ -95,6 +95,8 @@ depends=$(cd "$work/shlibs" && dpkg-shlibdeps -O "${binaries[@]/#/$pkg/usr/bin/}
 [ -n "$depends" ] || { echo "dpkg-shlibdeps found no dependencies" >&2; exit 1; }
 # GPUI loads these at run time, so dpkg-shlibdeps cannot see them.
 depends="$depends, libvulkan1, libwayland-client0"
+# postinst makes the group of our own programs with it.
+depends="$depends, adduser"
 
 mkdir "$pkg/DEBIAN"
 for script in postinst prerm postrm; do
@@ -118,7 +120,8 @@ Priority: optional
 Description: password manager that keeps the vault on your own computers
  Voult stores logins and notes encrypted on this computer, fills them into
  Chrome and Chromium through an extension, and can sync between your computers
- over the local network or through your own Drive or Dropbox.
+ over the local network or through your own Drive or Dropbox. A coding agent
+ can ask it to sign in to a site, without ever seeing the password.
 CONTROL
 (cd "$pkg" && find . -type f ! -path './DEBIAN/*' -printf '%P\0' | LC_ALL=C sort -z |
     xargs -0 md5sum) >"$pkg/DEBIAN/md5sums"

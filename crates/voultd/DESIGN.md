@@ -9,7 +9,8 @@ Fixes what plan sections 5, 9 and 10.1 leave open. Messages: `crates/voult-proto
 | `$XDG_DATA_HOME/voult/` (default `~/.local/share/voult/`, directories 0700, files 0600) | The data root |
 | `vaults/<vault id in hex>/vault.db` | One vault: everything about it |
 | `computer.db` | What belongs to the computer: the vault list (id, readable name, time added), the settings, the selected vault and the approved browsers |
-| `$XDG_RUNTIME_DIR/voult/daemon.sock` | Socket; `daemon.lock` next to it is `flock`ed so only one daemon runs |
+| `$XDG_RUNTIME_DIR/voult/daemon.sock` | Socket of Voult's own programs; `daemon.lock` next to it is `flock`ed so only one daemon runs |
+| `$XDG_RUNTIME_DIR/voult/agent.sock` | Socket for agents (section 12) |
 
 `VOULT_DATA_DIR` overrides the data directory (tests, development). Logs go to stderr only.
 
@@ -23,7 +24,7 @@ SQLite: WAL, `synchronous=FULL`, `foreign_keys=ON`, `secure_delete=ON`. A reply 
 
 `frames` also has the `noted` and `shown` marks of core DESIGN 4.8. The engine writes frames only through `engine/ledger.rs`, which holds the store and hands it out read-only: every write notes what counted and checks `state/standing` for an undone "Take back control".
 
-Those are the tables of `vault.db`. Its `local` keys: `vault_id`, `device_pubs`, `device_keys` (sealed), `password_slot`, `recovery_slot`, `secret/<name>` (sealed: cloud tokens), `state/<name>` (non-secret sync state).
+Those are the tables of `vault.db`. Its `local` keys: `vault_id`, `device_pubs`, `device_keys` (sealed), `password_slot`, `recovery_slot`, `secret/<name>` (sealed: cloud tokens, notices, the list of agents' sign-ins), `state/<name>` (non-secret sync state).
 
 The vault directories are the truth about which vaults there are; `computer.db` only labels them. It is made with the first vault and deleted with the last, so a computer without a vault has nothing on disk. If it is lost or cannot be written, no vault is lost: each is called "Vault" until it is next unlocked, and browsers have to be approved again. The one `vault.db` of an older Voult is moved to its place at start (`voult_store::adopt`), before anything is opened.
 
@@ -132,3 +133,31 @@ Both are import sources, for this vault or any other. `PreviewImport` of a `.vou
 - `CancelJoin` closes the carrier, so the other computer drops its question at once.
 - Restore from the mailbox: `Vault::recover`, or `take_back_control` keeping only this computer when the file is retired but may still reset.
 - Debug builds only: `ConnectMailbox { folder }` followed by `MailboxCode { path }`; `VOULT_LAN=off`; `VOULT_CLOUD_URL` points both providers at `scripts/test-sync/fake_cloud.py`.
+
+## 12. Agents and who may connect
+
+An agent (Claude Code, Codex) can ask for a sign-in, ask how far it is, and lock. The rule: **Voult never puts a password into a page that a program controls.** It signs in in a browser window of its own, and the agent's tab is signed in by the shared cookies. Why, and what was rejected: `plans/agent-access.md`.
+
+**The two sockets** (`server.rs`, `Door`). A role is accepted only at its own socket.
+
+- `daemon.sock` (app, tray, browser host) checks the uid and, in an installed Voult, the group. The package installs `voultd`, `voult-app`, `voult-tray` and `voult-browser-host` set-group-id with the group `voult`, which has no members, so the kernel vouches for them in `SO_PEERCRED`. Required if the `voult-app` beside the daemon belongs to root and has the bit; a build in `target/` checks the uid only, and logs that. A daemon in `/usr` whose app has lost the bit (the moment between unpacking and `postinst`) does not start. The clients hold the group only while they connect (`voult_proto::client::{put_group_away, dial}`), and check the daemon the same way before they send anything. Otherwise whatever a library starts would have it too: a D-Bus address may be `unixexec:path=...`, and other programs can supply one. The browser role also needs a known browser that root installed as the parent of the host (`is_browser`), which keeps out a plain script, not one that makes the real browser do it. Installed programs ignore `VOULT_APP`, `VOULT_TRAY` and `VOULT_DAEMON`.
+- `agent.sock` (the program `voult`) takes every program of the user: `voult-proto/src/agent.rs`, with its own decoder, frames up to 8 KiB, at most 8 connections, each closed after 70 idle seconds. Agents get no events and never count as user activity. Off by default (`Settings.agents`); then every request is `Forbidden`.
+- The daemon binds both sockets, which records its group for the clients, and then gives the group up: the kernel lets no process look into another one with a group it does not have, and the daemon has to look at the browser behind a request.
+- The desktop portal cannot look into the app for the same reason and would refuse it the file chooser and the text size. The app therefore reaches the session bus through a second process of its own without the group (`apps/desktop/src/bus.rs`).
+
+**One sign-in** (`hub/agents.rs`; one at a time per computer):
+
+1. `SignIn { url, reason, name }`: `https`, no user name in it, and not a site on this computer (loopback, `.localhost`, `.test`): the agent could be what answers there. Without an approved, uncontrolled browser it ends at once (`NoBrowser`, `Controlled`). Else the prompt window asks, for two minutes at most. It shows the site, the program (read from the peer, passing over shells) and, as claims, the reason and the name.
+2. Logins are looked up once the vault is open: those with a password saved for exactly this origin. The user picks one; `AnswerSignIn` accepts only a login that was offered.
+3. The chosen browser's newest connection gets `SignInWaiting` and fetches the task, once. `SignInStep` gives it the user name, and once the password, only for this task, this connection and an origin that matches the login exactly.
+4. `SignInReport` says how it goes. Two minutes without news end it; after `PersonNeeded`, five and a half.
+
+A lock, a vault switch, the browser's connection closing and switching agents off end it. The agent's connection closing does not: a call ends after 50 seconds, and the user may still be reading.
+
+**What the agent learns.** Declined, nothing saved, window closed, too late and refused by the site are one answer, `NotSignedIn`, byte for byte. Nor is it told of a yes: it hears `Asking` until the sign-in ends or needs the person. The state is told for 10 minutes, without the site. After a question that ended without a yes, whatever ended it, that site is refused for 60 seconds without a window, and after three in 10 minutes every site is; the answer is the same. (How long an answer takes can still differ.) An agent can lock an open vault three times in 10 minutes. While it is asked about, no browser can ask for approval, as a click could hit the wrong question; while a browser or a computer is asked about, an agent can neither ask nor lock.
+
+**The list** of the last 100 sign-ins names sites, so it is sealed (`secret/agent-log`) and stays on this computer. Nothing is noted for one that ends while the vault is locked.
+
+**A browser that is controlled as a whole** (`controlled.rs`): with a `remote-debugging-` option, or listening on a TCP port, a program can work inside our own extension. It gets its state, unlock, switch and lock, nothing else. Looked up at every request; what cannot be read counts as controlled. Debug builds take `VOULT_ALLOW_CONTROLLED_BROWSER=1`, for tests that steer Chrome. Single controlled tabs are the extension's to notice (its README).
+
+What this does not stop is in the README, "Coding agents".

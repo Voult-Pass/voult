@@ -18,6 +18,8 @@ use crate::engine::tests::{
 };
 use crate::engine::{Command, ConnId, Effect, LockReason, Peer, Window};
 
+mod agents;
+
 type Answer = oneshot::Receiver<Result<Reply, Error>>;
 
 /// Keeps an engine busy, as a key derivation would, until dropped or opened.
@@ -809,6 +811,7 @@ fn settings_belong_to_the_computer() {
         idle_minutes: Some(3),
         sync_nearby: false,
         clear_clipboard_seconds: 7,
+        agents: true,
     };
     t.done(R::SetSettings { settings });
     t.select(a);

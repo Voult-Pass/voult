@@ -4,6 +4,7 @@
 use std::fs::{self, DirBuilder, File, OpenOptions, Permissions};
 use std::io;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::net::UnixListener as StdListener;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -19,7 +20,7 @@ use tokio::sync::{Semaphore, broadcast, mpsc, oneshot, watch};
 use tokio::task::JoinSet;
 use voult_proto::{
     Code, Envelope, Error, Event, Hello, HelloReply, MAX_APP, MAX_BROWSER, PROTOCOL, Role,
-    ServerMessage, app, browser,
+    ServerMessage, agent, app, browser,
 };
 use zeroize::Zeroizing;
 
@@ -28,6 +29,9 @@ use crate::engine::{Command, ConnId, Handle};
 const LOG: VoultLogger = Logger::create(VoultContext::Socket);
 
 const MAX_CLIENTS: usize = 64;
+/// Apart from the others, so that agents cannot keep the app out.
+const MAX_AGENTS: usize = 8;
+const AGENT_IDLE: Duration = Duration::from_secs(70);
 /// A connection that has this many unanswered requests is not read further.
 /// Requests that wait for the user are counted apart and refused beyond it, so
 /// they can neither hold back a `Lock` nor hide that the client has gone.
@@ -39,8 +43,66 @@ const WRITE_WAIT: Duration = Duration::from_secs(30);
 /// The browser helper's file name.
 pub(crate) const HELPER: &str = "voult-browser-host";
 
-fn socket(dir: &Path) -> PathBuf {
-    dir.join("daemon.sock")
+/// The two ways in. What a connection may ask is decided by which it came
+/// through, before by what it says it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Door {
+    /// `daemon.sock`, for Voult's own programs. `group`: the one that only the
+    /// installed ones have, as the kernel vouches for on every connection.
+    Main { group: Option<u32> },
+    /// `agent.sock`, for every program of the user.
+    Agents,
+}
+
+impl Door {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Main { .. } => "daemon.sock",
+            Self::Agents => "agent.sock",
+        }
+    }
+
+    fn admits(self, role: Role) -> bool {
+        (self == Self::Agents) == (role == Role::Agent)
+    }
+
+    /// The largest message of a role, either way.
+    fn max(role: Role) -> usize {
+        match role {
+            Role::App => MAX_APP,
+            Role::Browser => MAX_BROWSER,
+            Role::Agent => agent::MAX_AGENT,
+        }
+    }
+}
+
+/// The group of Voult's installed programs: that of the app beside this
+/// program, if root put it there set-group-id. A build run from `target/` has
+/// none, and only the user is checked there.
+pub fn own_group() -> io::Result<Option<u32>> {
+    let app = std::env::current_exe()?.with_file_name("voult-app");
+    match fs::metadata(&app) {
+        Ok(found) => {
+            let group = group_of(found.uid(), found.mode(), found.gid());
+            // For a moment in every upgrade, until the package's script has run.
+            // Without the group this daemon would take any program for the app.
+            if group.is_none() && found.uid() == 0 && app.starts_with("/usr") {
+                return Err(io::Error::other("its installation is not finished"));
+            }
+            Ok(group)
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+fn group_of(owner: u32, mode: u32, group: u32) -> Option<u32> {
+    const SET_GROUP_ID: u32 = 0o2000;
+    (owner == 0 && mode & SET_GROUP_ID != 0).then_some(group)
+}
+
+fn socket(dir: &Path, door: Door) -> PathBuf {
+    dir.join(door.name())
 }
 
 /// `$XDG_RUNTIME_DIR/voult`, created private.
@@ -89,19 +151,25 @@ pub fn abandoned(dir: &Path, lock: &File) -> bool {
 
 /// Binds the socket. Only call while holding [`lock`]: any socket already there
 /// is then left over from a daemon that died.
-pub fn bind(dir: &Path) -> io::Result<UnixListener> {
-    let path = socket(dir);
+///
+/// The group this process has now is what clients see of it, for as long as the
+/// socket is there.
+pub fn bind(dir: &Path, door: Door) -> io::Result<StdListener> {
+    let path = socket(dir, door);
     match fs::remove_file(&path) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
         _ => {}
     }
-    let listener = UnixListener::bind(&path)?;
+    let listener = StdListener::bind(&path)?;
+    listener.set_nonblocking(true)?;
     fs::set_permissions(&path, Permissions::from_mode(0o600))?;
     Ok(listener)
 }
 
-pub fn remove_socket(dir: &Path) {
-    let _ = fs::remove_file(socket(dir));
+pub fn remove_sockets(dir: &Path) {
+    for door in [Door::Main { group: None }, Door::Agents] {
+        let _ = fs::remove_file(socket(dir, door));
+    }
 }
 
 pub struct Server {
@@ -112,6 +180,7 @@ pub struct Server {
     /// Subscribed app connections that can show a prompt.
     apps: Arc<AtomicUsize>,
     slots: Arc<Semaphore>,
+    agent_slots: Arc<Semaphore>,
 }
 
 impl Server {
@@ -122,6 +191,7 @@ impl Server {
             next: AtomicU64::new(1),
             apps: Arc::default(),
             slots: Arc::new(Semaphore::new(MAX_CLIENTS)),
+            agent_slots: Arc::new(Semaphore::new(MAX_AGENTS)),
         }
     }
 
@@ -129,7 +199,11 @@ impl Server {
         self.apps.load(Ordering::Relaxed) > 0
     }
 
-    pub async fn serve(self: Arc<Self>, listener: UnixListener) {
+    pub async fn serve(self: Arc<Self>, listener: UnixListener, door: Door) {
+        let slots = match door {
+            Door::Main { .. } => &self.slots,
+            Door::Agents => &self.agent_slots,
+        };
         loop {
             let stream = match listener.accept().await {
                 Ok((stream, _)) => stream,
@@ -146,19 +220,28 @@ impl Server {
                     continue;
                 }
             };
-            let Ok(slot) = self.slots.clone().try_acquire_owned() else {
+            if let Door::Main { group: Some(group) } = door
+                && peer.gid() != group
+            {
+                LOG.warn(
+                    "refused a program that is not one of Voult's",
+                    Metadata::new(),
+                );
+                continue;
+            }
+            let Ok(slot) = slots.clone().try_acquire_owned() else {
                 LOG.warn("too many clients; refused a connection", Metadata::new());
                 continue;
             };
             let server = self.clone();
             tokio::spawn(async move {
-                server.connection(stream, peer.pid()).await;
+                server.connection(stream, peer.pid(), door).await;
                 drop(slot);
             });
         }
     }
 
-    async fn connection(&self, stream: UnixStream, pid: Option<i32>) {
+    async fn connection(&self, stream: UnixStream, pid: Option<i32>, door: Door) {
         let (mut read, mut write) = stream.into_split();
         let hello = tokio::time::timeout(HELLO_WAIT, read_frame(&mut read, MAX_HELLO)).await;
         let Ok(Ok(Some(body))) = hello else {
@@ -169,6 +252,10 @@ impl Server {
             LOG.warn("a client sent a malformed hello", Metadata::new());
             return;
         };
+        if !door.admits(hello.role) {
+            LOG.warn("a client came to the wrong socket", Metadata::new());
+            return;
+        }
         let ours = HelloReply {
             protocol: PROTOCOL,
             version: env!("CARGO_PKG_VERSION").to_owned(),
@@ -187,16 +274,36 @@ impl Server {
             return;
         }
 
+        // Before the first request, so a question raised by it can name the program.
+        let behind = match hello.role {
+            Role::App => None,
+            Role::Browser => Some(pid.and_then(browser_behind)),
+            Role::Agent => Some(pid.and_then(agent_behind)),
+        };
+        // Anybody can start our browser host and speak through it.
+        if hello.role == Role::Browser
+            && matches!(door, Door::Main { group: Some(_) })
+            && !behind.flatten().is_some_and(is_browser)
+        {
+            LOG.warn(
+                "refused a browser host that no known browser started",
+                Metadata::new(),
+            );
+            return;
+        }
+
         let conn = ConnId(self.next.fetch_add(1, Ordering::Relaxed));
         LOG.debug(
             "client connected",
             metadata! { "conn" => conn.0, "browser" => hello.role == Role::Browser },
         );
-        // Before the first request, so a question raised by it can name the program.
-        if hello.role == Role::Browser
-            && let Some(program) = pid.and_then(asking_program)
-        {
-            let _ = self.handle.commands.send(Command::Peer { conn, program });
+        if let Some(behind) = behind {
+            let _ = self.handle.commands.send(Command::Peer {
+                conn,
+                role: hello.role,
+                program: behind.and_then(executable).map(shown_path),
+                pid: behind,
+            });
         }
         let (out, queue) = mpsc::channel(MAX_IN_FLIGHT);
         let writer = tokio::spawn(write_loop(write, queue, hello.role));
@@ -216,11 +323,7 @@ impl Server {
         read: &mut OwnedReadHalf,
         out: mpsc::Sender<Out>,
     ) {
-        let max = if role == Role::App {
-            MAX_APP
-        } else {
-            MAX_BROWSER
-        };
+        let max = Door::max(role);
         let slots = Arc::new(Semaphore::new(MAX_IN_FLIGHT));
         let unlocks = Arc::new(Semaphore::new(MAX_IN_FLIGHT));
         // Dropped on return, which cancels replies nobody will read.
@@ -234,6 +337,8 @@ impl Server {
             let frame = tokio::select! {
                 frame = read_frame(read, max) => frame,
                 () = out.closed() => return,
+                // There are few places for agents, and no answer takes as long.
+                () = tokio::time::sleep(AGENT_IDLE), if role == Role::Agent => return,
             };
             let body = match frame {
                 Ok(Some(body)) => body,
@@ -357,6 +462,31 @@ impl Server {
                         drop(slot);
                     });
                 }
+                // Never activity: an agent must not keep the vault open.
+                Role::Agent => {
+                    let Some(Envelope { id, body }) =
+                        decode::<agent::Request>(&body, role, &out).await
+                    else {
+                        continue;
+                    };
+                    let Ok(slot) = slots.clone().acquire_owned().await else {
+                        return;
+                    };
+                    let (reply, answer) = oneshot::channel();
+                    let command = Command::Agent {
+                        conn,
+                        request: body,
+                        reply,
+                    };
+                    if self.handle.commands.send(command).is_err() {
+                        return;
+                    }
+                    let out = out.clone();
+                    waiting.spawn(async move {
+                        respond(id, answer, &out, agent::MAX_AGENT).await;
+                        drop(slot);
+                    });
+                }
             }
         }
     }
@@ -400,11 +530,10 @@ fn can_prompt(pid: Option<i32>) -> bool {
 /// name it goes by tells that it is one. Any program can take that name, but
 /// gains nothing: it could as well run the real helper under a parent of its
 /// choice. Either way the path shown is that of a real program.
-fn asking_program(pid: i32) -> Option<String> {
-    let exe = |pid: i32| fs::read_link(format!("/proc/{pid}/exe")).ok();
-    let is_helper = match exe(pid) {
+fn browser_behind(pid: i32) -> Option<i32> {
+    let is_helper = match executable(pid) {
         Some(own) if own != std::env::current_exe().ok()?.with_file_name(HELPER) => {
-            return Some(own.to_string_lossy().into_owned());
+            return Some(pid);
         }
         Some(_) => true,
         None => {
@@ -413,13 +542,60 @@ fn asking_program(pid: i32) -> Option<String> {
             name.trim_end().as_bytes() == &HELPER.as_bytes()[..15]
         }
     };
-    if !is_helper {
-        return None;
-    }
+    is_helper.then(|| parent(pid)).flatten()
+}
+
+/// Whether this is a browser that root installed. It keeps out a script that
+/// starts our browser host itself, not one that makes the real browser do it.
+fn is_browser(pid: i32) -> bool {
+    const BROWSERS: [&str; 6] = [
+        "chrome",
+        "chromium",
+        "chromium-browser",
+        "brave",
+        "msedge",
+        "vivaldi-bin",
+    ];
+    // The metadata is that of the running file, also after an update.
+    let by_root = fs::metadata(format!("/proc/{pid}/exe")).is_ok_and(|exe| exe.uid() == 0);
+    let name = executable(pid).and_then(|exe| Some(exe.file_name()?.to_str()?.to_owned()));
+    let name = name.as_deref().unwrap_or_default();
+    by_root && BROWSERS.contains(&name.strip_suffix(" (deleted)").unwrap_or(name))
+}
+
+fn executable(pid: i32) -> Option<PathBuf> {
+    fs::read_link(format!("/proc/{pid}/exe")).ok()
+}
+
+fn shown_path(path: PathBuf) -> String {
+    path.to_string_lossy().into_owned()
+}
+
+fn parent(pid: i32) -> Option<i32> {
     let status = fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
     let parent = status.lines().find_map(|l| l.strip_prefix("PPid:"))?;
-    let parent = exe(parent.trim().parse().ok()?)?;
-    Some(parent.to_string_lossy().into_owned())
+    parent.trim().parse().ok()
+}
+
+/// The agent behind the `voult` command: the first of the programs that started
+/// it that says something, so no shell. Only shown, never relied on.
+fn agent_behind(pid: i32) -> Option<i32> {
+    /// Far more than any agent puts between itself and a command.
+    const STEPS: usize = 12;
+    const SAY_NOTHING: [&str; 12] = [
+        "voult", "sh", "bash", "dash", "zsh", "fish", "busybox", "env", "timeout", "sudo", "nice",
+        "xargs",
+    ];
+    let mut at = pid;
+    for _ in 0..STEPS {
+        let program = executable(at)?;
+        let name = program.file_name()?.to_string_lossy().into_owned();
+        if !SAY_NOTHING.contains(&name.as_str()) {
+            return Some(at);
+        }
+        at = parent(at).filter(|&parent| parent > 1)?;
+    }
+    None
 }
 
 /// Requests that only happen because the user did something. Status polls and
@@ -438,6 +614,7 @@ fn is_user_activity(request: &app::Request) -> bool {
             | R::Devices
             | R::Settings
             | R::Browsers
+            | R::AgentLog
             | R::Strength { .. }
     )
 }
@@ -484,10 +661,9 @@ async fn decode<T: DeserializeOwned>(
     let Ok(Envelope { id, .. }) = serde_json::from_slice::<Envelope<IgnoredAny>>(body) else {
         return None;
     };
-    let code = if role == Role::Browser {
-        Code::Forbidden
-    } else {
-        Code::Invalid
+    let code = match role {
+        Role::App => Code::Invalid,
+        Role::Browser | Role::Agent => Code::Forbidden,
     };
     refuse(out, id, code, "Voult did not understand that request.").await;
     None
@@ -597,10 +773,11 @@ async fn write_loop(mut to: OwnedWriteHalf, mut queue: mpsc::Receiver<Out>, role
                         | Event::VaultChanged
                         | Event::VaultSelected
                         | Event::BrowserApproved
+                        | Event::SignInWaiting
                 ) => continue,
                 Ok(event) => {
-                    let max = if role == Role::App { MAX_APP } else { MAX_BROWSER };
-                    let Some(frame) = encode(&ServerMessage::<()>::Event(event), max) else { continue };
+                    let event = ServerMessage::<()>::Event(event);
+                    let Some(frame) = encode(&event, Door::max(role)) else { continue };
                     frame
                 }
                 // Missing a `Locked` would leave the client showing secrets, so

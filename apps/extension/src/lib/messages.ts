@@ -49,9 +49,16 @@ export type PageMessage =
   | { page: "never"; id: number }
   | { page: "dismiss"; id: number }
   /** The shortcut was pressed on this page. */
-  | { page: "shortcut" };
+  | { page: "shortcut" }
+  /**
+   * This document has loaded. It matters only in Voult's own sign-in window,
+   * which the worker tells apart by the tab; then it asks with `signin_look`.
+   */
+  | { page: "signin" };
 
 export type Suggestions =
+  /** A program controls this tab: the page shows one line, which cannot be pressed. */
+  | { state: "controlled" }
   | { state: "none" }
   | { state: "locked" }
   | { state: "ready"; logins: Login[] };
@@ -80,6 +87,28 @@ export interface Done {
   ok: boolean;
   /** What to tell the user when not ok. */
   message?: string;
+  /** Refused because a program controls the tab. */
+  off?: boolean;
+}
+
+/** What a page in Voult's sign-in window holds, as the worker asks. */
+export interface SignInSeen {
+  /** A sign-in form that can be filled: with a password field, or only a name. */
+  form: "password" | "name" | null;
+  /** What was filled is still drawn, disabled or not. */
+  still: boolean;
+  /** A field for a code, or words that ask the user to confirm elsewhere. */
+  code: boolean;
+  captcha: boolean;
+  /** A form that sets a new password. */
+  change: boolean;
+  /** It looks like a sign-in Voult does not fill: provider buttons and the like. */
+  other: boolean;
+}
+
+/** `filled`: the values are in, but there was no button to press. */
+export interface SignInFilled {
+  result: "pressed" | "filled" | "nothing";
 }
 
 /** Worker to one document, addressed by its `documentId`. */
@@ -94,7 +123,13 @@ export type DocumentMessage =
   | { do: "shortcut" }
   | { do: "card" }
   /** Voult locked: take its names off the page. */
-  | { do: "close" };
+  | { do: "close" }
+  /** The three of Voult's sign-in window. Answered with `SignInSeen`. */
+  | { do: "signin_look" }
+  /** Fill and press the form's button; `password` is empty on a name-only step. Answered with `SignInFilled`. */
+  | { do: "signin_fill"; username: string; password: string }
+  /** The site refused: empty the password field. */
+  | { do: "signin_clear" };
 
 export type PopupMessage =
   /** Connects if needed. */
@@ -127,6 +162,8 @@ export interface PopupStatus {
   folder: string | null;
   vaults: VaultName[];
   selected: VaultId | null;
+  /** A program controls the whole browser: only unlock and lock are offered. */
+  controlled: boolean;
 }
 
 export interface PopupList {
@@ -136,6 +173,8 @@ export interface PopupList {
   matches: Login[];
   /** The current tab's origin, when Voult can act on it. */
   origin: string | null;
+  /** A program controls the current tab: nothing is filled there. */
+  controlled: boolean;
 }
 
 /** Worker to the popup. */

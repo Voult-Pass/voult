@@ -8,6 +8,7 @@ use voult_proto::app::{Provider, Reply, Request, SigningIn, SyncState};
 
 use super::common::{actions, entry, muted, provider_name, ruled};
 use crate::daemon;
+use crate::programs;
 use crate::ui;
 
 pub struct MailboxConnect {
@@ -135,7 +136,7 @@ impl MailboxConnect {
                 }
                 match reply {
                     Ok(Reply::OpenUrl(url)) => {
-                        cx.open_url(&url);
+                        programs::open_url(cx, &url);
                         this.url = Some(url);
                     }
                     Ok(_) => {}
@@ -263,7 +264,7 @@ impl Render for MailboxConnect {
             .on_click(cx.listener(|this, _, window, cx| this.cancel(window, cx)));
         let again = self.url.clone().map(|url| {
             self.button("reopen", "Open the page again")
-                .on_click(move |_, _, cx| cx.open_url(&url))
+                .on_click(move |_, _, cx| programs::open_url(cx, &url))
         });
         let column = match state {
             None if !self.asking => column.child(self.choices(cx)),

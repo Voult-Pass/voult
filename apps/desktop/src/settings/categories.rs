@@ -12,12 +12,13 @@ use crate::ui;
 use crate::vaults;
 
 /// The pages, in the order of the sidebar: first those of the computer (locking,
-/// starting, browsers), then those of the selected vault.
+/// starting, browsers, agents), then those of the selected vault.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Section {
     Locking,
     Startup,
     Browsers,
+    Agents,
     Password,
     Sync,
     Devices,
@@ -25,10 +26,11 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Locking,
         Self::Startup,
         Self::Browsers,
+        Self::Agents,
         Self::Password,
         Self::Sync,
         Self::Devices,
@@ -46,6 +48,7 @@ impl Section {
             Self::Sync => "Sync and backup",
             Self::Devices => "Devices",
             Self::Browsers => "Browsers",
+            Self::Agents => "Agents",
             Self::Vault => "Vault",
         }
     }
@@ -68,6 +71,7 @@ impl Section {
             Self::Sync => "How your computers stay the same, and where a copy is kept.",
             Self::Devices => "The computers that hold your vault.",
             Self::Browsers => "Where Voult may fill and save logins.",
+            Self::Agents => "Coding agents can ask Voult to sign you in to a website.",
             Self::Vault => "Its name, its contents and this copy of it.",
         }
     }
@@ -80,6 +84,7 @@ impl Section {
             Self::Sync => "cloud",
             Self::Devices => "devices",
             Self::Browsers => "globe",
+            Self::Agents => "key",
             Self::Vault => "vault",
         }
     }

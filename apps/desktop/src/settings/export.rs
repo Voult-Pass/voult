@@ -265,6 +265,7 @@ impl Render for ExportDialog {
                     .action(
                         ui::button("another", "Choose another…")
                             .focus(&self.first)
+                            .person_only()
                             .on_click(cx.listener(|this, _, window, cx| this.export(window, cx))),
                     )
                     .action(
@@ -308,6 +309,7 @@ impl Render for ExportDialog {
                 .action(
                     ui::button("export", if busy { "Exporting…" } else { "Export…" })
                         .primary()
+                        .person_only()
                         .disabled(self.password.read(cx).is_empty())
                         .busy(busy)
                         .on_click(cx.listener(|this, _, window, cx| this.export(window, cx))),

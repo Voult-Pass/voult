@@ -29,6 +29,11 @@ const USAGE: &str =
     "voult-tray [--help | --version]\n\nThe Voult tray icon. It takes no other arguments.";
 
 fn main() -> ExitCode {
+    // First of all: see there.
+    if let Err(error) = voult_proto::client::put_group_away() {
+        eprintln!("voult-tray: cannot put its group away: {error}");
+        return ExitCode::FAILURE;
+    }
     // Before anything: a mistyped option must not put an icon on the screen.
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     match args.iter().map(|a| a.to_str()).collect::<Vec<_>>()[..] {

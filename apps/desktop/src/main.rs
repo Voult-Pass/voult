@@ -4,10 +4,12 @@
 
 #![forbid(unsafe_op_in_unsafe_fn)]
 
+mod bus;
 mod daemon;
 mod harden;
 mod instance;
 mod items;
+mod programs;
 mod prompts;
 mod removed;
 mod sandboxed;
@@ -48,7 +50,12 @@ enum Mode {
 }
 impl Global for Mode {}
 
-fn main() {
+fn main() -> std::process::ExitCode {
+    // First of all: see there.
+    if let Err(error) = voult_proto::client::put_group_away() {
+        eprintln!("voult-app: cannot put its group away: {error}");
+        return std::process::ExitCode::FAILURE;
+    }
     logger::init();
     if let Err(error) = harden::no_core_dumps() {
         LOG.warn(
@@ -56,12 +63,16 @@ fn main() {
             logger::Metadata::new(),
         );
     }
+    if std::env::args().nth(1).as_deref() == Some(bus::ARGUMENT) {
+        return bus::relay();
+    }
+    bus::detour();
     let mut args = std::env::args().skip(1);
     let mode = match (args.next().as_deref(), args.next()) {
         (None, _) => Mode::Main,
         (Some("--launch"), None) => {
             if startup::stay_in_tray() {
-                return;
+                return std::process::ExitCode::SUCCESS;
             }
             Mode::Main
         }
@@ -75,7 +86,7 @@ fn main() {
     let others = match mode {
         Mode::Main => match instance::claim() {
             instance::Claim::Mine(others) => Some(others),
-            instance::Claim::Forwarded => return,
+            instance::Claim::Forwarded => return std::process::ExitCode::SUCCESS,
             instance::Claim::Unavailable => None,
         },
         _ => None,
@@ -148,13 +159,28 @@ fn bring_forward(cx: &mut App) {
     }
 }
 
+/// How high the prompt window is, before the text scale, when its question
+/// needs more than usual.
+struct PromptHeight(f32);
+
+impl Global for PromptHeight {}
+
+/// Makes the prompt window at least `height` high. It never shrinks again: a
+/// window that changes under the pointer is worse than room to spare.
+pub fn grow_prompt(height: f32, cx: &mut App) {
+    if cx.try_global::<PromptHeight>().is_none_or(|h| h.0 < height) {
+        cx.set_global(PromptHeight(height));
+        rescale(cx);
+    }
+}
+
 /// The size a window opens with, larger with larger text while the screen has
 /// room. It includes the client-side shadow around the window.
 fn window_size(mode: Mode, cx: &App) -> Size<Pixels> {
     let (width, height) = match mode {
         Mode::Main => (1180., 760.),
         Mode::Unlock => (800., 500.),
-        Mode::Prompt => (440., 420.),
+        Mode::Prompt => (440., cx.try_global::<PromptHeight>().map_or(420., |h| h.0)),
     };
     let scale = cx.text_scale_factor();
     let margin = 40.;

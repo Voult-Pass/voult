@@ -238,6 +238,15 @@ pub enum Request {
     RemoveBrowser {
         browser: String,
     },
+    /// Answers `Status.sign_in`. No `item` means no. `browser` is one of its
+    /// `browsers`.
+    AnswerSignIn {
+        id: String,
+        item: Option<ItemId>,
+        browser: Option<String>,
+    },
+    /// The latest sign-ins that agents asked for, newest first.
+    AgentLog,
     /// Addresses the user answered "Never for this site" for.
     NeverSites,
     /// Offers to save on `origin` again.
@@ -296,6 +305,7 @@ pub enum Reply {
     },
     Settings(Settings),
     Browsers(Vec<Browser>),
+    AgentLog(Vec<AgentLogEntry>),
     /// Origins, sorted.
     NeverSites(Vec<String>),
     ImportPreview(ImportPreview),
@@ -338,6 +348,7 @@ pub struct Status {
     pub join: Option<JoinPrompt>,
     pub joining: Option<Joining>,
     pub browser: Option<BrowserPrompt>,
+    pub sign_in: Option<SignInPrompt>,
     /// Notices not dismissed yet.
     pub notices: Vec<Notice>,
     /// A "Take back control" stopped counting. Kept until
@@ -489,6 +500,47 @@ pub struct BrowserPrompt {
     pub program: Option<String>,
 }
 
+/// "Sign in to bookstore.example?", asked by an agent.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignInPrompt {
+    pub id: String,
+    /// The canonical origin, such as `https://bookstore.example`.
+    pub site: String,
+    /// The program that asks, as the kernel names it: an executable's path.
+    pub program: Option<String>,
+    /// What the agent calls itself, and why it asks. Claims.
+    pub name: Option<String>,
+    pub reason: Option<String>,
+    /// The logins with a password saved for exactly this site. `None` while the
+    /// vault is locked, and for a moment after.
+    pub logins: Option<Vec<SignInLogin>>,
+    /// Where it can be done: approved browsers that are connected.
+    pub browsers: Vec<SignInBrowser>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignInLogin {
+    pub item: ItemId,
+    pub title: String,
+    pub username: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignInBrowser {
+    pub id: String,
+    pub name: String,
+}
+
+/// A sign-in the user was asked about, kept sealed on this computer only.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentLogEntry {
+    pub at_ms: u64,
+    pub site: String,
+    pub program: Option<String>,
+    /// Never one that is pending.
+    pub result: crate::agent::SignIn,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "notice", rename_all = "snake_case")]
 pub enum Notice {
@@ -576,6 +628,8 @@ pub struct Settings {
     pub idle_minutes: Option<u32>,
     pub sync_nearby: bool,
     pub clear_clipboard_seconds: u32,
+    /// Agents may ask for sign-ins.
+    pub agents: bool,
 }
 
 impl Default for Settings {
@@ -584,6 +638,7 @@ impl Default for Settings {
             idle_minutes: Some(15),
             sync_nearby: true,
             clear_clipboard_seconds: 30,
+            agents: false,
         }
     }
 }

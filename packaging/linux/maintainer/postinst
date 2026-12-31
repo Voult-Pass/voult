@@ -24,6 +24,20 @@ start_for() {
     user_systemctl is-active voultd.service
 }
 
+# The daemon knows our own programs by this group: no program that a user starts
+# can have it, so none can pass for the app. Nobody is ever a member. `voult`,
+# the command for agents, does not get it. Before any daemon is started again.
+if [ "$1" = configure ]; then
+    addgroup --system --quiet voult
+    for name in voultd voult-app voult-tray voult-browser-host; do
+        # An administrator's own choice comes first.
+        if ! dpkg-statoverride --list "/usr/bin/$name" >/dev/null; then
+            chgrp voult "/usr/bin/$name"
+            chmod 2755 "/usr/bin/$name"
+        fi
+    done
+fi
+
 # Only an upgrade has anything to restart. A first install starts nothing: the
 # service starts at the next login, and opening the app starts it sooner.
 if [ "$1" = configure ] && [ -n "$2" ]; then

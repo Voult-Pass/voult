@@ -1,0 +1,67 @@
+.TH VOULT 1 "" "Voult" "User Commands"
+.SH NAME
+voult \- let a coding agent ask Voult to sign in
+.SH SYNOPSIS
+.B voult login
+.I address
+.RB [ \-\-reason
+.IR text ]
+.br
+.B voult status
+.RB [ \-\-wait ]
+.br
+.B voult lock
+.br
+.B voult mcp
+.br
+.B voult
+.RB [ \-\-help | \-\-version ]
+.SH DESCRIPTION
+For programs that act for you, such as coding agents.
+They can ask for a sign-in, see how far it is, and lock Voult.
+They never get a password, a user name or a list of your logins.
+Each sign-in has to be allowed in a Voult window.
+Voult then signs in itself, in a small window of your Chrome.
+.PP
+.B login
+takes the address of the page with the sign-in form.
+The reason is shown to you, marked as the program's own words.
+.B status \-\-wait
+waits for a sign-in that is under way.
+No command takes longer than 50 seconds.
+.PP
+.B mcp
+offers the same as an MCP server on standard input and output, with the tools
+.BR voult_sign_in ,
+.B voult_status
+and
+.BR voult_lock .
+.SH "SETTING UP AN AGENT"
+.nf
+claude mcp add \-\-scope user voult \-\- voult mcp
+codex mcp add voult \-\- voult mcp
+.fi
+.SH "EXIT STATUS"
+.TP
+.B 0
+Signed in, or done.
+.TP
+.B 1
+Not signed in, or it could not be done.
+.TP
+.B 2
+Wrong usage.
+.TP
+.B 3
+Still waiting for you.
+.SH ENVIRONMENT
+.TP
+.B XDG_RUNTIME_DIR
+The daemon is reached at
+.I voult/agent.sock
+below it. Without it,
+.I /run/user/UID
+is used.
+.SH "SEE ALSO"
+.BR voultd (1),
+.BR voult\-app (1)

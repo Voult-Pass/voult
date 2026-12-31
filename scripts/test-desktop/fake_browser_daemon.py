@@ -190,7 +190,7 @@ class Daemon:
                 approved = self.approved and conn["connected"]
                 return {"is": "state", "with": {
                     "state": self.state if approved else "needs_approval",
-                    "clear_clipboard_seconds": 30, **self.listed(approved)}}
+                    "clear_clipboard_seconds": 30, "controlled": False, **self.listed(approved)}}
             if not conn["connected"] or not self.approved:
                 raise Refused("needs_approval")
             if do == "open_app":

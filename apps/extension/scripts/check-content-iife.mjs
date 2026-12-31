@@ -8,10 +8,11 @@ import { readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const dist = resolve(dirname(fileURLToPath(import.meta.url)), "..", "dist");
+const out = process.argv[2] ?? "dist";
+const dist = resolve(dirname(fileURLToPath(import.meta.url)), "..", out);
 const bundle = readFileSync(resolve(dist, "content.js"), "utf8");
 if (/(^|[;{}])\s*import[\s{(]/.test(bundle) || bundle.includes("from\"./assets/") || bundle.includes("from'./assets/")) {
-  console.error("FAIL: dist/content.js contains a static import — content scripts must be a single import-free IIFE.");
+  console.error(`FAIL: ${out}/content.js contains a static import — content scripts must be a single import-free IIFE.`);
   process.exit(1);
 }
-console.log("OK: dist/content.js is import-free.");
+console.log(`OK: ${out}/content.js is import-free.`);

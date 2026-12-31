@@ -36,7 +36,8 @@ test("the selected vault is named, and only it", () => {
 
 test("the manifest asks for no more than it needs", () => {
   const manifest = JSON.parse(readFileSync(new URL("../src/manifest.json", import.meta.url), "utf8"));
-  assert.deepEqual(manifest.permissions, ["nativeMessaging", "storage", "activeTab", "favicon", "scripting"]);
+  // `debugger` only to see which tabs a program controls; the build check holds it to that.
+  assert.deepEqual(manifest.permissions, ["nativeMessaging", "storage", "activeTab", "favicon", "scripting", "debugger"]);
   assert.equal(manifest.host_permissions, undefined);
   assert.equal(manifest.web_accessible_resources, undefined);
   assert.equal(manifest.externally_connectable, undefined);

@@ -43,7 +43,7 @@ jobs:
         run: test -n "$GOOGLE_ID" && test -n "$GOOGLE_SECRET" && test -n "$DROPBOX_KEY"
       - run: rustup show
       - run: sudo apt-get update && sudo apt-get install -y dpkg-dev desktop-file-utils lintian shellcheck libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libxcb1-dev libfontconfig-dev libfreetype-dev
-      - run: cargo build --release --locked -p voultd -p voult-app -p voult-tray -p voult-browser-host
+      - run: cargo build --release --locked -p voultd -p voult-app -p voult-tray -p voult-browser-host -p voult-agent
         env:
           VOULT_GOOGLE_CLIENT_ID: ${{ vars.VOULT_GOOGLE_CLIENT_ID }}
           VOULT_GOOGLE_CLIENT_SECRET: ${{ vars.VOULT_GOOGLE_CLIENT_SECRET }}

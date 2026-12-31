@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Lock, Menu, Search } from "lucide-react";
-import { copiedMessage, inFolder, UNFILED, vaultName } from "../lib/display.ts";
+import { copiedMessage, inFolder, OFF_TAB, UNFILED, vaultName } from "../lib/display.ts";
 import { CHANGED, type Card, type PopupList, type PopupMessage, type PopupStatus } from "../lib/messages.ts";
 import { call } from "./api.ts";
 import { FolderSelect } from "./components/FolderSelect.tsx";
 import { ItemDetails } from "./components/ItemDetails.tsx";
 import { ItemList } from "./components/ItemList.tsx";
 import { PendingSave } from "./components/PendingSave.tsx";
-import { StatusScreen } from "./components/StatusScreen.tsx";
+import { ControlledScreen, StatusScreen } from "./components/StatusScreen.tsx";
 import { VaultMenu } from "./components/VaultMenu.tsx";
 
 export function Popup() {
@@ -52,7 +52,8 @@ export function Popup() {
     return () => chrome.runtime.onMessage.removeListener(listener);
   }, [fail]);
 
-  const unlocked = state?.status === "unlocked";
+  // With the whole browser controlled, the daemon gives out nothing.
+  const unlocked = state?.status === "unlocked" && !state.controlled;
   const vault = state?.selected ?? null;
   // Another vault: nothing of the one before may be drawn, not even once, so
   // this happens while rendering rather than in an effect.
@@ -154,6 +155,13 @@ export function Popup() {
   };
 
   if (!state) return <div className="shell" />;
+  if (state.controlled && !["connecting", "host_missing", "daemon_down"].includes(state.status)) {
+    return (
+      <div className="shell">
+        <ControlledScreen status={state.status} busy={busy} error={error} run={run} />
+      </div>
+    );
+  }
   // The daemon lists none until this browser is approved. Without an answer
   // from it, the list is an old one.
   const vaultMenu = state.vaults.length > 0 &&
@@ -231,6 +239,7 @@ export function Popup() {
         </>
       )}
 
+      {list?.controlled && <p className="warning">{OFF_TAB}</p>}
       {list?.origin?.startsWith("http:") && <p className="warning">This page is not encrypted. Fill only if you trust it.</p>}
       {error && (
         <p className="error error--strip" role="alert">
@@ -273,6 +282,7 @@ export function Popup() {
             match={matches.find((m) => m.item === current.item)}
             origin={list?.origin ?? null}
             folder={folderName(current.folder)}
+            off={list?.controlled ?? false}
             onCopy={copy}
             onError={fail}
           />

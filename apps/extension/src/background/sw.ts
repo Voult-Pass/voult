@@ -1,11 +1,14 @@
 // Service worker: a thin client of the Voult daemon. It keeps no vault, no
 // keys and no logins; it asks each time. Page origins come from Chrome's
 // sender data, never from a page, and a password is only ever delivered to the
-// document (`documentId`) that was there when the user clicked.
+// document (`documentId`) that was there when the user clicked. In a tab that a
+// program controls (`controlled.ts`) no page is served and nothing is filled.
 
+import { Control } from "./controlled.ts";
 import { Host, HostError, type PortLike } from "./host.ts";
 import { cachedIcons, type Site } from "./icons.ts";
 import { TabMemory, type Submitted } from "./memory.ts";
+import { SignInRunner } from "./signin.ts";
 import type {
   DaemonEvent,
   HostControl,
@@ -17,7 +20,7 @@ import type {
   VaultId,
   VaultName,
 } from "./protocol.ts";
-import { browserName, inFolder, vaultName } from "../lib/display.ts";
+import { browserName, inFolder, OFF_TAB, vaultName } from "../lib/display.ts";
 import { fits, MAX_ACCOUNT, MAX_FOLDER_ID, MAX_ORIGIN, MAX_PASSWORD, MAX_USERNAME } from "../lib/limits.ts";
 import {
   CHANGED,
@@ -42,11 +45,16 @@ const ICONS = 100;
 const BADGE = "#7c2a63";
 /** Symbols a site may allow, as the daemon is told them. */
 const MAX_SYMBOLS = 128;
+/** Page messages whose answer is put on the page. */
+const SHOWS = new Set<PageMessage["page"]>(["suggest", "sso_logins", "card"]);
+const OFF: Done = { ok: false, off: true, message: OFF_TAB };
 
 let status: Status = "connecting";
 /** The daemon was greeted before it had a vault, so it could not ask to allow us. */
 let askedTooEarly = false;
 let clearSeconds = 30;
+/** The daemon finds the whole browser controlled, and gives it next to nothing. */
+let browserControlled = false;
 /** As the daemon last listed them; empty until this browser is approved. */
 let vaults: VaultName[] = [];
 /** Null until read, and while a new vault is being added. */
@@ -64,6 +72,24 @@ const tabs = new TabMemory(Date.now, (tab) => {
 });
 /** `captured origin\npage origin` to whether the daemon calls them one site. */
 const sites = new Map<string, boolean>();
+const control = new Control();
+const signIn = new SignInRunner({
+  request: (body, expect) => host.request(body, expect),
+  attached: (tab) => control.attached(tab),
+  sameSite,
+  unsaved: async (tab) => {
+    const submitted = tabs.get(tab, "submitted");
+    if (!submitted) return false;
+    // In doubt the window stays, so that nothing typed is lost.
+    return checkLogin(submitted).then(
+      (offer) => offer.offer !== "nothing",
+      () => true,
+    );
+  },
+  handedOver: (tab, documentId) =>
+    void chrome.tabs.sendMessage(tab, { do: "card" } satisfies DocumentMessage, { documentId }).catch(() => undefined),
+  note,
+});
 /** Which tab opened which, for windows that close themselves. */
 const openers = new Map<number, number>();
 /** Settles once the current port's daemon connection has been greeted. */
@@ -84,6 +110,7 @@ const host = new Host(() => chrome.runtime.connectNative(HOST) as unknown as Por
     // lastError must be read, or Chrome reports it as unchecked.
     const reason = chrome.runtime.lastError?.message;
     console.warn(`[voult] native port closed: ${reason ?? "no reason"}`);
+    signIn.abort();
     setStatus(installed ? "connecting" : "host_missing");
     greeted();
     started?.();
@@ -98,6 +125,7 @@ function forget(): void {
   tried.clear();
   sites.clear();
   tabs.forgetChosen();
+  signIn.abort();
   closeAll();
   void chrome.storage.session.remove("folder");
 }
@@ -112,7 +140,7 @@ function setStatus(next: Status): void {
   if (status === next) return;
   status = next;
   console.info(`[voult] ${next}`);
-  if (next === "unlocked") void findIcons();
+  if (next === "unlocked" && !browserControlled) void findIcons();
   else tried.clear();
   changed();
 }
@@ -147,6 +175,9 @@ async function greet(): Promise<void> {
     });
     await readState();
     askedTooEarly = status === "no_vault";
+    // One may have been waiting since before this connection. Not awaited: the
+    // greeting holds up every page.
+    if (!browserControlled && (status === "locked" || status === "unlocked")) void signIn.ask();
   } catch (e) {
     note(e);
   }
@@ -156,6 +187,11 @@ async function readState(): Promise<void> {
   try {
     const reply = await host.request({ do: "state" }, "state");
     clearSeconds = reply.clear_clipboard_seconds;
+    if (browserControlled !== reply.controlled) {
+      browserControlled = reply.controlled;
+      if (browserControlled) console.warn("[voult] a program controls the whole browser");
+      changed();
+    }
     // A switch whose event never arrived, as over a restart of the daemon.
     if (selected !== null && reply.selected !== selected) forget();
     // A worker that was stopped during a switch still holds the other vault's
@@ -205,6 +241,7 @@ function onControl(message: HostControl["host"]): void {
     setStatus("daemon_down");
     epoch++;
     tabs.forgetChosen();
+    signIn.abort();
     closeAll();
     greeted();
     started?.();
@@ -238,9 +275,11 @@ function onEvent(event: DaemonEvent): void {
   } else if (event === "unlocked") {
     setStatus("unlocked");
     offerWaiting();
+  } else if (event === "sign_in_waiting") {
+    void signIn.ask();
   } else if (event === "browser_approved") {
     void readState().then(offerWaiting);
-  } else if (event === "vault_changed" && status === "unlocked") {
+  } else if (event === "vault_changed" && status === "unlocked" && !browserControlled) {
     // Logins may have been added by hand, by an import or by another computer.
     void findIcons();
   }
@@ -387,11 +426,17 @@ async function activeTarget(): Promise<Target | null> {
   }
 }
 
+/** Whether nothing may be done in `tab`. Asked right before doing it. */
+async function off(tab: number): Promise<boolean> {
+  return (await control.controlled(tab)) || browserControlled;
+}
+
 /**
  * Puts one login into `target`. `link` records a "Use here?" answer first, and
  * is honoured only for a login the daemon itself ranks as related.
  */
 async function fill(target: Target, item: ItemId, link: boolean, usernameOnly: boolean): Promise<Done> {
+  if (await off(target.tab)) return OFF;
   const asked = epoch;
   const login = (await host.request({ do: "logins_for", origin: target.origin }, "logins")).find(
     (l) => l.item === item,
@@ -406,15 +451,19 @@ async function fill(target: Target, item: ItemId, link: boolean, usernameOnly: b
   }
   sameVault(asked);
   if (login.rank === "related") {
+    if (await off(target.tab)) return OFF;
     await host.request({ do: "link_origin", item, origin: target.origin }, "done");
   }
   if (usernameOnly) {
     // The password is not requested until the page asks for it.
+    if (await off(target.tab)) return OFF;
     sameVault(asked);
     tabs.set(target.tab, "chosen", { origin: target.origin, item, username: login.username });
     await send(target, { do: "fill", username: login.username, password: null });
   } else {
     const creds = await host.request({ do: "fill", item, origin: target.origin }, "credentials");
+    // Again, right before the password leaves: the request took a while.
+    if (await off(target.tab)) return OFF;
     sameVault(asked);
     // Addressed to the document: if it is gone, Chrome delivers to nothing.
     await send(target, { do: "fill", username: creds.username, password: creds.password });
@@ -570,7 +619,8 @@ async function pending(): Promise<Card | null> {
   if (status !== "unlocked") return null;
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   const submitted = tab?.id === undefined ? undefined : tabs.get(tab.id, "submitted");
-  return offerable(submitted) ? loginCard(submitted) : null;
+  if (!offerable(submitted) || (await off(tab!.id!))) return null;
+  return loginCard(submitted);
 }
 
 const NOTHING: Done = { ok: false, message: "There is nothing to save any more." };
@@ -580,6 +630,7 @@ async function savePending(id: number, folder: string | null): Promise<Done> {
   const at = tabs.find(id);
   const submitted = at?.key === "submitted" ? tabs.get(at.tab, "submitted") : undefined;
   if (!at || !submitted) return NOTHING;
+  if (await off(at.tab)) return OFF;
   const offer = await checkLogin(submitted);
   if (offer.offer === "save") await save(submitted, folder);
   else if (offer.offer === "update") {
@@ -675,6 +726,7 @@ async function answerPage(msg: PageMessage, target: Target, sender: chrome.runti
       const options = passwordOptions(msg.options);
       if (!options) return { ok: false, message: "Could not make a password." } satisfies Done;
       const password = await host.request({ do: "generate", options, symbols: msg.symbols }, "secret");
+      if (await off(tab)) return OFF;
       await send(target, { do: "fill_new", password });
       return { ok: true } satisfies Done;
     }
@@ -764,6 +816,44 @@ async function answerPage(msg: PageMessage, target: Target, sender: chrome.runti
   return NOTHING;
 }
 
+/** What a page is told where it is not served. `controlled`: and why. */
+function refusal(msg: PageMessage, controlled: boolean): unknown {
+  switch (msg.page) {
+    case "suggest":
+      return { state: controlled ? "controlled" : "none" } satisfies Suggestions;
+    case "sso_logins":
+      return [];
+    case "card":
+      return null;
+    default:
+      return controlled ? OFF : ({ ok: false } satisfies Done);
+  }
+}
+
+/**
+ * One page message, unless the tab is Voult's own sign-in window or a program
+ * controls it. `seen` was asked when the message came, since some tools are
+ * attached only for a moment.
+ */
+async function serve(
+  msg: PageMessage,
+  target: Target,
+  sender: chrome.runtime.MessageSender,
+  seen: Promise<boolean>,
+): Promise<unknown> {
+  await signIn.opened();
+  // What Voult fills there itself is not offered for saving.
+  if (signIn.driving(target.tab)) return refusal(msg, false);
+  if ((await seen) || (await off(target.tab))) {
+    // The page asks for suggestions, and gets the line that says why not.
+    if (msg.page === "shortcut") await send(target, { do: "choose" });
+    return refusal(msg, true);
+  }
+  const reply = await answerPage(msg, target, sender);
+  // Putting it on the page is the action, and getting here took a while.
+  return SHOWS.has(msg.page) && (await off(target.tab)) ? refusal(msg, true) : reply;
+}
+
 /** The shortcut: fills the best match into the page the keys were pressed on. */
 async function fillBest(target: Target): Promise<void> {
   const now = await current();
@@ -781,7 +871,7 @@ async function fillBest(target: Target): Promise<void> {
 
 async function popupStatus(): Promise<PopupStatus> {
   const folder = await folderFilter();
-  return { status, clearSeconds, folder, vaults, selected };
+  return { status, clearSeconds, folder, vaults, selected, controlled: browserControlled };
 }
 
 async function search(text: string): Promise<Login[]> {
@@ -812,6 +902,8 @@ async function answerPopup(msg: PopupMessage): Promise<unknown> {
       break;
     }
     case "retry":
+      // The sign-in belongs to the connection that is dropped.
+      signIn.abort();
       host.reopen();
       await greeting;
       break;
@@ -840,8 +932,9 @@ async function answerPopup(msg: PopupMessage): Promise<unknown> {
         host.request({ do: "folders" }, "folders"),
         target ? host.request({ do: "logins_for", origin: target.origin }, "logins") : [],
       ]);
+      const controlled = target ? await off(target.tab) : false;
       sameVault(asked);
-      return { items, folders: folders.folders, matches, origin: target?.origin ?? null } satisfies PopupList;
+      return { items, folders: folders.folders, matches, origin: target?.origin ?? null, controlled } satisfies PopupList;
     }
     case "icons": {
       const asked = epoch;
@@ -875,11 +968,13 @@ async function answerPopup(msg: PopupMessage): Promise<unknown> {
     case "pending_dismiss": {
       const at = tabs.find(msg.id);
       if (!at) return NOTHING;
+      if (await off(at.tab)) return OFF;
       settlePending(msg.id, at.tab);
       return { ok: true } satisfies Done;
     }
     case "highlight": {
       const target = await activeTarget();
+      if (target && (await off(target.tab))) return OFF;
       if (target) await send(target, { do: "highlight", provider: msg.provider });
       return { ok: true } satisfies Done;
     }
@@ -902,7 +997,13 @@ chrome.runtime.onMessage.addListener((msg: PageMessage | PopupMessage, sender, r
     if (tab === undefined || sender.frameId !== 0 || !sender.documentId) return false;
     if (!sender.origin || !isWeb(sender.origin)) return false;
     const target = { tab, documentId: sender.documentId, origin: sender.origin };
-    answer = ready().then(() => answerPage(msg, target, sender));
+    if (msg.page === "signin") {
+      answer = signIn.document(tab, target.documentId, target.origin).then(() => true);
+    } else {
+      // Asked at once, while a tool that attached for this action still is.
+      const seen = control.controlled(tab);
+      answer = ready().then(() => serve(msg, target, sender, seen));
+    }
   }
   answer.then(respond, (e: unknown) => {
     note(e);
@@ -939,6 +1040,8 @@ chrome.tabs.onUpdated.addListener((tab) => {
 
 // A sign-up in a window that closes itself is offered in the one that opened it.
 chrome.tabs.onRemoved.addListener(async (tab) => {
+  signIn.tabRemoved(tab);
+  void control.forget(tab);
   const closed = tabs.closeTab(tab);
   const opener = openers.get(tab);
   openers.delete(tab);

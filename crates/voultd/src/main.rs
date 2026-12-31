@@ -2,6 +2,7 @@
 
 mod alloc;
 mod clipboard;
+mod controlled;
 mod engine;
 #[cfg(test)]
 mod fake_engine;
@@ -23,6 +24,8 @@ use std::time::{Duration, Instant};
 use logger::{Logger, Metadata, VoultContext, VoultLogger};
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::{mpsc, oneshot, watch};
+
+use server::Door;
 
 use engine::{Command, Effect, Handle, LockReason, Window};
 
@@ -100,6 +103,19 @@ fn run() -> Result<(), String> {
     // Held until the process ends. It makes removing a leftover socket safe.
     let lock = server::lock(&runtime_dir)
         .map_err(|e| format!("another daemon is running, or the lock failed: {e}"))?;
+    let group = server::own_group().map_err(|e| format!("cannot look at the app: {e}"))?;
+    if !harden::has_group(group) {
+        return Err("started without its group; start it from the menu or with systemd".to_owned());
+    }
+    if group.is_none() {
+        LOG.log(
+            "a development build: any program of this user can connect as the app",
+            Metadata::new(),
+        );
+    }
+    let sockets =
+        Sockets::bind(&runtime_dir, group).map_err(|e| format!("cannot open the sockets: {e}"))?;
+    harden::drop_group().map_err(|e| format!("cannot give up the group: {e}"))?;
     let data_dir =
         data_dir(|name| std::env::var_os(name)).ok_or("no data directory: HOME is not set")?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -116,25 +132,46 @@ fn run() -> Result<(), String> {
         });
         let (handle, effects, selected) =
             hub::start(data_dir, net).map_err(|e| format!("cannot open the vault store: {e}"))?;
-        serve(runtime_dir, &lock, handle, effects, selected).await
+        serve(runtime_dir, &lock, sockets, handle, effects, selected).await
     });
     // Do not wait for blocking helpers: everything that had to finish has.
     runtime.shutdown_background();
     result
 }
 
+/// Both sockets, made before anything else so that they carry the group.
+struct Sockets {
+    main: std::os::unix::net::UnixListener,
+    agents: std::os::unix::net::UnixListener,
+    group: Option<u32>,
+}
+
+impl Sockets {
+    fn bind(dir: &std::path::Path, group: Option<u32>) -> std::io::Result<Self> {
+        Ok(Self {
+            main: server::bind(dir, Door::Main { group })?,
+            agents: server::bind(dir, Door::Agents)?,
+            group,
+        })
+    }
+}
+
 /// Everything around the engines, until a signal or `Quit`.
 async fn serve(
     runtime_dir: PathBuf,
     lock: &File,
+    sockets: Sockets,
     handle: Handle,
     mut effects: mpsc::UnboundedReceiver<Effect>,
     selected: watch::Receiver<Option<String>>,
 ) -> Result<(), String> {
     let mut term = signal(SignalKind::terminate()).map_err(|e| e.to_string())?;
     let mut int = signal(SignalKind::interrupt()).map_err(|e| e.to_string())?;
-    let listener =
-        server::bind(&runtime_dir).map_err(|e| format!("cannot open the socket: {e}"))?;
+    // Registered with the runtime, which was not there yet when they were made.
+    let listening = |socket| {
+        tokio::net::UnixListener::from_std(socket).map_err(|e| format!("cannot listen: {e}"))
+    };
+    let (main, agents) = (listening(sockets.main)?, listening(sockets.agents)?);
 
     let (activity, activity_seen) = watch::channel(Instant::now());
     let (idle_limit, idle_seen) =
@@ -143,7 +180,13 @@ async fn serve(
     let windows = windows::Windows::start(handle.commands.clone(), selected);
     let clipboard = clipboard::Clipboard::start();
     let server = Arc::new(server::Server::new(handle.clone(), activity));
-    let accepting = tokio::spawn(server.clone().serve(listener));
+    let door = Door::Main {
+        group: sockets.group,
+    };
+    let accepting = [
+        tokio::spawn(server.clone().serve(main, door)),
+        tokio::spawn(server.clone().serve(agents, Door::Agents)),
+    ];
     LOG.log("voultd is ready", Metadata::new());
     windows::start_tray();
     manifests::refresh();
@@ -190,13 +233,13 @@ async fn serve(
     };
 
     LOG.log("quitting", Metadata::new());
-    accepting.abort();
+    accepting.iter().for_each(|task| task.abort());
     lock_for_quit(&handle.commands).await;
     drain(&mut effects, apply);
     clipboard.shutdown().await;
     // Lets the reply to `Quit` reach its client.
     tokio::time::sleep(Duration::from_millis(100)).await;
-    server::remove_socket(&runtime_dir);
+    server::remove_sockets(&runtime_dir);
     result
 }
 

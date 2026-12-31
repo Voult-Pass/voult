@@ -18,7 +18,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync",
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 futures-util = "0.3"
-rustix = { version = "1", features = ["process", "net", "fs"] }
+rustix = { version = "1", features = ["process", "net", "fs", "thread"] }
 x11rb = { version = "0.13", features = ["xfixes"] }
 region = "4"
 libc = "0.2"

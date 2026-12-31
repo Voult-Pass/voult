@@ -3,7 +3,7 @@
 real Chrome with the real daemon: saving after all kinds of sign-up, signing in
 with a provider, where the list is drawn, and generated passwords.
 
-    cargo build -p voult-browser-host -p voultd -p voult-app && (cd apps/extension && npm run build)
+    cargo build -p voult-browser-host -p voultd -p voult-app && (cd apps/extension && npm run build:test)
     python3 -B scripts/test-desktop/test_patterns.py                  # all
     python3 -B scripts/test-desktop/test_patterns.py spa_signup offer # some
 
@@ -1546,7 +1546,8 @@ def main():
         tap_dir = os.path.join(d.root, "tap")
         d.env.update(TAP_DIR=tap_dir, VOULT_DAEMON=os.path.join(tap_dir, "voultd"),
                      VOULT_APP=os.path.join(tap_dir, "voult-app"), VOULT_TRAY="/nonexistent",
-                     VOULT_DATA_DIR=os.path.join(d.root, "data"), VOULT_LOG_LEVEL="debug")
+                     VOULT_DATA_DIR=os.path.join(d.root, "data"), VOULT_LOG_LEVEL="debug",
+                     VOULT_ALLOW_CONTROLLED_BROWSER="1")
         world = World(d, server.server_port)
         chrome = Chrome(d, extra_args=["--host-resolver-rules=MAP * 127.0.0.1",
                                        "--ignore-certificate-errors"])

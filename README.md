@@ -25,6 +25,7 @@ It stores logins and notes in folders, fills logins in Chrome-based browsers, ke
 | Is on the same network | See that Voult is there. Not connect |
 | Gives you a malicious web page | Get a login only if you pick one for that address |
 | Takes over the browser extension | Ask for logins while Voult is unlocked. Not export, change the password or manage computers |
+| Is a coding agent you let use Voult | Ask for a sign-in, which you allow or not, and then use that site as you. Not get a password or learn which logins you have |
 | Runs malware as you while Voult is unlocked | Read your vault. Voult does not defend against this |
 
 Also know this:
@@ -55,7 +56,35 @@ The extension is not part of the `.deb`. Get it from TODO-USER (extension store 
 
 It works in Chrome and Chromium, and is set up for Brave, Edge and Vivaldi too. Only Chrome is covered by the automated tests. Browsers installed as Snap or Flatpak cannot use it.
 
-The first time, Voult asks whether to allow the browser. Then click a sign-in field, or press Ctrl+Shift+L. Voult never fills on page load and never submits.
+The first time, Voult asks whether to allow the browser. Then click a sign-in field, or press Ctrl+Shift+L. Voult never fills on page load, and submits only in its own window for a sign-in you allowed (next section).
+
+The extension asks for the `debugger` permission. It uses it only to notice that a program controls a tab. In such a tab Voult offers, fills and saves nothing.
+
+## Coding agents
+
+An agent such as Claude Code or Codex can ask Voult to sign in to a site, for example to look something up in your account. It never gets the password.
+
+1. In Voult, switch it on under **Settings, Agents**. It is off until you do.
+2. Tell the agent about it, once:
+
+   ```sh
+   claude mcp add --scope user voult -- voult mcp
+   codex mcp add voult -- voult mcp
+   ```
+
+3. The agent has to work in your everyday Chrome through a browser extension (Claude in Chrome, Playwright's extension). A browser of its own, or one that is controlled as a whole, does not work.
+
+When it asks, Voult shows which site and which program. You choose the login and press **Allow**. Voult then opens a small window of its own, signs in there and closes it, and the agent reloads its page. A code or a puzzle is yours to do in that window. Sites that remember a sign-in per tab, and not in cookies, do not carry over. Sites on your own computer (`localhost`) are refused: the agent could be the one that answers there.
+
+What to know before you allow one:
+
+- Afterwards the agent can do everything on that site that you can. Whatever it reads there goes to the company that runs the agent.
+- This stops an agent that errs, is curious, or is talked into a simple script by a web page.
+- It does not stop a harmful program made to attack Voult from your own account. Such a program can start the real Voult app on a hidden screen and use it there while the vault is open, or show you a false password window.
+- The agent names the page to sign in on. Voult shows you the site, not the whole address. If the site itself has a hole that lets an address run a script on its sign-in page, that script could read the password.
+- An extension that may read all sites can read any page, also Voult's small window, without being noticed. Agents' extensions could; they are built to keep to their own tabs.
+- Members of the group `input` can read every key press, the master password too. Settings, Agents warns if your account is one.
+- All of this needs the installed package. In a build that runs from `target/`, any program of yours can speak to Voult as the app does.
 
 ## First steps
 
@@ -89,7 +118,7 @@ You need Linux, [rustup](https://rustup.rs) (the version is pinned in `rust-tool
 
 ```sh
 sudo apt install libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libxcb1-dev libfontconfig-dev libfreetype-dev
-cargo build --release -p voultd -p voult-app -p voult-tray -p voult-browser-host
+cargo build --release -p voultd -p voult-app -p voult-tray -p voult-browser-host -p voult-agent
 target/release/voult-app          # starts voultd itself; uses your real data folder
 ```
 
