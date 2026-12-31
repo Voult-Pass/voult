@@ -286,13 +286,11 @@ pub fn door(
     window: &Window,
 ) -> Div {
     let left = split(window);
-    let name = div()
+    let logo = div()
         .flex()
         .flex_1()
         .items_center()
-        .gap(theme::at(9.))
-        .child(mark(theme::at(24.)))
-        .child(div().font_weight(FontWeight::SEMIBOLD).child("Voult"));
+        .child(mark(theme::LOGO));
     div()
         .relative()
         .flex()
@@ -307,7 +305,7 @@ pub fn door(
                 .left(left)
                 .child(art.clone())
         }))
-        .child(bar.child(name))
+        .child(bar.child(logo))
         .child(
             div()
                 .relative()

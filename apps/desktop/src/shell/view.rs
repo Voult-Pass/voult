@@ -210,7 +210,7 @@ impl Shell {
             .h_full()
             .items_center()
             .gap_1()
-            .child(crate::scene::mark(theme::at(20.)))
+            .child(crate::scene::mark(theme::LOGO))
             .child(div().flex_1())
             .child(ui::icon_button("lock", "lock", "Lock").on_click(|_, _, cx| daemon::lock(cx)))
             .when(ui::dialog_open(), |bar| {

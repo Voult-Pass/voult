@@ -92,6 +92,8 @@ pub const CONTROL_HEIGHT: Rems = at(36.);
 pub const DOOR_CONTROL: Rems = at(46.);
 pub const ROW: Rems = at(60.);
 pub const TITLE_BAR: Rems = at(52.);
+/// The height of the bolt in the title bar, the same in every window.
+pub const LOGO: Rems = at(28.);
 /// The band above the list and the sheet.
 pub const HEADER: Rems = at(68.);
 /// Around the pane, and between it and what lies on it.
