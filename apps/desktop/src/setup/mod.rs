@@ -48,7 +48,6 @@ enum Page {
 pub struct Setup {
     page: Page,
     vault_name: Entity<InputState>,
-    device_name: Entity<InputState>,
     password: Entity<PasswordPair>,
     mailbox: Entity<MailboxConnect>,
     /// Adding a vault beside others, and not setting up Voult.
@@ -63,7 +62,8 @@ pub struct Setup {
     subs: Vec<Subscription>,
 }
 
-/// This computer's name, as a starting point.
+/// This computer's name, as a starting point. A new vault takes it as it is:
+/// Settings, Devices is where to change it.
 fn host_name() -> String {
     let name = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
     match name.trim() {
@@ -278,7 +278,6 @@ impl Setup {
         // A second "Personal" would be of no help.
         let suggested = if adding { "" } else { "Personal" };
         let vault_name = ui::input_state(window, cx, "Vault name", suggested);
-        let device_name = ui::input_state(window, cx, "Computer name", &host_name());
         let password = cx
             .new(|cx| PasswordPair::new("Master password", "Repeat password", window, cx).tall(cx));
         let mailbox = cx.new(MailboxConnect::new);
@@ -305,7 +304,6 @@ impl Setup {
         let mut this = Self {
             page: Page::Welcome,
             vault_name,
-            device_name,
             password,
             mailbox,
             adding,
@@ -392,9 +390,8 @@ impl Setup {
             }
         };
         let name = self.vault_name.read(cx).value().trim().to_string();
-        let device_name = self.device_name.read(cx).value().trim().to_string();
-        if name.is_empty() || device_name.is_empty() {
-            self.error = Some("Give the vault and this computer a name.".into());
+        if name.is_empty() {
+            self.error = Some("Give the vault a name.".into());
             return cx.notify();
         }
         self.error = None;
@@ -403,7 +400,7 @@ impl Setup {
             cx,
             Request::PrepareVault {
                 name,
-                device_name,
+                device_name: host_name(),
                 password,
             },
         );
@@ -567,8 +564,6 @@ impl Setup {
 
     fn name_view(&self, cx: &mut Context<Self>) -> Sheet {
         let busy = self.busy;
-        // Side by side while there is room for both.
-        let half = |label, state| field(label, state).flex_1().min_w(theme::at(150.));
         page("Choose a master password")
             .way_out(
                 back_button()
@@ -587,15 +582,8 @@ impl Setup {
             // Under what it is mostly about, and high enough to be seen in a
             // small window.
             .children(self.error.clone().map(|e| near(ui::error_line(e))))
-            // Filled in already, so they come after the one thing to choose.
-            .child(apart(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_3()
-                    .child(half("Vault name", &self.vault_name))
-                    .child(half("This computer", &self.device_name)),
-            ))
+            // Usually filled in already, so it comes after the password.
+            .child(apart(field("Vault name", &self.vault_name)))
             .child(near(says(vaults::NAME_IS_SEEN).text_size(theme::SMALL)))
             .child(near(
                 ui::button("continue", if busy { "Preparing…" } else { "Continue" })
