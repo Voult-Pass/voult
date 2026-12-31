@@ -63,7 +63,7 @@ At most one vault is open. An `Unlock` reaches an engine only if it is selected 
 
 - `voultd` uses a global allocator that wipes memory on free and on reallocation, so parsing buffers and temporary strings leave nothing behind. Key-holding pages are locked with `region` where practical.
 - A key never moves by value: every key type of `voult_core::crypto` holds its bytes in an allocation of its own, filled in place and wiped on drop.
-- Handlers run in stack frames below the engine loop (`#[inline(never)]`), and after everything it runs the loop zeroes the stack under itself (`engine/stack.rs`), which no `Drop` reaches.
+- Handlers run in stack frames below the engine loop (`#[inline(never)]`), and after everything it runs the loop zeroes the stack under itself (`engine/stack.rs`, 1 MiB; signing uses about 240 KB), which no `Drop` reaches. A computer that joins uses its new private keys on a network thread: each such step runs in `stack::wiped`, which does the same.
 - `voultd` takes only `--help` and `--version`; anything else exits before the daemon does anything.
 - A daemon whose `daemon.lock` has gone (the runtime directory was deleted) notices within 30 s and quits: no client can reach it, and a second one could start beside it.
 - `PR_SET_DUMPABLE=0`, `RLIMIT_CORE=0` before anything else. The socket checks `SO_PEERCRED` uid. The browser role can send only `browser::Request` (separate type, separate decoder, 1 MiB limit).

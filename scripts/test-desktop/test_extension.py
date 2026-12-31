@@ -35,7 +35,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.dont_write_bytecode = True
 
-from chrome import Chrome, CdpError  # noqa: E402
+from chrome import TEST_HOST_NAME, Chrome, CdpError  # noqa: E402
 from desktop import Desktop  # noqa: E402
 from fake_voultd import icon  # noqa: E402
 from test_host import App  # noqa: E402
@@ -619,7 +619,7 @@ class World:
 
 def test_states(w):
     """Every state of plan 10.5 with its one action (README check 1)."""
-    manifest = os.path.join(w.chrome.profile, "NativeMessagingHosts", "app.voult.host.json")
+    manifest = os.path.join(w.chrome.profile, "NativeMessagingHosts", TEST_HOST_NAME + ".json")
     popup = w.popup_tab()
     popup.shows("No logins yet")
     w.seed(w.login(), state="locked")
@@ -1541,7 +1541,7 @@ def main():
         # Every name is this computer: no page of this run is outside it.
         chrome = Chrome(d, extra_args=["--host-resolver-rules=MAP * 127.0.0.1",
                                        "--ignore-certificate-errors"])
-        chrome.install_native_host("app.voult.host", TAP, EXTENSION)
+        chrome.install_native_host(TAP, EXTENSION)
         d.move(600, 400)
         try:
             # Up before the extension looks for it.

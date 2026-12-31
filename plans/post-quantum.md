@@ -1,6 +1,6 @@
 # Post-quantum keys and signatures
 
-Status: planned, not built. Decisions were settled with the user on 2026-12-31.
+Status: built on `feat/post-quantum`. Decisions were settled with the user on 2026-12-31. A ticked box in section 6 was checked on 2026-12-31; an open one says what is missing. Section 9 lists where the code differs from this plan.
 
 Base: a new branch `feat/post-quantum` from `main` (`77bc4b7`). Line numbers are for that commit. The open pull requests 24 and 25 touch `voult-core` only in `generator.rs`, `items.rs` and one line of its DESIGN, so the order of merging does not matter. It must land **before the first public release**: it changes every format, and afterwards that would need a migration.
 
@@ -216,7 +216,7 @@ impl Verifier {
 - `verify` keeps `verify_strict` for Ed25519, checks both halves and returns one error that does not say which failed.
 - `Public`'s `Debug` prints the first four bytes only.
 - `DeviceKeys` gets `sign_pq: Bytes<32>`; `expose` returns four arrays, and `pin` in `voultd/src/engine/mod.rs:388` expects five pages instead of four.
-- The unpacked ML-DSA private key (4,032 bytes of secrets) is made for one signature and dropped. The crate's `zeroize` feature is on, and the daemon wipes 512 KiB of stack below its engine loop (`engine/stack.rs`). M0 measures that signing stays inside that depth.
+- The unpacked ML-DSA private key (4,032 bytes of secrets) is made for one signature and dropped. The crate's `zeroize` feature is on, and the daemon wipes 1 MiB of stack below its engine loop (`engine/stack.rs`). Signing was measured at 240 KB.
 
 ### 4.2 Files
 
@@ -271,46 +271,46 @@ Unchanged, and to be checked in review:
 
 `Public`, `Verifier`, hybrid sign and verify, and X-Wing sealing next to the old functions, with vectors.
 
-- [ ] `vectors.py` checks the results without our code: ML-DSA-65 and ML-KEM-768 through the `openssl` command (3.5 or newer), the X-Wing combiner and seed expansion through `hashlib`. It first checks the published X-Wing vectors.
-- [ ] A signature with one bit changed in either half is refused. So is one half taken from another message, and a valid Ed25519 half swapped under an unchanged ML-DSA half.
-- [ ] A sealed key with one bit changed in either half does not open.
-- [ ] The stack used by signing and opening is measured and is below 512 KiB; otherwise `DEPTH` is raised.
+- [x] `vectors.py` checks the results without our code: ML-DSA-65 and ML-KEM-768 through the `openssl` command (3.5 or newer), the X-Wing combiner and seed expansion through `hashlib`. It first checks the published X-Wing vectors.
+- [x] A signature with one bit changed in either half is refused. So is one half taken from another message, and a valid Ed25519 half swapped under an unchanged ML-DSA half.
+- [x] A sealed key with one bit changed in either half does not open.
+- [x] The stack used by signing and opening is measured, and `DEPTH` is over twice that (240 KB of 1 MiB; a test measures it).
 
 ### M1. The vault
 
 Formats, membership, store, limits, export. The old functions are deleted.
 
-- [ ] All Rust tests pass. `Graph::load` and one-by-one `insert` still agree.
-- [ ] New tests: with 1,000 and with 5,000 computers added by a hostile one, `remove_device`, `rotate_recovery`, `apply` and `take_back_control` succeed, the last also with more than 64 heads and a file that is not current. Afterwards the user's other computer and the recovery file can read new data.
-- [ ] A `Reset` with a `Known` id that is not a member is refused, the same on every computer.
-- [ ] `cargo run --release -p voult-core --example budget` stays under 800 ms, on an otherwise idle computer.
-- [ ] `cargo tree -i x25519-dalek` shows it only below `hpke` and `x-wing`; nothing calls X25519 alone.
-- [ ] 100,000 cases of each nightly test pass, in no more CPU time than before.
+- [x] All Rust tests pass. `Graph::load` and one-by-one `insert` still agree.
+- [x] New tests: with 1,000 and with 5,000 computers added by a hostile one, `remove_device`, `rotate_recovery`, `apply` and `take_back_control` succeed, the last also with more than 64 heads and a file that is not current. Afterwards the user's other computer and the recovery file can read new data.
+- [x] A `Reset` with a `Known` id that is not a member is refused, the same on every computer.
+- [x] `cargo run --release -p voult-core --example budget` stays under 800 ms, on an otherwise idle computer.
+- [x] `cargo tree -i x25519-dalek` shows it only below `hpke` and `x-wing`; nothing calls X25519 alone.
+- [ ] 100,000 cases of each nightly test pass, in no more CPU time than before. *10,000 cases of each pass; the full number was not run.*
 
 ### M2. Between computers
 
 Joining, local network, mailbox limits.
 
-- [ ] `test_two_daemons.py`, `test_mailbox.py`, `test_sync.py`, `test_daemon_lan.py` pass.
-- [ ] A test client that offers only X25519 cannot connect. A capture of the handshake shows group `0x11ec`.
-- [ ] A test server sees `X25519MLKEM768` first in the offer of the client used for Drive and Dropbox.
-- [ ] By hand: join a second computer on the same network and through the fake cloud. Both show the same number, and an item saved on one appears on the other.
-- [ ] A log of 50,000 changes can be joined.
+- [x] `test_two_daemons.py`, `test_mailbox.py`, `test_sync.py`, `test_daemon_lan.py` pass.
+- [x] A test client that offers only X25519 cannot connect. A capture of the handshake shows group `0x11ec`.
+- [x] A test server sees `X25519MLKEM768` first in the offer of the client used for Drive and Dropbox.
+- [ ] By hand: join a second computer on the same network and through the fake cloud. Both show the same number, and an item saved on one appears on the other. *Not by hand: `test_walkthrough.py second` does it with two real daemons and the fake cloud, `test_daemon_lan.py` over a network.*
+- [ ] A log of 50,000 changes can be joined. *Not run.*
 
 ### M3. Fresh start and release
 
 Delete `adopt.rs`; `sign.sh`; CI jobs; documents.
 
-- [ ] With a **copy** of today's data directory, the new daemon starts, shows both vaults as Damaged, removes them, and creates a new one. Nothing panics.
-- [ ] `sign.sh` refuses an Ed25519 and an RSA-2048 key and accepts an RSA-4096 one.
-- [ ] The CI check fails when `testkit` is added to `voultd`'s normal dependencies.
+- [x] With a **copy** of today's data directory, the new daemon starts, shows both vaults as Damaged, removes them, and creates a new one. Nothing panics.
+- [x] `sign.sh` refuses an Ed25519 and an RSA-2048 key and accepts an RSA-4096 one.
+- [ ] The CI check fails when `testkit` is added to `voultd`'s normal dependencies. *CI is switched off, so the job is written but commented out.*
 
 ### M4. Hardening
 
-- [ ] Everything in `AGENTS.md`: CI commands, all end-to-end scripts, the fuzz targets, and `packaging/linux/test-vm.py`.
-- [ ] `memory.py` finds none of the four seeds, epoch keys or passwords after locking. It is first shown to find them while unlocked.
-- [ ] Create, restore from the recovery file, reset the password with it, replace it, remove a computer, take back control, export and import `.voult`: once each through the app.
-- [ ] A review of `crypto.rs`, `member.rs` and `vault.rs` by somebody who did not write them.
+- [ ] Everything in `AGENTS.md`: CI commands, all end-to-end scripts, the fuzz targets, and `packaging/linux/test-vm.py`. *Not run: `cargo audit`, lintian, shellcheck and coverage-guided fuzzing (not installed here), macOS.*
+- [x] `memory.py` finds none of the four seeds, epoch keys or passwords after locking. It is first shown to find them while unlocked.
+- [ ] Create, restore from the recovery file, reset the password with it, replace it, remove a computer, take back control, export and import `.voult`: once each through the app. *Only by the desktop tests, not by hand.*
+- [ ] A review of `crypto.rs`, `member.rs` and `vault.rs` by somebody who did not write them. *Open.*
 
 ---
 
@@ -334,3 +334,17 @@ Delete `adopt.rs`; `sign.sh`; CI jobs; documents.
 | iroh works with a provider that has one group (its documentation shows exactly this) | `tls-ring-ml-kem` offers the hybrid first, and the connection is closed if another group was chosen |
 | Google and Dropbox keep accepting the hybrid exchange | HTTPS falls back to X25519 and syncing goes on. What is sent is sealed. The sign-in token would have the old protection |
 | Web certificates stay on classical signatures for now | Outside our control; browsers and providers are moving |
+
+---
+
+## 9. Where the code differs
+
+| What | Why |
+|---|---|
+| A `Reset` writes no `Share`s itself: keys that do not fit are left to the caller, who shares afterwards. A merging `Reset` names the computers it can see by id; a root line key also brings in up to 200 staying computers with their keys | After a `Reset` its signer may not be allowed to write a `Share`. A computer that stays must not be out while the batch is half received |
+| Private keys used while joining run in `stack::wiped` | `memory.py` found the unpacked keys on the stack of a network thread, which has no loop that wipes |
+| Stack wipe 1 MiB, not 512 KiB | Room for a handler above the 240 KB of signing |
+| Mailbox join `MAX_LOG` 384 MiB, `MIN_FRAME` = one signature | The same reasons as in 3.2 |
+| `voult-core` itself has `opt-level = 2` in dev | The post-quantum code is generic and is compiled there; without it tests are about 25 times slower |
+| Test-only dependencies `noq` and the `hazmat` feature of `ed25519-dalek` | To see the handshake group, and to build half-valid signatures |
+| `test_extension.py` and `test_walkthrough.py` load a copy of the extension that asks for the host `app.voult.test` | Chrome prefers the host of an installed Voult package, so the tests did not test this tree |
