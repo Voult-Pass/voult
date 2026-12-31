@@ -2,11 +2,13 @@
 """Known-answer vectors for voult-core, -store and -sync, computed without any of
 their code.
 
-Run `python3 tests/vectors.py` (needs `cryptography` 44 or newer) and compare the
-output with the constants in voult-core's src/{crypto_tests,frame_tests,fold_tests,import/tests}.rs,
+Run `python3 tests/vectors.py` (needs `cryptography` 44 or newer and the `openssl`
+command 3.5 or newer, for ML-DSA and ML-KEM) and compare the output with the
+constants in voult-core's src/{crypto_tests,frame_tests,fold_tests,import/tests}.rs,
 voult-store's src/keys.rs and voult-sync's src/lib.rs and src/join_tests.rs. With
-`--write` it also writes testdata/export-v1.voult. The core formats are those of
-DESIGN.md sections 1 and 2. XChaCha20 and HPKE are written
+`--write` it also writes testdata/export-v1.voult and testdata/vectors/, which
+holds what is too long for a constant. The core formats are those of
+DESIGN.md sections 1 and 2. XChaCha20, X-Wing and HPKE are written
 out here from their specifications, and checked against the published vectors
 before anything is printed.
 """
@@ -16,7 +18,9 @@ import hmac
 import json
 import pathlib
 import struct
+import subprocess
 import sys
+import tempfile
 import unicodedata
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -87,28 +91,98 @@ def ed25519_public(seed):
     return Ed25519PrivateKey.from_private_bytes(seed).public_key().public_bytes_raw()
 
 
-def hpke_seal(recipient, ephemeral, info, aad, plain):
-    """RFC 9180 base mode, DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, ChaCha20-Poly1305."""
+def openssl(command, stdin=b"", want=None, **files):
+    """Runs openssl in an empty folder that holds `files`; returns its output, or
+    the file `want` that it wrote."""
+    with tempfile.TemporaryDirectory() as folder:
+        folder = pathlib.Path(folder)
+        for name, content in files.items():
+            (folder / name).write_bytes(content)
+        done = subprocess.run(["openssl", *command.split()], input=stdin, cwd=folder, capture_output=True)
+        assert done.returncode == 0, done.stderr.decode()
+        return done.stdout if want is None else ((folder / want).read_bytes(), done.stdout)
 
-    def labeled_extract(suite, salt, label, ikm):
-        return extract(salt, b"HPKE-v1" + suite + label + ikm)
 
-    def labeled_expand(suite, prk, label, context, length):
-        return expand(prk, struct.pack(">H", length) + b"HPKE-v1" + suite + label + context, length)
+def pq_private(kind, seed):
+    return openssl(f"genpkey -algorithm {kind} -pkeyopt hexseed:{seed.hex()}")
 
-    kem = b"KEM" + struct.pack(">H", 0x20)
-    enc = x25519_public(ephemeral)
-    dh = X25519PrivateKey.from_private_bytes(ephemeral).exchange(X25519PublicKey.from_public_bytes(recipient))
-    eae = labeled_extract(kem, b"", b"eae_prk", dh)
-    shared = labeled_expand(kem, eae, b"shared_secret", enc + recipient, 32)
 
-    suite = b"HPKE" + struct.pack(">HHH", 0x20, 0x01, 0x03)
+def pq_public(kind, seed):
+    """The bare public key: what follows the fixed DER header."""
+    size = {"ML-DSA-65": 1952, "ML-KEM-768": 1184}[kind]
+    return openssl("pkey -pubout -outform DER", stdin=pq_private(kind, seed))[-size:]
+
+
+def sign_public(ed, pq):
+    return ed25519_public(ed) + pq_public("ML-DSA-65", pq)
+
+
+def sign(ed, pq, context, message):
+    """Ed25519, then ML-DSA-65 over the same and the first signature. The crate
+    adds randomness to the second; here it is the deterministic variant."""
+    signed = context + message
+    first = Ed25519PrivateKey.from_private_bytes(ed).sign(signed)
+    second = openssl(
+        "pkeyutl -sign -rawin -in message -inkey key -pkeyopt deterministic:1 "
+        f"-pkeyopt hexcontext-string:{b'voult/1/hybrid'.hex()}",
+        message=signed + first,
+        key=pq_private("ML-DSA-65", pq),
+    )
+    assert len(second) == 3309
+    return first + second
+
+
+def xwing_seeds(private):
+    """draft-connolly-cfrg-xwing-kem: the ML-KEM seed and the X25519 key."""
+    expanded = hashlib.shake_256(private).digest(96)
+    return expanded[:64], expanded[64:]
+
+
+def xwing_public(private):
+    pq, x = xwing_seeds(private)
+    return pq_public("ML-KEM-768", pq) + x25519_public(x)
+
+
+def xwing_encapsulate(private, randomness):
+    """The shared secret and what is sent, for the public key of `private`."""
+    public = xwing_public(private)
+    pq_key = openssl("pkey -pubout", stdin=pq_private("ML-KEM-768", xwing_seeds(private)[0]))
+    ephemeral = randomness[32:]
+    ct_pq, ss_pq = openssl(
+        "pkeyutl -encap -pubin -inkey key -secret /dev/stdout -out sent "
+        f"-pkeyopt hexikme:{randomness[:32].hex()}",
+        want="sent",
+        key=pq_key,
+    )
+    ct_x, pk_x = x25519_public(ephemeral), public[1184:]
+    ss_x = X25519PrivateKey.from_private_bytes(ephemeral).exchange(X25519PublicKey.from_public_bytes(pk_x))
+    label = b"\\.//^\\"
+    return hashlib.sha3_256(ss_pq + ss_x + ct_x + pk_x + label).digest(), ct_pq + ct_x
+
+
+def hpke_key(kem_id, shared, info):
+    """RFC 9180 base mode with HKDF-SHA256 and ChaCha20-Poly1305: key and nonce."""
+    suite = b"HPKE" + struct.pack(">HHH", kem_id, 0x01, 0x03)
     context = b"\x00"
     context += labeled_extract(suite, b"", b"psk_id_hash", b"")
     context += labeled_extract(suite, b"", b"info_hash", info)
     secret = labeled_extract(suite, shared, b"secret", b"")
     key = labeled_expand(suite, secret, b"key", context, 32)
-    nonce = labeled_expand(suite, secret, b"base_nonce", context, 12)
+    return key, labeled_expand(suite, secret, b"base_nonce", context, 12)
+
+
+def labeled_extract(suite, salt, label, ikm):
+    return extract(salt, b"HPKE-v1" + suite + label + ikm)
+
+
+def labeled_expand(suite, prk, label, context, length):
+    return expand(prk, struct.pack(">H", length) + b"HPKE-v1" + suite + label + context, length)
+
+
+def hpke_seal(private, info, aad, plain):
+    """To the X-Wing public key of `private`, with fixed randomness."""
+    shared, enc = xwing_encapsulate(private, bytes([9]) * 64)
+    key, nonce = hpke_key(0x647A, shared, info)
     return enc + ChaCha20Poly1305(key).encrypt(nonce, plain, aad)
 
 
@@ -124,29 +198,51 @@ def check_published_vectors():
     assert sealed[24:40].hex() == "bd6d179d3e83d43b9576579493c0e939"
     assert sealed[-16:].hex() == "c0875924c1c7987947deafd8780acf49"
 
-    # RFC 9180, appendix A.2.1
-    out = hpke_seal(
-        bytes.fromhex("4310ee97d88cc1f088a5576c77ab0cf5c3ac797f3d95139c6c84b5429c59662a"),
-        bytes.fromhex("f4ec9b33b792c372c1d2c2063507b684ef925b8c75a42dbcbf57d63ccd381600"),
-        b"Ode on a Grecian Urn",
-        b"Count-0",
-        b"Beauty is truth, truth beauty",
-    )
-    assert out[:32].hex() == "1afa08d3dec047a643885163f1180476fa7ddb54c6a8029ea33f95796bf2ac4a"
-    assert out[32:].hex() == (
+    # RFC 9180, appendix A.2.1, for all of HPKE but the KEM.
+    ephemeral = bytes.fromhex("f4ec9b33b792c372c1d2c2063507b684ef925b8c75a42dbcbf57d63ccd381600")
+    recipient = bytes.fromhex("4310ee97d88cc1f088a5576c77ab0cf5c3ac797f3d95139c6c84b5429c59662a")
+    kem = b"KEM" + struct.pack(">H", 0x20)
+    enc = x25519_public(ephemeral)
+    dh = X25519PrivateKey.from_private_bytes(ephemeral).exchange(X25519PublicKey.from_public_bytes(recipient))
+    eae = labeled_extract(kem, b"", b"eae_prk", dh)
+    shared = labeled_expand(kem, eae, b"shared_secret", enc + recipient, 32)
+    key, nonce = hpke_key(0x20, shared, b"Ode on a Grecian Urn")
+    out = ChaCha20Poly1305(key).encrypt(nonce, b"Beauty is truth, truth beauty", b"Count-0")
+    assert out.hex() == (
         "1c5250d8034ec2b784ba2cfd69dbdb8af406cfe3ff938e131f0def8c8b60b4db"
         "21993c62ce81883d2dd1b51a28"
     )
+
+    # draft-connolly-cfrg-xwing-kem, appendix C, the first vector.
+    seed = bytes.fromhex("7f9c2ba4e88f827d616045507605853ed73b8093f6efbc88eb1a6eacfa66ef26")
+    randomness = bytes.fromhex(
+        "3cb1eea988004b93103cfb0aeefd2a686e01fa4a58e8a3639ca8a1e3f9ae57e2"
+        "35b8cc873c23dc62b8d260169afa2f75ab916a58d974918835d25e6a435085b2"
+    )
+    shared, sent = xwing_encapsulate(seed, randomness)
+    assert shared.hex() == "d2df0522128f09dd8e2c92b1e905c793d8f57a54c3da25861f10bf4ca613e384"
+    assert sha256(xwing_public(seed)).hex() == "2e816deebcd76c5c80d0cd2d174478871658e8e2ff42bc9d4a6e486372e856bb"
+    assert sha256(sent).hex() == "17cd532d657e44c897ca6583e548a5424fc70bf54f99515a4d2bcf99e3469f33"
 
 
 # -- fixed inputs, repeated in the Rust tests ---------------------------------
 
 SIGN, KEM, NET = bytes([1]) * 32, bytes([2]) * 32, bytes([3]) * 32
+SIGN_PQ = bytes([13]) * 32
 EPOCH_KEY = bytes([4]) * 32
 NONCE = bytes([5]) * 24
 RECOVERY_SECRET = bytes(range(20))
 PASSWORD = "Pässwörd \ufb01 \u2460 \uff21"
 SALT = bytes(range(16))
+
+
+def write(name, value):
+    """Too long for a constant: a file, and its hash to compare by eye."""
+    show(f"{name} sha256", sha256(value))
+    if "--write" in sys.argv[1:]:
+        folder = pathlib.Path(__file__).parent.parent / "testdata" / "vectors"
+        folder.mkdir(exist_ok=True)
+        (folder / f"{name}.bin").write_bytes(value)
 
 
 def show(name, value):
@@ -168,8 +264,7 @@ def frame(vault_id, kind, author, parents, depth, epoch, created_ms, body_of):
     header += varint(created_ms)
     body = body_of(header)
     signed = header + varint(len(body)) + body
-    signature = Ed25519PrivateKey.from_private_bytes(SIGN).sign(b"voult/1/frame" + signed)
-    return signed + signature
+    return signed + sign(SIGN, SIGN_PQ, b"voult/1/frame", signed)
 
 
 def join_vectors(pubs):
@@ -192,7 +287,7 @@ def join_vectors(pubs):
 
 def export_file():
     """A .voult export of one item in one folder, for the fixed recovery secret."""
-    recovery_kem = x25519_public(hkdf32(RECOVERY_SECRET, "voult/1/recovery-kem"))
+    recovery_kem = hkdf32(RECOVERY_SECRET, "voult/1/recovery-kem")
     folder = (bytes([7]) * 16).hex()
     item = {
         "kind": "login",
@@ -210,7 +305,7 @@ def export_file():
     plain = json.dumps({"items": [item], "folders": [[folder, "Work"]]}).encode()
     header = b"VOULTEXP\x01" + bytes([6]) * 32
     key = bytes([12]) * 32
-    sealed = hpke_seal(recovery_kem, bytes([9]) * 32, b"voult/1/export-key", header, key)
+    sealed = hpke_seal(recovery_kem, b"voult/1/export-key", header, key)
     out = header + struct.pack("<H", len(sealed)) + sealed
     return out + xchacha_seal(key, NONCE, out, plain)
 
@@ -227,10 +322,10 @@ def store_vectors(device, device_id):
     # postcard: the salt, three varints, then the length-prefixed sealed root.
     show("password slot", SALT + b"".join(map(varint, params)) + varint(len(sealed)) + sealed)
 
-    recovery_kem = x25519_public(hkdf32(RECOVERY_SECRET, "voult/1/recovery-kem"))
-    show("recovery slot", hpke_seal(recovery_kem, bytes([9]) * 32, b"voult/1/recovery-slot", device_id, root))
-    show("device pubs", b"".join(device))
-    show("device keys", xchacha_seal(derive(root, "device-keys"), NONCE, vault_id, SIGN + KEM + NET))
+    recovery_kem = hkdf32(RECOVERY_SECRET, "voult/1/recovery-kem")
+    write("recovery-slot", hpke_seal(recovery_kem, b"voult/1/recovery-slot", device_id, root))
+    write("device-pubs", b"".join(device))
+    show("device keys", xchacha_seal(derive(root, "device-keys"), NONCE, vault_id, SIGN + SIGN_PQ + KEM + NET))
     show("secret/token", xchacha_seal(derive(root, "local-secret"), NONCE, b"token", b"s3cret"))
 
 
@@ -244,18 +339,19 @@ def main():
         raw = Argon2id(salt=SALT, length=32, iterations=passes, lanes=lanes, memory_cost=memory).derive(nfkd)
         show(f"password key ({name})", derive(raw, "password-slot"))
 
-    device = (ed25519_public(SIGN), x25519_public(KEM), ed25519_public(NET))
+    device = (sign_public(SIGN, SIGN_PQ), xwing_public(KEM), ed25519_public(NET))
     device_id = sha256(b"voult/1/device", *device)
-    show("device sign pub", device[0])
-    show("device kem pub", device[1])
+    show("device sign pub sha256", sha256(device[0]))
+    show("device kem pub sha256", sha256(device[1]))
     show("device net pub", device[2])
     show("device id", device_id)
 
     recovery_sign = hkdf32(RECOVERY_SECRET, "voult/1/recovery-sign")
     recovery_kem = hkdf32(RECOVERY_SECRET, "voult/1/recovery-kem")
-    recovery = (ed25519_public(recovery_sign), x25519_public(recovery_kem))
-    show("recovery sign pub", recovery[0])
-    show("recovery kem pub", recovery[1])
+    recovery_sign_pq = hkdf32(RECOVERY_SECRET, "voult/1/recovery-sign-pq")
+    recovery = (sign_public(recovery_sign, recovery_sign_pq), xwing_public(recovery_kem))
+    show("recovery sign pub sha256", sha256(recovery[0]))
+    show("recovery kem pub sha256", sha256(recovery[1]))
     show("recovery id", sha256(b"voult/1/recovery-id", *recovery))
 
     epoch_id = sha256(b"voult/1/epoch", EPOCH_KEY)
@@ -267,15 +363,9 @@ def main():
     cosign = b"".join(bytes([n]) * 32 for n in (6, 7, 8, 9))
     cosign += sha256(bytes([10]) * 32, bytes([11]) * 32)
     show("cosign message", cosign)
-    show(
-        "cosign signature",
-        Ed25519PrivateKey.from_private_bytes(recovery_sign).sign(b"voult/1/cosign" + cosign),
-    )
+    write("cosign-signature", sign(recovery_sign, recovery_sign_pq, b"voult/1/cosign", cosign))
     show("seal(EPOCH_KEY, NONCE, 'aad', 'plain')", xchacha_seal(EPOCH_KEY, NONCE, b"aad", b"plain"))
-    show(
-        "sealed epoch key",
-        hpke_seal(device[1], bytes([9]) * 32, b"voult/1/epoch-seal", epoch_id + device_id, EPOCH_KEY),
-    )
+    write("sealed-epoch-key", hpke_seal(KEM, b"voult/1/epoch-seal", epoch_id + device_id, EPOCH_KEY))
 
     def data_body(header):
         plain = b"hello"
@@ -285,12 +375,10 @@ def main():
     data = frame(
         bytes([6]) * 32, 1, device_id, [bytes([7]) * 32], 1, epoch_id, 1_700_000_000_000, data_body
     )
-    show("data frame", data)
-    show("data frame hash", sha256(data))
+    write("data-frame", data)
 
     member = frame(bytes(32), 0, device_id, [], 0, None, 0, lambda _: b"abc")
-    show("genesis frame", member)
-    show("genesis frame hash", sha256(member))
+    write("genesis-frame", member)
 
     join_vectors(device)
     show("sync vault tag", sha256(b"voult/1/tag", bytes([6]) * 32)[:8])

@@ -1,18 +1,19 @@
 //! The resolver on hand-made graphs, without signatures. One test per rule.
 
 use super::*;
+use crate::crypto::KEM_PUB;
 
 /// Ids of the recovery keys and computers used here.
 fn rec(n: u8) -> RecoveryPubs {
     RecoveryPubs {
-        sign: [n; 32],
-        kem: [n; 32],
+        sign: Public::new([n; SIGN_PUB]),
+        kem: Public::new([n; KEM_PUB]),
     }
 }
 fn dev(n: u8) -> DevicePubs {
     DevicePubs {
-        sign: [n; 32],
-        kem: [n; 32],
+        sign: Public::new([n; SIGN_PUB]),
+        kem: Public::new([n; KEM_PUB]),
         net: [n; 32],
     }
 }
@@ -183,7 +184,7 @@ fn rotate(new: u8, old: Option<u8>) -> MemberOp {
         sealed: vec![],
         cosign: old.map(|old| Cosign {
             old: k(old),
-            signature: vec![0; 64],
+            signature: vec![0; SIGNATURE],
         }),
     }
 }
@@ -192,7 +193,7 @@ fn reset(members: &[u8]) -> MemberOp {
 }
 fn keeping(members: &[u8], keep: Vec<PrincipalId>) -> MemberOp {
     MemberOp::Reset {
-        members: members.iter().map(|&n| dev(n)).collect(),
+        members: members.iter().map(|&n| ResetMember::New(dev(n))).collect(),
         keep,
         epoch: epoch(250),
         sealed: vec![],

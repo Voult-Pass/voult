@@ -18,24 +18,26 @@ SQLite: WAL, `synchronous=FULL`, `foreign_keys=ON`, `secure_delete=ON`. A reply 
 | Table | Columns |
 |---|---|
 | `frames` | `seq INTEGER PRIMARY KEY`, `hash BLOB UNIQUE`, `bytes BLOB` |
-| `pending` | `hash BLOB PRIMARY KEY`, `peer TEXT`, `bytes BLOB`. At most 10,000 and 32 MiB per peer, oldest dropped first; the whole mailbox counts as one peer |
+| `pending` | `hash BLOB PRIMARY KEY`, `peer TEXT`, `bytes BLOB`. At most 10,000 and 64 MiB per peer, oldest dropped first; the whole mailbox counts as one peer |
 | `local` | `key TEXT PRIMARY KEY`, `value BLOB`: the slots and settings below |
 
 `frames` also has the `noted` and `shown` marks of core DESIGN 4.8. The engine writes frames only through `engine/ledger.rs`, which holds the store and hands it out read-only: every write notes what counted and checks `state/standing` for an undone "Take back control".
 
 Those are the tables of `vault.db`. Its `local` keys: `vault_id`, `device_pubs`, `device_keys` (sealed), `password_slot`, `recovery_slot`, `secret/<name>` (sealed: cloud tokens), `state/<name>` (non-secret sync state).
 
-The vault directories are the truth about which vaults there are; `computer.db` only labels them. It is made with the first vault and deleted with the last, so a computer without a vault has nothing on disk. If it is lost or cannot be written, no vault is lost: each is called "Vault" until it is next unlocked, and browsers have to be approved again. The one `vault.db` of an older Voult is moved to its place at start (`voult_store::adopt`), before anything is opened.
+The vault directories are the truth about which vaults there are; `computer.db` only labels them. It is made with the first vault and deleted with the last, so a computer without a vault has nothing on disk. If it is lost or cannot be written, no vault is lost: each is called "Vault" until it is next unlocked, and browsers have to be approved again.
 
 Nothing readable about a vault is stored except its name, in `computer.db`, so that a locked vault can be told from another: no titles, addresses, names of computers or folders. Names are never logged. Browser names ("Chrome") and settings are plain.
 
 ## 2. Local keys
 
 - Local root `R`: 32 random bytes, only ever in memory while unlocked.
+- Device keys: four 32-byte seeds, `sign`, `sign_pq`, `kem`, `net` (core DESIGN 1). The pages of `R` and of the four seeds, five in all, are locked into memory.
 - `device_keys` = `seal(derive(R, "device-keys"), aad = vault id, postcard(DeviceKeys))`. `secret/<name>` = `seal(derive(R, "local-secret"), aad = name, ..)`.
 - Password slot: `{salt, params, sealed = seal(password_key, aad = "voult/1/password-slot" ‖ salt ‖ params, R)}`.
-- Recovery slot: `hpke_seal(recovery.kem, "voult/1/recovery-slot", aad = device id, R)`. Rewritten when the current recovery key changes. It is only written to a key that the resolved membership says is current.
+- Recovery slot: `hpke_seal(recovery.kem, "voult/1/recovery-slot", aad = device id, R)`, with X-Wing (core DESIGN 1). Rewritten when the current recovery key changes. It is only written to a key that the resolved membership says is current.
 - Unlock: password → password slot → R → device keys → epoch keys from the log.
+- Budget: 800 ms for 20,000 changes, without Argon2id.
 - Changing the password, on the computer where it happens: new salt, new R, reseal `device_keys` and every `secret/*`, new password and recovery slots, and the `PasswordSet` frame, all in one transaction.
 - A `PasswordSet` from another computer that differs from the slot: re-encrypt the same R under the new key, and show `PasswordChangedElsewhere`.
 - `ResetPassword`: the recovery file opens the recovery slot. Then as for changing the password.

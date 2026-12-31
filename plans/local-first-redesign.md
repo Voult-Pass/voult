@@ -253,13 +253,13 @@ Versions checked on crates.io on 2026-12-24.
 |---|---|
 | Password hashing | `argon2` 0.6 |
 | Encryption | `chacha20poly1305` 0.11 (XChaCha20-Poly1305) |
-| Signatures | `ed25519-dalek` 3 |
-| Sealing to a public key | `hpke` 0.15, default features off, `x25519` + `chacha` + `alloc` + `getrandom` |
+| Signatures | `ed25519-dalek` 3 and `ml-dsa` 0.1.3; both signatures must verify |
+| Sealing to a public key | `hpke` 0.15.3, default features off, `mlkem` (X-Wing: ML-KEM-768 with X25519) + `x25519` + `chacha` + `alloc` + `getrandom` |
 | Hash, KDF | `sha2`, `hkdf` 0.13 |
 | Memory hygiene | `zeroize`, `region` (page locking) |
 | Encoding | `postcard` for frames, `serde_json` for IPC |
 | Storage | `rusqlite` 0.44, bundled SQLite |
-| Local network | `iroh` 1.7 (`presets::Minimal`, relays disabled), `swarm-discovery` 0.6 behind our own iroh address lookup (see M0 results) |
+| Local network | `iroh` 1.7 (`presets::Minimal`, relays disabled, `tls-aws-lc-rs` with `X25519MLKEM768` only), `swarm-discovery` 0.6 behind our own iroh address lookup (see M0 results) |
 | HTTP | `reqwest` 0.13 |
 | UI | `gpui` 0.3 + `gpui_platform` 0.3 with its `wayland` and `x11` features, `gpui-component` 1.1 (pins `gpui =0.3.0`) |
 | Tray on Linux | `ksni` 0.3 (pure D-Bus; removes the GTK/libappindicator dependency of `launcher/`) |
@@ -280,13 +280,13 @@ All derivations use HKDF-SHA256 with distinct labels, prefixed `voult/1/`.
 
 | Key | What it is | Where it lives |
 |---|---|---|
-| **Device keys** | Three independent random keypairs: `sign` (Ed25519), `kem` (X25519), `net` (Ed25519, transport identity) | Sealed under the local root |
+| **Device keys** | Four independent random 32-byte seeds: `sign` (Ed25519) and `sign_pq` (ML-DSA-65), which sign together, `kem` (X-Wing), `net` (Ed25519, transport identity) | Sealed under the local root |
 | **Local root** | Random 32 bytes per computer | Never stored in the clear |
 | **Password slot** | Local root encrypted under the password key | SQLite |
 | **Recovery slot** | Local root sealed to the recovery **public** key | SQLite. Can be created without the recovery file present |
 | **Password key** | `Argon2id(password, salt)`, then HKDF | Derived on unlock; also carried encrypted in the log (5.2) |
 | **Epoch key** (the "vault key" in the pictures) | Random 32 bytes that encrypts vault data. A new one is made on every removal | Sealed to each member and to the recovery public key |
-| **Recovery secret** | 160 random bits, in the PDF only | The user's file. HKDF derives an Ed25519 and an X25519 keypair from it |
+| **Recovery secret** | 160 random bits, in the PDF only | The user's file. HKDF derives an Ed25519, an ML-DSA-65 and an X-Wing keypair from it |
 
 **Argon2id parameters:** 256 MiB, 3 passes, 4 lanes, 16-byte salt. Native code does not need the 19/32/64 MiB browser ladder in `packages/vault-core/src/kdf.ts`. Parameters are stored with the salt so they can be raised later. Readers reject anything below 64 MiB / 3 passes, so a tampered file cannot weaken them.
 
@@ -309,7 +309,7 @@ The salt and parameters are shared by all of a user's computers. Changing the pa
 
 ### 5.3 What is available while locked
 
-Locking erases the local root, epoch keys, `sign`, `kem`, the password key and all decrypted data. The daemon keeps the `net` key, the member list and cloud tokens **in memory only**, so encrypted frames still move. After a restart, sync resumes at the first unlock.
+Locking erases the local root, epoch keys, `sign`, `sign_pq`, `kem`, the password key and all decrypted data. The daemon keeps the `net` key, the member list and cloud tokens **in memory only**, so encrypted frames still move. After a restart, sync resumes at the first unlock.
 
 ---
 
@@ -328,7 +328,7 @@ struct Frame {
     epoch: Option<EpochId>, // Data only
     created_ms: u64,        // display only, never used for ordering
     body: Vec<u8>,          // Member: plain. Data: XChaCha20-Poly1305
-    signature: [u8; 64],    // over every byte above
+    signature: [u8; 3373],  // Ed25519 and ML-DSA-65, over every byte above
 }
 ```
 
@@ -377,11 +377,11 @@ Every rule is a function of the frame *set*, not of arrival order. That is the p
 
 ### 6.4 No log compaction in the first release
 
-A login edit is well under 1 KB, so heavy use is a few MB per year. The complete log stays on disk.
+A login edit is about 4 KB, most of it signature, so heavy use is some tens of MB per year. The complete log stays on disk.
 
 **Honest consequence:** "Delete permanently" removes an item from Voult everywhere, but its encrypted bytes remain in the log. The confirmation text says so, and advises changing the password if it matters.
 
-Performance budget: 20,000 frames decrypt and fold in under 500 ms, excluding Argon2id. If that is missed, add a local cache sealed under the local root. It is not a format change.
+Performance budget: 20,000 frames decrypt and fold in under 800 ms, excluding Argon2id. If that is missed, add a local cache sealed under the local root. It is not a format change.
 
 ---
 

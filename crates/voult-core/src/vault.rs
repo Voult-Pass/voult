@@ -6,15 +6,15 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::crypto::{
-    CryptoError, DeviceKeys, DevicePubs, EpochKey, PasswordRecord, Principal, RecoveryKeys,
-    RecoverySecret, SealedEpochKey,
+    CryptoError, DeviceKeys, DevicePubs, EpochKey, KEM_PUB, PasswordRecord, Principal, Public,
+    RecoveryKeys, RecoverySecret, SealedEpochKey,
 };
 use crate::fold::{Opened, State};
-use crate::frame::{Frame, FrameError, FrameKind, Header, MAX_PARENTS, VERSION};
+use crate::frame::{Frame, FrameError, FrameKind, Header, MAX_FRAME, MAX_PARENTS, VERSION};
 use crate::graph::{Graph, Insert, Reject};
 use crate::ids::{EpochId, FolderId, FrameHash, PrincipalId, VaultId};
 use crate::items::{DEFAULT_FOLDER_NAME, DEFAULT_VAULT_NAME, normalize_name};
-use crate::member::{Cosign, MAX_KEEP, MemberOp, Membership};
+use crate::member::{Cosign, MAX_KEEP, MemberOp, Membership, ResetMember};
 use crate::ops::{self, Op, Value};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -114,8 +114,16 @@ pub fn receive_into(graph: &mut Graph, frames: Vec<Frame>) -> Received {
     received
 }
 
-/// Sealed keys per member frame, far enough below the 1 MiB limit.
-const SEALED_PER_FRAME: usize = 4000;
+/// Sealed keys per member frame: half a frame. A log can hold any number of
+/// computers that somebody added, so every operation that seals to all of them
+/// takes this many and leaves the others to `Share`s ([`Draft::sealing`]).
+const SEALED_PER_FRAME: usize = 400;
+
+/// More than a sealed key takes in a frame.
+const SEALED_SIZE: usize = 1280;
+
+/// Computers a merging `Reset` brings in with their keys: 650 KB.
+const NEW_PER_MERGE: usize = 200;
 
 /// Frames being written. Nothing touches the graph until `commit`, so a failure
 /// on the way leaves the vault as it was.
@@ -131,18 +139,16 @@ impl Draft {
     /// Builds on every head, so the new frames have seen everything here.
     /// `signer` writes merge frames if there are more heads than one frame takes.
     fn new(graph: &Graph, signer: &impl Principal, now_ms: u64) -> Result<Self, VaultError> {
-        // An empty `Share` is the one frame that needs no key and says nothing.
-        let merge = MemberOp::Share { sealed: Vec::new() };
-        Self::merging(graph, signer, &merge, now_ms)
+        let mut draft = Self::unmerged(graph, signer.id(), now_ms);
+        while draft.parents.len() > MAX_PARENTS {
+            // An empty `Share` is the one frame that needs no key and says nothing.
+            draft.merge(&MemberOp::Share { sealed: Vec::new() }, signer)?;
+        }
+        Ok(draft)
     }
 
-    /// [`Draft::new`] with the operation merge frames carry.
-    fn merging(
-        graph: &Graph,
-        signer: &impl Principal,
-        merge: &MemberOp,
-        now_ms: u64,
-    ) -> Result<Self, VaultError> {
+    /// With every head as a parent, which can be too many for a frame.
+    fn unmerged(graph: &Graph, signer: PrincipalId, now_ms: u64) -> Self {
         let mut parents: Vec<(FrameHash, u64)> = graph
             .heads()
             .iter()
@@ -150,20 +156,22 @@ impl Draft {
             .collect();
         parents.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
         if parents.len() > MAX_PARENTS {
-            graph.cover_members_first(&mut parents, signer.id());
+            graph.cover_members_first(&mut parents, signer);
         }
-        let mut draft = Self {
+        Self {
             vault_id: graph.vault_id(),
             parents,
             now_ms,
             frames: Vec::new(),
-        };
-        while draft.parents.len() > MAX_PARENTS {
-            let rest = draft.parents.split_off(MAX_PARENTS);
-            draft.member(merge, signer)?;
-            draft.parents.extend(rest);
         }
-        Ok(draft)
+    }
+
+    /// Writes a frame with `op` that takes the place of the first parents.
+    fn merge(&mut self, op: &MemberOp, signer: &impl Principal) -> Result<(), VaultError> {
+        let rest = self.parents.split_off(self.parents.len().min(MAX_PARENTS));
+        self.member(op, signer)?;
+        self.parents.extend(rest);
+        Ok(())
     }
 
     fn header(&self, kind: FrameKind, author: PrincipalId, epoch: Option<EpochId>) -> Header {
@@ -195,6 +203,19 @@ impl Draft {
         let header = self.header(FrameKind::Member, signer.id(), None);
         self.push(Frame::sign_member(header, &op.encode(), signer)?);
         Ok(())
+    }
+
+    /// The operation `op` makes of the first of the `sealed` keys, then `Share`s
+    /// with the others. The signer must still be allowed to write after `op`.
+    fn sealing(
+        &mut self,
+        mut sealed: Vec<SealedEpochKey>,
+        signer: &impl Principal,
+        op: impl FnOnce(Vec<SealedEpochKey>) -> MemberOp,
+    ) -> Result<(), VaultError> {
+        let rest = sealed.split_off(sealed.len().min(SEALED_PER_FRAME));
+        self.member(&op(sealed), signer)?;
+        self.shares(&rest, signer)
     }
 
     /// `Share` frames for keys that did not fit into the operation before them.
@@ -272,19 +293,6 @@ impl Draft {
     }
 }
 
-/// The sealed keys a member operation carries.
-fn sealed_keys(op: &MemberOp) -> &[SealedEpochKey] {
-    match op {
-        MemberOp::Genesis { sealed, .. }
-        | MemberOp::Add { sealed, .. }
-        | MemberOp::Remove { sealed, .. }
-        | MemberOp::Epoch { sealed, .. }
-        | MemberOp::Share { sealed }
-        | MemberOp::Reset { sealed, .. }
-        | MemberOp::RotateRecovery { sealed, .. } => sealed,
-    }
-}
-
 fn member_ops<'a>(
     graph: &'a Graph,
     hashes: &'a [FrameHash],
@@ -305,7 +313,7 @@ fn harvest(
 ) {
     let id = who.id();
     for op in member_ops(graph, hashes) {
-        for sealed in sealed_keys(&op) {
+        for sealed in op.sealed() {
             if sealed.recipient == id
                 && !into.contains_key(&sealed.epoch)
                 && let Ok(key) = sealed.open(who)
@@ -331,15 +339,20 @@ fn refused_recovery(graph: &Graph, id: PrincipalId) -> VaultError {
     }
 }
 
-/// The members and the current recovery key, as `(id, kem public key)`.
-fn audience(membership: &Membership) -> Vec<(PrincipalId, [u8; 32])> {
+/// Somebody to seal to, and the key to do it with.
+type Recipient = (PrincipalId, Public<KEM_PUB>);
+
+fn recipients(members: &BTreeMap<PrincipalId, DevicePubs>) -> Vec<Recipient> {
+    let members = members.iter();
+    members.map(|(id, m)| (*id, m.kem.clone())).collect()
+}
+
+/// The members and the current recovery key.
+fn audience(membership: &Membership) -> Vec<Recipient> {
+    let mut to = recipients(&membership.members);
     let recovery = membership.current_recovery();
-    membership
-        .members
-        .iter()
-        .map(|(id, device)| (*id, device.kem))
-        .chain(recovery.map(|key| (key.id(), key.kem)))
-        .collect()
+    to.extend(recovery.map(|key| (key.id(), key.kem.clone())));
+    to
 }
 
 fn current_id(membership: &Membership) -> Option<PrincipalId> {
@@ -349,16 +362,21 @@ fn current_id(membership: &Membership) -> Option<PrincipalId> {
 /// A fresh epoch key sealed to all of `to`. A computer with an unusable public
 /// key is left out, or one bad entry would stop everybody from writing; a bad
 /// `recovery` key is an error.
+///
+/// `own` and `recovery` come first. The operation itself then has them, also if
+/// there are too many computers for one frame and only a part of a batch arrives.
 fn new_epoch(
-    to: &[(PrincipalId, [u8; 32])],
+    mut to: Vec<Recipient>,
+    own: PrincipalId,
     recovery: Option<PrincipalId>,
 ) -> Result<(EpochKey, Vec<SealedEpochKey>), VaultError> {
+    to.sort_by_key(|(id, _)| (*id != own, Some(*id) != recovery));
     let key = EpochKey::random();
     let mut sealed = Vec::with_capacity(to.len());
     for (id, kem) in to {
-        match SealedEpochKey::seal(&key, *id, kem) {
+        match SealedEpochKey::seal(&key, id, &kem) {
             Ok(entry) => sealed.push(entry),
-            Err(e) if Some(*id) == recovery => return Err(e.into()),
+            Err(e) if Some(id) == recovery => return Err(e.into()),
             Err(_) => {}
         }
     }
@@ -368,7 +386,7 @@ fn new_epoch(
 fn seal_all<'a>(
     keys: impl Iterator<Item = &'a EpochKey>,
     to: PrincipalId,
-    kem: &[u8; 32],
+    kem: &Public<KEM_PUB>,
 ) -> Result<Vec<SealedEpochKey>, VaultError> {
     keys.map(|key| SealedEpochKey::seal(key, to, kem).map_err(Into::into))
         .collect()
@@ -390,9 +408,12 @@ fn usable_epoch(membership: &Membership, keys: &BTreeMap<EpochId, EpochKey>) -> 
 ///
 /// Fails with `RecoveryReplaced` should the log not make a root line key's
 /// `Reset` the base. One that has seen every frame always is, so this is a guard.
+///
+/// On an error the graph may already hold merge frames: the caller drops it.
 fn write_reset(
     graph: &mut Graph,
     recovery: &RecoveryKeys,
+    own: PrincipalId,
     members: BTreeMap<PrincipalId, DevicePubs>,
     history: BTreeSet<PrincipalId>,
     keys: &BTreeMap<EpochId, EpochKey>,
@@ -401,13 +422,79 @@ fn write_reset(
     if history.len() > MAX_KEEP {
         return Err(VaultError::TooLarge);
     }
-    let to: Vec<(PrincipalId, [u8; 32])> = members.iter().map(|(id, m)| (*id, m.kem)).collect();
-    let (key, mut sealed) = new_epoch(&to, None)?;
-    // Older keys for whoever may lack them: a new computer.
+    let signer = recovery.id();
+    let is_base = graph.membership().on_root_line(&signer);
+    let to = recipients(&members);
+    let (key, mut sealed) = new_epoch(to.clone(), own, None)?;
+
+    // Only the current key may merge heads with a `Share`. Any other merges with
+    // `Reset`s that keep every member its own view has, so they set nothing
+    // aside. The first follows the frames that decide membership, as far as one
+    // frame can (`Graph::cover_members_first`).
+    let mut draft = if current_id(graph.membership()) == Some(signer) {
+        Draft::new(graph, recovery, now_ms)?
+    } else {
+        let mut draft = Draft::unmerged(graph, signer, now_ms);
+        while draft.parents.len() > MAX_PARENTS {
+            let parents = draft.parents.iter().take(MAX_PARENTS);
+            let parents: Vec<FrameHash> = parents.map(|p| p.0).collect();
+            let seen = graph.members_seen_by(&parents);
+            // Whoever stays is brought along even where this frame has not seen
+            // it join, so that it is never out while the batch is half received.
+            // Only a root line key can do that; the last `Reset` lists them all.
+            let unseen = members
+                .iter()
+                .filter(|(id, _)| is_base && !seen.contains(id));
+            let unseen = unseen.map(|(_, device)| ResetMember::New(device.clone()));
+            let merge = MemberOp::Reset {
+                members: (unseen.take(NEW_PER_MERGE))
+                    .chain(seen.iter().copied().map(ResetMember::Known))
+                    .collect(),
+                keep: Vec::new(),
+                epoch: key.id(),
+                sealed: Vec::new(),
+            };
+            draft.merge(&merge, recovery)?;
+            // The next one's view contains this frame, so it has to be there.
+            if let Some(frame) = draft.frames.last() {
+                let refused = |_| VaultError::CannotTakeBack;
+                graph.insert(frame.clone()).map_err(refused)?;
+            }
+        }
+        draft
+    };
+
+    // The last `Reset` follows every frame, so its own view is this.
     let membership = graph.membership();
-    for (epoch, old) in keys {
+    let mut listed = Vec::with_capacity(members.len());
+    for (id, device) in members {
+        listed.push(if membership.is_member(&id) {
+            ResetMember::Known(id)
+        } else if is_base {
+            ResetMember::New(device)
+        } else {
+            // Said, rather than leaving out somebody the user chose.
+            return Err(VaultError::CannotTakeBack);
+        });
+    }
+    let mut reset = MemberOp::Reset {
+        members: listed,
+        keep: history.into_iter().collect(),
+        epoch: key.id(),
+        sealed: Vec::new(),
+    };
+    // Keys that do not fit are left to the caller's sharing: after the `Reset`
+    // the signer may not be allowed to write a `Share`. A few KB are for the
+    // header and the signature.
+    let room = MAX_FRAME.saturating_sub(reset.encode().len() + 8192) / SEALED_SIZE;
+    let room = room.min(SEALED_PER_FRAME);
+    // Older keys for whoever may lack them: a new computer.
+    'full: for (epoch, old) in keys {
         let has = membership.recipients.get(epoch);
         for (who, kem) in &to {
+            if sealed.len() >= room {
+                break 'full;
+            }
             if !has.is_some_and(|has| has.contains(who))
                 && let Ok(entry) = SealedEpochKey::seal(old, *who, kem)
             {
@@ -415,36 +502,10 @@ fn write_reset(
             }
         }
     }
-    // Older keys that do not fit are left to the caller's sharing: after the
-    // `Reset` the signer may not be allowed to write a `Share`.
-    sealed.truncate(SEALED_PER_FRAME);
-    let is_base = membership.on_root_line(&recovery.id());
-
-    // Only the current key may merge heads with a `Share`. Any other merges with
-    // `Reset`s that keep every member: the first one covers the member frames,
-    // so it sets nothing aside.
-    let merge = if current_id(membership) == Some(recovery.id()) {
-        MemberOp::Share { sealed: Vec::new() }
-    } else {
-        let now = membership.members.values().copied().collect::<Vec<_>>();
-        MemberOp::Reset {
-            members: if now.is_empty() {
-                members.values().copied().collect()
-            } else {
-                now
-            },
-            keep: Vec::new(),
-            epoch: key.id(),
-            sealed: Vec::new(),
-        }
-    };
-    let mut draft = Draft::merging(graph, recovery, &merge, now_ms)?;
-    let reset = MemberOp::Reset {
-        members: members.into_values().collect(),
-        keep: history.into_iter().collect(),
-        epoch: key.id(),
-        sealed,
-    };
+    sealed.truncate(room);
+    if let MemberOp::Reset { sealed: slot, .. } = &mut reset {
+        *slot = sealed;
+    }
     draft.member(&reset, recovery)?;
     let hash = draft.frames.last().map(Frame::hash);
     let frames = draft.commit(graph)?;
@@ -462,11 +523,9 @@ fn write_add(
     keys: &BTreeMap<EpochId, EpochKey>,
     now_ms: u64,
 ) -> Result<Vec<Frame>, VaultError> {
-    let mut sealed = seal_all(keys.values(), device.id(), &device.kem)?;
-    let rest = sealed.split_off(sealed.len().min(SEALED_PER_FRAME));
+    let sealed = seal_all(keys.values(), device.id(), &device.kem)?;
     let mut draft = Draft::new(graph, recovery, now_ms)?;
-    draft.member(&MemberOp::Add { device, sealed }, recovery)?;
-    draft.shares(&rest, recovery)?;
+    draft.sealing(sealed, recovery, |sealed| MemberOp::Add { device, sealed })?;
     draft.commit(graph)
 }
 
@@ -494,7 +553,7 @@ impl Vault {
         let key = EpochKey::random();
         let op = MemberOp::Genesis {
             recovery: recovery.pubs(),
-            first_device: pubs,
+            first_device: pubs.clone(),
             epoch: key.id(),
             sealed: vec![
                 SealedEpochKey::seal(&key, pubs.id(), &pubs.kem)?,
@@ -608,7 +667,7 @@ impl Vault {
     /// stay together (one folder deletion) are passed in one call and stay in one
     /// frame when they fit. Creates a clean epoch first when none is usable.
     pub fn apply(&mut self, ops: Vec<Op>, now_ms: u64) -> Result<Vec<Frame>, VaultError> {
-        self.member_id()?;
+        let own = self.member_id()?;
         if ops.is_empty() {
             return Ok(Vec::new());
         }
@@ -619,12 +678,12 @@ impl Vault {
             Some(key) => key,
             None => {
                 let recovery = current_id(membership);
-                let (key, sealed) = new_epoch(&audience(membership), recovery)?;
-                let op = MemberOp::Epoch {
-                    epoch: key.id(),
+                let (key, sealed) = new_epoch(audience(membership), own, recovery)?;
+                let epoch = key.id();
+                draft.sealing(sealed, &self.device, |sealed| MemberOp::Epoch {
+                    epoch,
                     sealed,
-                };
-                draft.member(&op, &self.device)?;
+                })?;
                 created = Some(key.clone());
                 key
             }
@@ -649,7 +708,7 @@ impl Vault {
             return Ok(Vec::new());
         }
         let membership = self.graph.membership();
-        let to: BTreeMap<PrincipalId, [u8; 32]> = audience(membership).into_iter().collect();
+        let to: BTreeMap<PrincipalId, Public<KEM_PUB>> = audience(membership).into_iter().collect();
         let sealed: Vec<SealedEpochKey> = membership
             .missing_shares()
             .into_iter()
@@ -673,21 +732,18 @@ impl Vault {
         name: &str,
         now_ms: u64,
     ) -> Result<Vec<Frame>, VaultError> {
-        self.member_id()?;
-        let id = pubs.id();
+        let own = self.member_id()?;
+        let (id, kem) = (pubs.id(), pubs.kem.clone());
         let membership = self.graph.membership();
         if membership.removed.contains(&id) {
             return Err(VaultError::DeviceRemoved);
         }
-        let mut sealed = seal_all(self.epochs.values(), id, &pubs.kem)?;
-        let rest = sealed.split_off(sealed.len().min(SEALED_PER_FRAME));
+        let sealed = seal_all(self.epochs.values(), id, &kem)?;
         let mut draft = Draft::new(&self.graph, &self.device, now_ms)?;
-        let add = MemberOp::Add {
+        draft.sealing(sealed, &self.device, |sealed| MemberOp::Add {
             device: pubs,
             sealed,
-        };
-        draft.member(&add, &self.device)?;
-        draft.shares(&rest, &self.device)?;
+        })?;
 
         // A clean epoch stays clean when its holders gain a member.
         let mut created = None;
@@ -695,13 +751,13 @@ impl Vault {
             Some(key) => key,
             None => {
                 let mut to = audience(membership);
-                to.push((id, pubs.kem));
-                let (key, sealed) = new_epoch(&to, current_id(membership))?;
-                let op = MemberOp::Epoch {
-                    epoch: key.id(),
+                to.push((id, kem));
+                let (key, sealed) = new_epoch(to, own, current_id(membership))?;
+                let epoch = key.id();
+                draft.sealing(sealed, &self.device, |sealed| MemberOp::Epoch {
+                    epoch,
                     sealed,
-                };
-                draft.member(&op, &self.device)?;
+                })?;
                 created = Some(key.clone());
                 key
             }
@@ -722,14 +778,19 @@ impl Vault {
         }
         let mut to = audience(membership);
         to.retain(|(who, _)| *who != id);
-        let (key, sealed) = new_epoch(&to, current_id(membership))?;
+        let (key, mut sealed) = new_epoch(to, own, current_id(membership))?;
+        if id == own {
+            // It may write nothing after its own removal. Those left out get the
+            // key from one that has it, or make a new epoch.
+            sealed.truncate(SEALED_PER_FRAME);
+        }
         let mut draft = Draft::new(&self.graph, &self.device, now_ms)?;
-        let op = MemberOp::Remove {
+        let epoch = key.id();
+        draft.sealing(sealed, &self.device, |sealed| MemberOp::Remove {
             device: id,
-            epoch: key.id(),
+            epoch,
             sealed,
-        };
-        draft.member(&op, &self.device)?;
+        })?;
         // Removing itself, this computer keeps no key to what comes after.
         self.commit(draft, (id != own).then_some(key))
     }
@@ -759,32 +820,26 @@ impl Vault {
             }
             None => None,
         };
-        let mut to: Vec<(PrincipalId, [u8; 32])> = membership
-            .members
-            .iter()
-            .map(|(id, device)| (*id, device.kem))
-            .collect();
+        let author = self.device.id();
+        let mut to = recipients(&membership.members);
         to.push((new_id, new.kem_pub()));
-        let (key, mut sealed) = new_epoch(&to, Some(new_id))?;
+        let (key, mut sealed) = new_epoch(to, author, Some(new_id))?;
         // The new file must read everything saved before it, too.
         sealed.extend(seal_all(self.epochs.values(), new_id, &new.kem_pub())?);
-        let rest = sealed.split_off(sealed.len().min(SEALED_PER_FRAME));
 
         let mut draft = Draft::new(&self.graph, &self.device, now_ms)?;
         // The co-signature covers the position of the frame that carries it.
-        let author = self.device.id();
         let cosign = old.map(|old| {
             let at = draft.header(FrameKind::Member, author, None);
             Cosign::sign(at.vault_id, &old, new_id, author, &at.parents)
         });
-        let op = MemberOp::RotateRecovery {
+        let epoch = key.id();
+        draft.sealing(sealed, &self.device, |sealed| MemberOp::RotateRecovery {
             recovery: new.pubs(),
-            epoch: key.id(),
+            epoch,
             sealed,
             cosign,
-        };
-        draft.member(&op, &self.device)?;
-        draft.shares(&rest, &self.device)?;
+        })?;
         self.commit(draft, Some(key))
     }
 
@@ -823,12 +878,9 @@ impl Vault {
             Some(key) => key,
             None => {
                 let recovery = current_id(membership);
-                let (key, sealed) = new_epoch(&audience(membership), recovery)?;
-                let op = MemberOp::Epoch {
-                    epoch: key.id(),
-                    sealed,
-                };
-                draft.member(&op, &device)?;
+                let (key, sealed) = new_epoch(audience(membership), id, recovery)?;
+                let epoch = key.id();
+                draft.sealing(sealed, &device, |sealed| MemberOp::Epoch { epoch, sealed })?;
                 key
             }
         };
@@ -874,12 +926,13 @@ impl Vault {
         let root = membership.on_root_line(&signer);
         let mut members = BTreeMap::new();
         if root || membership.is_member(&id) {
-            members.insert(id, pubs);
+            members.insert(id, pubs.clone());
         }
         for who in stay {
             if *who != id {
                 let device = membership.members.get(who);
-                members.insert(*who, *device.ok_or(VaultError::UnknownDevice)?);
+                let device = device.ok_or(VaultError::UnknownDevice)?;
+                members.insert(*who, device.clone());
             }
         }
         // A `Reset` lists somebody.
@@ -897,7 +950,7 @@ impl Vault {
         harvest(&graph, graph.ordered(), &device, &mut keys);
 
         let (mut frames, key) =
-            write_reset(&mut graph, &recovery, members, history, &keys, now_ms)?;
+            write_reset(&mut graph, &recovery, id, members, history, &keys, now_ms)?;
         keys.insert(key.id(), key);
         let membership = graph.membership();
         if !membership.is_member(&id) {

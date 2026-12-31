@@ -1540,8 +1540,8 @@ fn the_keys_of_a_new_password_stay_out_of_swap() {
             root: Key::random(),
             device: open.keys.device.clone(),
         });
-        let [sign, kem, net] = open.keys.device.expose();
-        for key in [open.keys.root.expose(), sign, kem, net] {
+        let [sign, sign_pq, kem, net] = open.keys.device.expose();
+        for key in [open.keys.root.expose(), sign, sign_pq, kem, net] {
             assert!(locked_into_memory(key.as_ptr()));
         }
     }

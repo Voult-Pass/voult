@@ -3,9 +3,9 @@
 
 use voult_core::pack::{self, MAX_PACK, PackError};
 
-/// No frame is this small (header and signature alone are longer), so no pack
-/// that [`pack::encode`] makes of real frames holds more pieces than this.
-const MAX_PIECES: usize = MAX_PACK / 128;
+/// No frame is this small (the signature alone is 3,373 bytes), so no pack that
+/// [`pack::encode`] makes of real frames holds more pieces than this.
+const MAX_PIECES: usize = MAX_PACK / 2048;
 /// Magic and version.
 const HEADER: usize = 5;
 

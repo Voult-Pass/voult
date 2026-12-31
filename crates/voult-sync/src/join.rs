@@ -27,13 +27,15 @@ pub const VERSION: u8 = 1;
 pub const SESSION_MS: u64 = 10 * 60 * 1000;
 pub const PAUSE_MS: u64 = 10 * 60 * 1000;
 const MAX_FAILURES: u8 = 3;
-/// Hello and Reveal, the only messages E reads, are far smaller.
-const MAX_REQUEST: usize = 1024;
+/// Hello and Reveal are the only messages E reads. A Reveal carries the public
+/// keys, about 3.3 KB.
+const MAX_REQUEST: usize = 4096;
 /// The largest message a carrier has to accept.
 pub const MAX_MESSAGE: usize = MAX_PACK + 1024;
 /// What N buffers of a log before giving up.
-const MAX_WELCOME_BYTES: usize = 128 * 1024 * 1024;
-const MAX_WELCOME_FRAMES: usize = 200_000;
+/// A frame is at least 3.4 KB, so no more than about this many fit in the bytes.
+const MAX_WELCOME_BYTES: usize = 384 * 1024 * 1024;
+const MAX_WELCOME_FRAMES: usize = 100_000;
 /// Old session ids E remembers, so that replayed Hellos are not answered.
 const REMEMBERED: usize = 64;
 
@@ -147,8 +149,8 @@ pub fn is_welcome(bytes: &[u8]) -> bool {
 fn commitment(session: &SessionId, pubs: &DevicePubs, name: &str, r_n: &[u8; 32]) -> [u8; 32] {
     Sha256::new_with_prefix("voult/1/join-commit")
         .chain_update(session)
-        .chain_update(pubs.sign)
-        .chain_update(pubs.kem)
+        .chain_update(&pubs.sign)
+        .chain_update(&pubs.kem)
         .chain_update(pubs.net)
         .chain_update((name.len() as u32).to_le_bytes())
         .chain_update(name)
@@ -188,7 +190,7 @@ impl<E> Default for Output<E> {
 // -- E, the existing computer -----------------------------------------------
 
 /// What E says about itself. Only an unlocked computer passes it in.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct Identity {
     pub vault_id: VaultId,
     pub pubs: DevicePubs,
@@ -458,7 +460,7 @@ impl Inviter {
         let reply = Message::Reply {
             session: session.id,
             vault_id: me.vault_id,
-            e_pubs: me.pubs,
+            e_pubs: me.pubs.clone(),
             r_e,
         }
         .encode();

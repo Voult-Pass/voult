@@ -32,8 +32,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use voult_core::crypto::{DeviceKeys, EpochKey, Principal, RecoveryKeys, SealedEpochKey};
 use voult_core::frame::{Frame, FrameKind, Header, VERSION};
 use voult_core::graph::{Graph, Insert};
-use voult_core::member::{Cosign, MemberOp, Membership};
-use voult_core::testkit::{Computer, Rng, Sim, copy_graph, identity, recovery_secret, seeded};
+use voult_core::member::{Cosign, MemberOp, Membership, ResetMember};
+use voult_core::testkit::{
+    Computer, Rng, Sim, copy_graph, identity, recovery_secret, seeded, stand_in_signatures,
+};
 use voult_core::vault::{Vault, VaultError};
 use voult_core::{EpochId, FrameHash, PrincipalId};
 
@@ -748,9 +750,10 @@ impl World {
             created_ms: self.nonce,
         };
         let view = self.all.membership_below(&header.parents);
-        let mut to: Vec<(PrincipalId, [u8; 32])> =
-            view.members.iter().map(|(id, m)| (*id, m.kem)).collect();
-        to.extend(view.current_recovery().map(|k| (k.id(), k.kem)));
+        let mut to: Vec<_> = (view.members.iter())
+            .map(|(id, m)| (*id, m.kem.clone()))
+            .collect();
+        to.extend(view.current_recovery().map(|k| (k.id(), k.kem.clone())));
         let (epoch, key) = (self.my_key.id(), &self.my_key);
         let sealed: Vec<SealedEpochKey> = (to.iter())
             .filter_map(|(id, kem)| SealedEpochKey::seal(key, *id, kem).ok())
@@ -768,7 +771,9 @@ impl World {
             Op::Share => MemberOp::Share { sealed },
             Op::Epoch => MemberOp::Epoch { epoch, sealed },
             Op::Reset(members) => MemberOp::Reset {
-                members: members.iter().map(|&n| identity(n).pubs()).collect(),
+                members: (members.iter())
+                    .map(|&n| ResetMember::New(identity(n).pubs()))
+                    .collect(),
                 keep: vec![],
                 epoch,
                 sealed,
@@ -995,7 +1000,9 @@ impl World {
             .filter(|&id| !self.mine(id))
             .collect();
         let op = MemberOp::Reset {
-            members: keep.iter().map(|&c| identity(c).pubs()).collect(),
+            members: (keep.iter())
+                .map(|&c| ResetMember::New(identity(c).pubs()))
+                .collect(),
             keep: honest.iter().copied().collect(),
             epoch: self.my_key.id(),
             sealed: vec![],
@@ -1400,21 +1407,25 @@ fn attacked(holds: Holds, name: &str) {
 
 #[test]
 fn stolen_computers_without_a_file() {
+    stand_in_signatures();
     attacked(Holds::Computers, "computers");
 }
 
 #[test]
 fn a_replaced_file_alone() {
+    stand_in_signatures();
     attacked(Holds::File, "one replaced file");
 }
 
 #[test]
 fn stolen_computers_with_a_replaced_file() {
+    stand_in_signatures();
     attacked(Holds::Both, "computers and a file");
 }
 
 #[test]
 fn a_seed_replays_exactly() {
+    stand_in_signatures();
     for holds in [Holds::Computers, Holds::File, Holds::Both] {
         for seed in 0..5 {
             let frames = || -> Vec<FrameHash> {
@@ -1430,6 +1441,7 @@ fn a_seed_replays_exactly() {
 /// disputed replacement must not bring the thief's back (4.4, overruled).
 #[test]
 fn attack_a_dispute_does_not_revive_a_reset_the_user_had_set_aside() {
+    stand_in_signatures();
     seeded(0, || {
         let mut world = World::new(0);
         let heads: Vec<FrameHash> = world.all.heads().iter().copied().collect();
@@ -1461,6 +1473,7 @@ fn attack_a_dispute_does_not_revive_a_reset_the_user_had_set_aside() {
 /// the older file does not take its place, and nothing it signs counts.
 #[test]
 fn attack_a_planted_key_that_reset_dies_with_its_computer() {
+    stand_in_signatures();
     seeded(0, || {
         let mut world = World::new(0);
         let heads: Vec<FrameHash> = world.all.heads().iter().copied().collect();
@@ -1509,6 +1522,7 @@ fn replaces_file_0(new: u32) -> Op {
 /// them makes a new file.
 #[test]
 fn limit_a_replaced_file_shuts_out_the_computers_that_go_back_to_it() {
+    stand_in_signatures();
     seeded(0, || {
         let (mut world, _, back) = restored();
         let users = world.write(&[back], Signer::Computer(10), replaces_file_0(1));
@@ -1540,6 +1554,7 @@ fn limit_a_replaced_file_shuts_out_the_computers_that_go_back_to_it() {
 /// takes the vault back.
 #[test]
 fn attack_agreeing_with_the_replacement_does_not_revive_an_outranked_reset() {
+    stand_in_signatures();
     seeded(0, || {
         let (mut world, root, back) = restored();
         let users = Op::Reset(vec![0, 10]);

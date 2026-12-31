@@ -38,16 +38,17 @@ const MAX_VAULTS: usize = 8;
 /// Listings while the new computer reads the log and packs vanish under it.
 const LISTINGS: u8 = 3;
 const OFFLINE_IN_A_ROW: u8 = 4;
-/// Hello is 50 bytes. Anything much larger is not a request.
-const MAX_REQUEST: u64 = 1024;
+/// Hello is 50 bytes. Anything much larger is not a request. The bound is that
+/// of [`crate::join`] on what the existing computer reads.
+const MAX_REQUEST: u64 = 4096;
 /// Files read in one look for a message, so that junk costs a bounded amount
 /// and is got past in the looks that follow.
 const MAX_READS: usize = 64;
 /// Ids of files that were not the message they were named as, so they are not
 /// read again.
 const MAX_REJECTED: usize = 10_000;
-/// Most bytes of frames the new computer collects.
-const MAX_LOG: u64 = 256 * 1024 * 1024;
+/// Most bytes of frames the new computer collects: what [`crate::join`] takes.
+const MAX_LOG: u64 = 384 * 1024 * 1024;
 
 pub type Session = [u8; 16];
 

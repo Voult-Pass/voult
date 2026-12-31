@@ -10,7 +10,9 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::crypto::{DevicePubs, Principal, RecoveryPubs, SealedEpochKey};
+use crate::crypto::{
+    DevicePubs, Principal, Public, RecoveryPubs, SIGN_PUB, SIGNATURE, SealedEpochKey,
+};
 use crate::graph::Reject;
 use crate::ids::{EpochId, FrameHash, PrincipalId, VaultId};
 
@@ -43,7 +45,7 @@ pub enum MemberOp {
     /// Recovery key only. `sealed` holds the new epoch for every member and the
     /// signer, plus every older key for members that may lack it.
     Reset {
-        members: Vec<DevicePubs>,
+        members: Vec<ResetMember>,
         /// 4.6: computers whose history the user vouches for, also under an
         /// identity `members` does not list. Sorted, no duplicates.
         keep: Vec<PrincipalId>,
@@ -60,15 +62,40 @@ pub enum MemberOp {
     },
 }
 
-/// More computers than this do not fit into the `members` of one frame.
-pub const MAX_KEEP: usize = crate::frame::MAX_FRAME / 96;
+/// A computer that a `Reset` lists. The public keys of one take 3 KB, so those
+/// that the `Reset`'s own view knows are named by their id alone.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ResetMember {
+    /// A member in the `Reset`'s own view (4.2).
+    Known(PrincipalId),
+    New(DevicePubs),
+}
+
+impl ResetMember {
+    pub fn id(&self) -> PrincipalId {
+        match self {
+            Self::Known(id) => *id,
+            Self::New(device) => device.id(),
+        }
+    }
+    /// The keys, if they are written out. In a [`Node`] they always are.
+    pub(crate) fn device(&self) -> Option<&DevicePubs> {
+        match self {
+            Self::Known(_) => None,
+            Self::New(device) => Some(device),
+        }
+    }
+}
+
+/// A third of a frame, which leaves room for the members and their keys.
+pub const MAX_KEEP: usize = 10_922;
 
 const COSIGN_CONTEXT: &str = "voult/1/cosign";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Cosign {
     pub old: PrincipalId,
-    /// Ed25519 `[u8; 64]`; a `Vec` because serde has no 64-byte arrays.
+    /// `[u8; SIGNATURE]`; a `Vec` because serde has no arrays of that length.
     pub signature: Vec<u8>,
 }
 
@@ -132,7 +159,7 @@ impl MemberOp {
         }
     }
 
-    fn sealed(&self) -> &[SealedEpochKey] {
+    pub(crate) fn sealed(&self) -> &[SealedEpochKey] {
         match self {
             Self::Genesis { sealed, .. }
             | Self::Add { sealed, .. }
@@ -142,6 +169,32 @@ impl MemberOp {
             | Self::Reset { sealed, .. }
             | Self::RotateRecovery { sealed, .. } => sealed,
         }
+    }
+
+    /// This operation as the resolver keeps it, given its own view: a `Reset`
+    /// has the keys of everybody it lists, so that no rule has to look them up,
+    /// and no sealed key has its 1.2 KB of ciphertext, which no rule reads.
+    pub(crate) fn into_judged(mut self, view: &Membership) -> Self {
+        match &mut self {
+            Self::Genesis { sealed, .. }
+            | Self::Add { sealed, .. }
+            | Self::Remove { sealed, .. }
+            | Self::Epoch { sealed, .. }
+            | Self::Share { sealed }
+            | Self::Reset { sealed, .. }
+            | Self::RotateRecovery { sealed, .. } => {
+                sealed.iter_mut().for_each(|key| key.sealed = Vec::new());
+            }
+        }
+        if let Self::Reset { members, .. } = &mut self {
+            for member in members {
+                // `authorise` refuses a `Known` that the view does not have.
+                if let Some(device) = view.members.get(&member.id()) {
+                    *member = ResetMember::New(device.clone());
+                }
+            }
+        }
+        self
     }
 
     /// The epoch this operation creates, if it creates one.
@@ -158,7 +211,7 @@ impl MemberOp {
 }
 
 /// The resolved result for one set of member frames.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Membership {
     /// Current computers.
     pub members: BTreeMap<PrincipalId, DevicePubs>,
@@ -252,14 +305,14 @@ pub(crate) fn authorise(
     view: &Membership,
     author: PrincipalId,
     op: &MemberOp,
-) -> Result<[u8; 32], Reject> {
+) -> Result<Public<SIGN_PUB>, Reject> {
     use Reject::{BadMemberOp, NotAuthorised};
 
-    let device = view.members.get(&author).map(|d| d.sign);
+    let device = view.members.get(&author).map(|d| d.sign.clone());
     // Only the current recovery key may sign anything but `Reset`.
     let current = view.current_recovery();
     let current = current.filter(|_| view.current_id() == Some(author));
-    let member_or_current = device.or(current.map(|key| key.sign));
+    let member_or_current = device.clone().or(current.map(|key| key.sign.clone()));
 
     match op {
         MemberOp::Genesis { .. } => Err(NotAuthorised),
@@ -287,7 +340,7 @@ pub(crate) fn authorise(
                 if view.recovery_key(&cosign.old).is_none() {
                     return Err(NotAuthorised);
                 }
-                if cosign.signature.len() != 64 {
+                if cosign.signature.len() != SIGNATURE {
                     return Err(BadMemberOp("cosign signature"));
                 }
             }
@@ -302,6 +355,11 @@ pub(crate) fn authorise(
             if !members.iter().all(|m| ids.insert(m.id())) {
                 return Err(BadMemberOp("reset lists a computer twice"));
             }
+            // An id that the view cannot turn into keys says nothing.
+            let known = |m: &ResetMember| m.device().is_some() || view.is_member(&m.id());
+            if !members.iter().all(known) {
+                return Err(NotAuthorised);
+            }
             if keep.len() > MAX_KEEP || !keep.is_sorted_by(|a, b| a < b) {
                 return Err(BadMemberOp("reset keeps too many or out of order"));
             }
@@ -311,7 +369,7 @@ pub(crate) fn authorise(
             {
                 return Err(NotAuthorised);
             }
-            Ok(signer.sign)
+            Ok(signer.sign.clone())
         }
     }
 }
@@ -407,7 +465,9 @@ impl Node {
                 ..
             } => (Some(recovery.id()), one(first_device.id())),
             MemberOp::Add { device, .. } => (None, one(device.id())),
-            MemberOp::Reset { members, .. } => (None, members.iter().map(DevicePubs::id).collect()),
+            MemberOp::Reset { members, .. } => {
+                (None, members.iter().map(ResetMember::id).collect())
+            }
             MemberOp::RotateRecovery { recovery, .. } => {
                 let id = recovery.id();
                 (Some(id), one(id))
@@ -925,7 +985,7 @@ fn recovery_list(
                 .or_else(|| place(0).filter(|_| root.keys.first() == Some(&k)))
                 .or_else(|| on.iter().filter_map(|s| place(s.node)).min()),
         };
-        found.push((at, k, *key));
+        found.push((at, k, key.clone()));
         stood.extend(on.into_iter().map(|s| (k, s)));
     }
     found.sort_by_key(|(at, ..)| *at);
@@ -970,7 +1030,8 @@ fn start(nodes: &[Node], w: usize) -> Option<Start> {
     removed.extend(dropped.copied());
     let members: BTreeMap<_, _> = members
         .iter()
-        .map(|m| (m.id(), *m))
+        .filter_map(ResetMember::device)
+        .map(|m| (m.id(), m.clone()))
         .filter(|(id, _)| !seen.removed.contains(id))
         .collect();
     let mut rotations: BTreeMap<PrincipalId, Vec<Rotation>> = BTreeMap::new();
@@ -1019,7 +1080,7 @@ impl<'a, 'b> Pass<'a, 'b> {
             pass.judge.base_members = start.members;
             pass.rotations = start.rotations;
         } else if let Some(device) = input.first_device() {
-            pass.judge.base_members.insert(device.id(), *device);
+            pass.judge.base_members.insert(device.id(), device.clone());
         }
         pass.decide(base);
         pass
@@ -1073,7 +1134,7 @@ impl<'a, 'b> Pass<'a, 'b> {
                     if !self.removed.contains(&id) {
                         let adds = self.judge.adds.entry(id).or_default();
                         adds.push((x, Arc::clone(&node.past)));
-                        self.added.push((id, *device));
+                        self.added.push((id, device.clone()));
                     }
                 }
                 MemberOp::RotateRecovery { recovery, .. }
@@ -1153,7 +1214,7 @@ pub(crate) fn decide(nodes: &[Node], set: &BitSet) -> Resolution {
             MemberOp::Genesis { recovery, .. } | MemberOp::RotateRecovery { recovery, .. },
         ) = (node.named, &node.op)
         {
-            keys.insert(id, *recovery);
+            keys.insert(id, recovery.clone());
             naming.push(i);
         }
     }
@@ -1175,7 +1236,12 @@ pub(crate) fn decide(nodes: &[Node], set: &BitSet) -> Resolution {
     let stands = |d: &PrincipalId| pass.judge.stands(d, |_| true, |_| false);
     // A later `Add` of the same id carries the same keys: the id is their hash.
     let mut members: BTreeMap<_, _> = std::mem::take(&mut pass.added).into_iter().collect();
-    members.extend(pass.judge.base_members.iter().map(|(id, m)| (*id, *m)));
+    members.extend(
+        pass.judge
+            .base_members
+            .iter()
+            .map(|(id, m)| (*id, m.clone())),
+    );
     members.retain(|id, _| !removed.contains(id) && stands(id));
 
     let found = recovery_list(&pass.standing(), &keys, &naming, &members);

@@ -17,6 +17,7 @@ use iroh::endpoint::{
 use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, SecretKey, TransportAddr};
 use logger::{Logger, Metadata, VoultContext, VoultLogger};
 use netwatch::interfaces::{IpNet, State};
+use rustls::crypto::{CryptoProvider, aws_lc_rs};
 use swarm_discovery::{Discoverer, DropGuard, IpClass, Peer};
 use tokio::sync::{Notify, mpsc, watch};
 use tokio::task::{AbortHandle, JoinHandle, JoinSet};
@@ -164,6 +165,18 @@ fn wanted(name: &str, kind: &str, flags: u32, tun: bool) -> bool {
         && !VIRTUAL.iter().any(|prefix| name.starts_with(prefix))
 }
 
+/// The TLS of every connection, syncing and joining: the post-quantum hybrid
+/// X25519MLKEM768 and no other key exchange. Traffic recorded on the network
+/// today must not become readable once X25519 alone can be broken, so there is no
+/// fallback: a peer without the group fails the handshake. The `net` identity
+/// stays Ed25519, which iroh has no post-quantum replacement for.
+fn crypto_provider() -> Arc<CryptoProvider> {
+    Arc::new(CryptoProvider {
+        kx_groups: vec![aws_lc_rs::kx_group::X25519MLKEM768],
+        ..aws_lc_rs::default_provider()
+    })
+}
+
 /// An endpoint that binds the given addresses only and talks to nobody else.
 /// Without a default route, datagrams for other subnets are dropped.
 fn builder(
@@ -178,6 +191,8 @@ fn builder(
         .build();
     let mut builder = Endpoint::builder(presets::Minimal)
         .secret_key(key)
+        // Replaces the preset's choice, which also allows classical groups.
+        .crypto_provider(crypto_provider())
         .alpns(vec![alpn.to_vec()])
         .relay_mode(RelayMode::Disabled)
         .portmapper_config(PortmapperConfig::Disabled)

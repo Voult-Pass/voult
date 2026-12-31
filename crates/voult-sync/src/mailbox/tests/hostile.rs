@@ -139,7 +139,7 @@ async fn junk_requests_do_not_crowd_out_the_real_one() {
         let name = format!("v1.{tag}.join.{:032x}.n0", n);
         // Wrong size, no message at all, or the message of another session.
         let junk = match n % 3 {
-            0 => vec![0; 2000],
+            0 => vec![0; 5000],
             1 => b"junk".to_vec(),
             _ => said([1; 16], "other"),
         };

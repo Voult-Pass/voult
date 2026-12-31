@@ -388,12 +388,12 @@ impl Open {
 
 /// Keeps the pages that hold the private keys out of swap.
 fn pin(keys: &LocalKeys) -> Vec<region::LockGuard> {
-    let [sign, kem, net] = keys.device.expose();
-    let pins: Vec<_> = [keys.root.expose(), sign, kem, net]
+    let [sign, sign_pq, kem, net] = keys.device.expose();
+    let pins: Vec<_> = [keys.root.expose(), sign, sign_pq, kem, net]
         .iter()
         .filter_map(|key| region::lock(key.as_ptr(), key.len()).ok())
         .collect();
-    if pins.len() < 4 {
+    if pins.len() < 5 {
         LOG.debug("key memory could not be locked", Metadata::new());
     }
     pins

@@ -874,37 +874,3 @@ fn a_list_that_cannot_be_written_does_not_lose_a_vault() {
     t.select(b);
     t.unlock(PASSWORD).unwrap();
 }
-
-/// The one vault of an older Voult moves to its place at the start.
-#[test]
-fn an_old_data_directory_is_taken_over() {
-    let (old, _) = T::created();
-    let vault = old.vault();
-    let id = old.login("Kept", "u", "pw", "https://a.example");
-    let T {
-        dir,
-        handle,
-        events,
-        _temp,
-        ..
-    } = old;
-    stop(handle, events);
-    let temp = tempfile::tempdir().unwrap();
-    let data = temp.path().join("data");
-    fs::create_dir(&data).unwrap();
-    let from = voult_store::vault_dir(&dir, vault);
-    for name in ["vault.db", "vault.db-wal"] {
-        if from.join(name).exists() {
-            fs::copy(from.join(name), data.join(name)).unwrap();
-        }
-    }
-
-    let t = start_on(data, Some(temp), PROMPT_TTL);
-    assert!(!t.dir.join("vault.db").exists());
-    assert_eq!(voult_store::vault_dirs(&t.dir).unwrap(), [vault]);
-    assert_eq!((t.vault(), t.state()), (vault, V::Locked));
-    assert_eq!(t.names(), ["Vault"]);
-    t.unlock(PASSWORD).unwrap();
-    assert_eq!(t.names(), ["Test"]);
-    assert_eq!(t.reveal(id, "password", 0), "pw");
-}

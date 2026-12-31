@@ -56,7 +56,7 @@ fn a_hostile_pack_is_refused_before_it_costs_memory_and_random_ones_do_no_harm()
     let unbounded = peak(|| pack::decode(&tiny));
     let bounded = peak(|| assert!(unpack(&tiny).is_err()));
     // The worst that is still accepted: the smallest pieces allowed.
-    let honest = full(128);
+    let honest = full(2048);
     let accepted = peak(|| assert!(unpack(&honest).is_ok()));
     println!(
         "one-byte pieces: {unbounded} without the bound, {bounded} with; worst accepted {accepted}"

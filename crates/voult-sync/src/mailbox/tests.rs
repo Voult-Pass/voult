@@ -706,8 +706,10 @@ async fn join_messages_travel_and_are_cleaned_up() {
     );
     let pack = |vault: u8| format!("v1.{vault:016x}.{:016x}.{:032x}.pack", 1, 1);
     let tag = format!("{:016x}", 2);
+    // Signing is randomised, so one frame is made and compared with itself.
+    let sent = refused(0);
     for vault in [1, 2, 3] {
-        mailbox.add(&pack(vault), pack::encode([refused(0).bytes()]).remove(0));
+        mailbox.add(&pack(vault), pack::encode([sent.bytes()]).remove(0));
     }
     let mut new = join::start(mailbox.clone(), session, &Default::default())
         .await
@@ -736,10 +738,7 @@ async fn join_messages_travel_and_are_cleaned_up() {
     );
     existing.send(&said(session, "reply")).await.unwrap();
     assert_eq!(new.recv().await.unwrap(), said(session, "reply"));
-    assert_eq!(
-        new.frames().await.unwrap(),
-        vec![refused(0).bytes().to_vec()]
-    );
+    assert_eq!(new.frames().await.unwrap(), vec![sent.bytes().to_vec()]);
     new.send(&said(session, "reveal")).await.unwrap();
     assert_eq!(existing.recv().await.unwrap(), said(session, "reveal"));
     // Only the vault that answered hears more.

@@ -4,8 +4,8 @@ use std::fs;
 use std::io::Read;
 use std::path::Path;
 
-use voult_core::crypto::{PasswordRecord, SealedEpochKey};
-use voult_core::member::{Cosign, MemberOp};
+use voult_core::crypto::{PasswordRecord, SIGNATURE, SealedEpochKey};
+use voult_core::member::{Cosign, MemberOp, ResetMember};
 use voult_core::ops::{self, Op, Secret, Value};
 use voult_core::recovery::{self, RecoveryFile};
 use voult_core::testkit::{identity, password, recovery_secret};
@@ -117,7 +117,12 @@ fn main() {
         sealed: vec![sealed(EPOCH, 3)],
     };
     let reset = MemberOp::Reset {
-        members: vec![identity(4).pubs()],
+        // Both variants: a computer the view lacks, with its keys, and one it
+        // has (added by the script's first step), by id.
+        members: vec![
+            ResetMember::New(identity(4).pubs()),
+            ResetMember::Known(identity(3).pubs().id()),
+        ],
         keep: vec![identity(3).pubs().id()],
         epoch: e(10),
         sealed: vec![sealed(e(10), 4)],
@@ -129,7 +134,7 @@ fn main() {
         // Signed by the script runner, which knows where the frame goes.
         cosign: Some(Cosign {
             old: old.id(),
-            signature: vec![0; 64],
+            signature: vec![0; SIGNATURE],
         }),
     };
     // Signer bytes: 0 is the recovery key, 2 the first device (see `signer`).

@@ -827,7 +827,7 @@ fn opens_an_export_that_was_built_without_this_code() {
     let file = include_bytes!("../../testdata/export-v1.voult");
     assert_eq!(
         hex::encode(<sha2::Sha256 as sha2::Digest>::digest(file)),
-        "420e0b80071aed38f9a71ccaf2ec37b8de052f58c04351318ee73f6d1f4296b1"
+        "a2a707d0364896b400a7aedc1d6988213d4fbe47a8bc622d72e9549e842a7a4a"
     );
     let got = open_export(file, include_bytes!("../../testdata/recovery-v2.pdf")).unwrap();
     let folder = FolderId([7; 16]);

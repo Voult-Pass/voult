@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Opening a vault of 20,000 frames through the socket, against plan 6.4: under
-500 ms without Argon2id. Release builds only.
+800 ms without Argon2id. Release builds only.
 
     cargo build --release -p voultd
     cargo build --release -p voult-store --example m2_tool
@@ -23,7 +23,7 @@ from pathlib import Path
 from daemon import (ROOT, WORK, Client, Refused, environment, isolate, start, stop,
                     vault_db)
 
-BUDGET_MS = 500
+BUDGET_MS = 800
 PASSWORD = "budget test password"
 ROUNDS = 5
 

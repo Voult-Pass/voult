@@ -4,7 +4,7 @@
 use crate::crypto::{DeviceKeys, Principal, RecoveryKeys};
 use crate::frame::{Frame, FrameKind, Header, VERSION};
 use crate::ids::{EpochId, FrameHash, PrincipalId, VaultId};
-use crate::member::{Cosign, MemberOp};
+use crate::member::{Cosign, MemberOp, ResetMember};
 
 use super::{identity, recovery_secret, seeded};
 
@@ -132,7 +132,9 @@ impl Log {
             }
             "resets" => {
                 let op = MemberOp::Reset {
-                    members: vec![self.honest.pubs(), thief.pubs()],
+                    members: [self.honest.pubs(), thief.pubs()]
+                        .map(ResetMember::New)
+                        .to_vec(),
                     keep: Vec::new(),
                     epoch,
                     sealed,
@@ -142,7 +144,9 @@ impl Log {
             // The user's own file, again and again: each one is the new base.
             "rebases" => {
                 let op = MemberOp::Reset {
-                    members: vec![self.honest.pubs(), thief.pubs()],
+                    members: [self.honest.pubs(), thief.pubs()]
+                        .map(ResetMember::New)
+                        .to_vec(),
                     keep: Vec::new(),
                     epoch,
                     sealed,

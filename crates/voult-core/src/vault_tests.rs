@@ -276,7 +276,7 @@ fn a_reset_that_drops_the_computer_its_file_stands_on_leaves_no_current_key() {
     // Writing, adding, sharing and removing go on.
     vault.apply(vec![title(2, "after")], 10).expect("apply");
     let added = identity(61).pubs();
-    vault.add_device(added, "b", 11).expect("add");
+    vault.add_device(added.clone(), "b", 11).expect("add");
     assert!(vault.share_missing(12).expect("share").is_empty());
     vault.remove_device(added.id(), 13).expect("remove");
     vault.apply(vec![title(3, "clean")], 14).expect("apply");
@@ -531,7 +531,7 @@ fn a_retired_recovery_secret_cannot_be_issued_again() {
 /// Who `frame` seals the key of `epoch` to.
 fn sealed_to(frame: &Frame, epoch: EpochId) -> std::collections::BTreeSet<PrincipalId> {
     let op = MemberOp::decode(frame.body()).expect("a member frame");
-    let sealed = sealed_keys(&op).iter();
+    let sealed = op.sealed().iter();
     sealed
         .filter(|s| s.epoch == epoch)
         .map(|s| s.recipient)
@@ -573,7 +573,7 @@ fn add_and_rotate_recovery_seal_every_epoch_key_the_signer_has() {
     let held: Vec<EpochId> = vault.epoch_keys().keys().copied().collect();
     assert_eq!(held.len(), 2);
     let new = identity(60).pubs();
-    let add = vault.add_device(new, "n", 9).expect("add");
+    let add = vault.add_device(new.clone(), "n", 9).expect("add");
     let secret = recovery_secret(1);
     let rotate = vault.rotate_recovery(&secret, None, 10).expect("rotate");
     for epoch in held {
@@ -1129,7 +1129,7 @@ fn attack_many_epochs_do_not_stop_a_file_that_the_reset_retires() {
         // Sealed to the file and not to the other computer.
         let mut to = audience(vault.graph.membership());
         to.retain(|(who, _)| *who != own);
-        let (key, sealed) = new_epoch(&to, None).expect("epoch");
+        let (key, sealed) = new_epoch(to, vault.device.id(), None).expect("epoch");
         let op = MemberOp::Epoch {
             epoch: key.id(),
             sealed,
@@ -1194,4 +1194,165 @@ fn attack_many_member_branches_do_not_stop_the_current_file_from_restoring() {
     let (vault, _) =
         Vault::recover(graph, &sim.secrets[1], identity(60), "new", 99).expect("recover");
     assert!(vault.graph().membership().is_member(&identity(60).id()));
+}
+
+// -- a crowd of made-up computers ---------------------------------------------
+
+/// `count` made-up computers that computer `by` adds, on `branches` branches from
+/// its one head. Their keys are good, so everything is sealed to them too.
+fn crowd(sim: &Sim, by: usize, count: usize, branches: usize) -> Vec<Frame> {
+    let thief = &sim.computers[by];
+    let graph = thief.vault.graph();
+    let head = *graph.heads().first().expect("a head");
+    let depth = graph.get(&head).expect("it").header().depth;
+    let mut tips = vec![(head, depth); branches];
+    (0..count)
+        .map(|n| {
+            let (parent, depth) = &mut tips[n % branches];
+            let header = Header {
+                version: VERSION,
+                vault_id: graph.vault_id(),
+                kind: FrameKind::Member,
+                author: thief.id,
+                parents: vec![*parent],
+                depth: *depth + 1,
+                epoch: None,
+                created_ms: 1000 + n as u64,
+            };
+            let op = MemberOp::Add {
+                device: identity(1000 + n as u32).pubs(),
+                sealed: Vec::new(),
+            };
+            let frame = Frame::sign_member(header, &op.encode(), &thief.keys).expect("frame");
+            (*parent, *depth) = (frame.hash(), *depth + 1);
+            frame
+        })
+        .collect()
+}
+
+fn reads(vault: &Vault, item: u8, text: &str) -> bool {
+    let item = vault.state().items.get(&ItemId([item; 16]));
+    item.is_some_and(|i| i.text(TITLE) == text)
+}
+
+/// Computers 0 and 2 are the user's. One sealed key takes over a kilobyte, so a
+/// new epoch key for a thousand computers does not fit into one frame.
+fn a_crowd_stops_nothing(count: usize) {
+    let mut sim = Sim::new(1, 3);
+    let thief = sim.computers[1].id;
+    let flood = crowd(&sim, 1, count, 1);
+    for c in [0, 2] {
+        let received = sim.computers[c].vault.receive(flood.clone());
+        assert_eq!(received.added.len(), count);
+    }
+    let other = sim.computers.pop().expect("computer 2");
+    let vault = &mut sim.computers[0].vault;
+    let mut frames = vault.apply(vec![title(1, "with them")], 50).expect("apply");
+    let removal = vault.remove_device(thief, 51).expect("remove");
+    // The operation itself has the key for its author and the file.
+    let MemberOp::Remove { epoch, .. } = MemberOp::decode(removal[0].body()).expect("op") else {
+        panic!("not a removal");
+    };
+    let own = vault.device.id();
+    let first = sealed_to(&removal[0], epoch);
+    assert!(first.contains(&own) && first.contains(&recovery_secret(0).keys().id()));
+    assert!(removal.len() > 1);
+    frames.extend(removal);
+    assert!(!vault.graph().membership().is_member(&thief));
+    frames.extend(vault.apply(vec![title(2, "without")], 52).expect("apply"));
+    let old_file = copy_graph(vault.graph());
+    let new = recovery_secret(7);
+    frames.extend(vault.rotate_recovery(&new, None, 53).expect("rotate"));
+    frames.extend(vault.apply(vec![title(3, "new file")], 54).expect("apply"));
+    // The user's own were not left out on the way. (The made-up computers never
+    // got the first key: whoever added them gave them none.)
+    let membership = vault.graph().membership();
+    let missing = membership.missing_shares();
+    let mine = [Some(own), Some(other.id), current_id(membership)];
+    assert!(missing.iter().all(|(_, who)| !mine.contains(&Some(*who))));
+
+    let mut other = other.vault;
+    let received = other.receive(frames);
+    assert!(received.rejected.is_empty() && received.waiting.is_empty());
+    let recover = |graph, file: &RecoverySecret| {
+        let (vault, _) = Vault::recover(graph, file, identity(60), "new", 99).expect("recover");
+        vault
+    };
+    let by_old = recover(old_file, &recovery_secret(0));
+    let by_new = recover(copy_graph(other.graph()), &new);
+    for vault in [&other, &by_old, &by_new] {
+        assert!(reads(vault, 1, "with them") && reads(vault, 2, "without"));
+    }
+    assert!(reads(&other, 3, "new file") && reads(&by_new, 3, "new file"));
+}
+
+#[test]
+fn attack_a_thousand_added_computers_stop_no_removal() {
+    a_crowd_stops_nothing(1000);
+}
+
+#[test]
+fn attack_five_thousand_added_computers_stop_no_removal() {
+    a_crowd_stops_nothing(5000);
+}
+
+/// The crowd stands on more branches than a frame has parents, and the thief has
+/// made a newer file, so that the user's merges heads with `Reset`s. `on_root`:
+/// whether the user's file is the first one, or one that computer 0 made since.
+fn a_crowd_does_not_stop_a_reset(count: usize, on_root: bool) {
+    let mut sim = Sim::new(1, 3);
+    if !on_root {
+        sim.rotate(0, false);
+        mail(&mut sim, 1);
+    }
+    let file = sim.secrets.last().expect("a file").clone();
+    sim.rotate(1, false);
+    let flood = crowd(&sim, 1, count, MAX_PARENTS + 6);
+    for c in [0, 2] {
+        mail(&mut sim, c);
+        let received = sim.computers[c].vault.receive(flood.clone());
+        assert_eq!(received.added.len(), count);
+    }
+    let (user, other) = (&sim.computers[0], &sim.computers[2]);
+    let graph = graph_of(&sim, 0);
+    assert!(graph.heads().len() > MAX_PARENTS);
+    assert_ne!(current_id(graph.membership()), Some(file.keys().id()));
+    assert_eq!(graph.membership().on_root_line(&file.keys().id()), on_root);
+
+    let (mut vault, mut frames) = Vault::take_back_control(
+        graph,
+        &file,
+        user.vault.epoch_keys().clone(),
+        user.keys.clone(),
+        "a",
+        &[other.id],
+        &[],
+        99,
+    )
+    .expect("take back control");
+    let members = &vault.graph().membership().members;
+    assert_eq!(members.len(), 2);
+    assert!(members.contains_key(&user.id) && members.contains_key(&other.id));
+    frames.extend(vault.apply(vec![title(1, "back")], 100).expect("apply"));
+
+    let other = &mut sim.computers[2].vault;
+    let received = other.receive(frames);
+    assert!(received.rejected.is_empty() && received.waiting.is_empty());
+    assert_eq!(other.graph().membership(), vault.graph().membership());
+    assert!(reads(other, 1, "back"));
+}
+
+#[test]
+fn attack_a_thousand_added_computers_do_not_stop_an_older_file() {
+    a_crowd_does_not_stop_a_reset(1000, true);
+}
+
+#[test]
+fn attack_five_thousand_added_computers_do_not_stop_an_older_file() {
+    a_crowd_does_not_stop_a_reset(5000, true);
+}
+
+#[test]
+fn attack_added_computers_do_not_stop_a_file_off_the_root_line() {
+    a_crowd_does_not_stop_a_reset(1000, false);
 }

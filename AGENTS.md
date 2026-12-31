@@ -115,7 +115,8 @@ Network, browser, build:
 - Branded Chrome ignores `--load-extension`; tests use CDP `Extensions.loadUnpacked`.
 - `content.js` must be one file with no imports. The host accepts only the ids in `ORIGINS` (`crates/voult-browser-host/src/main.rs`).
 - A protocol change in `voult-proto` also goes into `apps/extension/src/background/protocol.ts` and the fakes (`fake_voultd.py`, `fake_browser_daemon.py`).
-- The root `Cargo.toml` builds the crypto crates with `opt-level = 3` in dev; without it Argon2id takes many seconds.
+- The root `Cargo.toml` builds the crypto crates with `opt-level = 3` in dev; without it Argon2id takes many seconds. `voult-core` itself has `opt-level = 2`: the generic post-quantum code is compiled into it.
+- Signatures are randomised: signing the same frame twice gives two frames. `testkit::stand_in_signatures` is only for the random-history tests.
 
 Logging:
 

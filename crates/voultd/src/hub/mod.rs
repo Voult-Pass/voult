@@ -246,18 +246,6 @@ impl Hub {
         events: broadcast::Sender<Event>,
         effects: mpsc::UnboundedSender<Effect>,
     ) -> Result<Self, StoreError> {
-        // Before anything is opened: an old vault moves to its place first.
-        if let Err(error) = voult_store::adopt(&root, now_ms()) {
-            LOG.error(
-                format!("cannot move the old vault to its new place: {error}"),
-                Metadata::new(),
-            );
-            // With no other vault, the app would offer to set one up, and the
-            // old one would look lost. Better not to start at all.
-            if voult_store::vault_dirs(&root)?.is_empty() {
-                return Err(error);
-            }
-        }
         let mut computer = Computer::open(&root).unwrap_or_else(|error| {
             LOG.error(&error, Metadata::new());
             None

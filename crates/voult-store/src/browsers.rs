@@ -32,7 +32,6 @@ impl Computer {
     }
 }
 
-/// Also used on an old `vault.db`, which had the same table (`adopt.rs`).
 pub(crate) fn read(db: &rusqlite::Connection) -> Result<Vec<ApprovedBrowser>, StoreError> {
     let mut statement = db.prepare(
         "SELECT id, secret_hash, name, approved_ms FROM browsers ORDER BY approved_ms, id",

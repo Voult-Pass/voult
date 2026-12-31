@@ -24,8 +24,10 @@ def varint(n):
 
 
 session = bytes([0x11]) * 16
-n_pubs = bytes([1]) * 32 + bytes([2]) * 32 + bytes([3]) * 32
-e_pubs = bytes([4]) * 32 + bytes([5]) * 32 + bytes([6]) * 32
+# A computer's public keys on the wire: sign, kem, net, each of fixed length.
+SIGN_PUB, KEM_PUB, NET_PUB = 1984, 1216, 32
+n_pubs = bytes([1]) * SIGN_PUB + bytes([2]) * KEM_PUB + bytes([3]) * NET_PUB
+e_pubs = bytes([4]) * SIGN_PUB + bytes([5]) * KEM_PUB + bytes([6]) * NET_PUB
 vault_id = bytes([7]) * 32
 r_e = bytes([8]) * 32
 r_n = bytes([9]) * 32

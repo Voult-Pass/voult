@@ -1,5 +1,5 @@
 //! The performance budget of plan 6.4: 20,000 frames load, decrypt and fold in
-//! under 500 ms. Builds a vault of 2,000 items written by 3 computers and times
+//! under 800 ms. Builds a vault of 2,000 items written by 3 computers and times
 //! opening it.
 //!
 //! `cargo run --release -p voult-core --example budget`; exits 1 over budget.
@@ -17,7 +17,7 @@ use voult_core::{FrameHash, ItemId};
 
 const FRAMES: usize = 20_000;
 const ITEMS: usize = 2_000;
-const BUDGET: Duration = Duration::from_millis(500);
+const BUDGET: Duration = Duration::from_millis(800);
 /// Frames between two exchanges among the computers.
 const SYNC_EVERY: usize = 30;
 

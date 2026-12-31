@@ -1,4 +1,4 @@
-//! `computer.db`, the vault directories, and the adoption of an old `vault.db`.
+//! `computer.db` and the vault directories.
 
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
@@ -13,8 +13,8 @@ use voult_core::ops::{Op, Value};
 use voult_core::testkit::{identity, recovery_secret};
 use voult_core::vault::Vault;
 use voult_store::{
-    ApprovedBrowser, Computer, LocalKeys, NewVault, Store, StoreError, adopt, delete_vault_dir,
-    vault_dir, vault_dirs,
+    ApprovedBrowser, Computer, LocalKeys, NewVault, Store, StoreError, delete_vault_dir, vault_dir,
+    vault_dirs,
 };
 
 const PASSWORD: &str = "correct horse";
@@ -91,10 +91,6 @@ fn vault(dir: &Path) -> (Store, VaultId, LocalKeys, Vec<Frame>) {
     };
     let more = vault.apply(vec![op], 2).unwrap();
     (store, vault.id(), keys, more)
-}
-
-fn frame_count(store: &Store) -> usize {
-    1 + store.frames().unwrap().1.len()
 }
 
 // -- computer.db ------------------------------------------------------------
@@ -329,209 +325,4 @@ fn a_removal_cut_short_of_the_only_vault_is_finished() {
     assert!(vault_dirs(&data).unwrap().is_empty());
     assert!(!data.join("vaults").exists() && data.exists());
     assert!(vault_dirs(&data).unwrap().is_empty());
-}
-
-// -- adoption ----------------------------------------------------------------
-
-/// A data directory as the version with one vault left it: `vault.db` at the
-/// top, with the settings and the `browsers` table in it.
-struct Old {
-    _dir: TempDir,
-    data: PathBuf,
-    id: VaultId,
-    keys: LocalKeys,
-    frames: usize,
-}
-
-const SETTINGS: &[u8] = &[1, 15, 30, 1];
-
-fn old() -> Old {
-    let (dir, data) = temp();
-    let (mut store, id, keys, more) = vault(&data);
-    store.append(&more).unwrap();
-    let frames = frame_count(&store);
-    drop(store);
-    let db = Connection::open(data.join("vault.db")).unwrap();
-    db.execute_batch(
-        "CREATE TABLE browsers (
-             id TEXT NOT NULL PRIMARY KEY,
-             secret_hash BLOB NOT NULL,
-             name TEXT NOT NULL,
-             approved_ms INTEGER NOT NULL
-         );
-         INSERT INTO browsers VALUES ('a', zeroblob(32), 'Chrome', 5);
-         INSERT INTO browsers VALUES ('b', zeroblob(32), 'Brave', 2);",
-    )
-    .unwrap();
-    db.execute(
-        "INSERT INTO local (key, value) VALUES ('state/settings', ?1)",
-        [SETTINGS],
-    )
-    .unwrap();
-    Old {
-        _dir: dir,
-        data,
-        id,
-        keys,
-        frames,
-    }
-}
-
-impl Old {
-    /// Everything is where it belongs, and nothing was lost.
-    fn assert_adopted(&self) {
-        let data = &self.data;
-        for name in ["vault.db", "vault.db-wal", "vault.db-shm", "vault.db.tmp"] {
-            assert!(!data.join(name).exists(), "{name}");
-        }
-        assert_eq!(vault_dirs(data).unwrap(), [self.id]);
-        let store = Store::open(&vault_dir(data, self.id)).unwrap().unwrap();
-        assert_eq!(store.vault_id().unwrap(), self.id);
-        assert_eq!(frame_count(&store), self.frames);
-        let opened = store.unlock(PASSWORD).unwrap();
-        assert_eq!(opened.device.pubs().id(), self.keys.device.pubs().id());
-
-        let computer = Computer::open(data).unwrap().unwrap();
-        assert_eq!(names(&computer), ["Brave", "Chrome"]);
-        assert_eq!(rows(&computer).len(), 1);
-        assert_eq!(rows(&computer)[0].0, self.id);
-        assert_eq!(rows(&computer)[0].1, "Vault");
-        assert_eq!(computer.state("selected").unwrap(), Some(self.id.0));
-        let db = Connection::open(data.join("computer.db")).unwrap();
-        let settings: Vec<u8> = db
-            .query_row(
-                "SELECT value FROM local WHERE key = 'state/settings'",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(settings, SETTINGS);
-    }
-}
-
-#[test]
-fn an_old_vault_moves_with_its_browsers_settings_and_history() {
-    let old = old();
-    assert_eq!(adopt(&old.data, 7).unwrap(), Some(old.id));
-    old.assert_adopted();
-    let computer = Computer::open(&old.data).unwrap().unwrap();
-    assert_eq!(rows(&computer)[0].2, 7);
-    drop(computer);
-    // Again, and again: nothing more to do.
-    assert_eq!(adopt(&old.data, 8).unwrap(), None);
-    assert_eq!(adopt(&old.data, 9).unwrap(), None);
-    old.assert_adopted();
-}
-
-#[test]
-fn there_is_nothing_to_adopt_on_a_new_computer() {
-    let (_dir, data) = temp();
-    assert_eq!(adopt(&data, 1).unwrap(), None);
-    assert!(!data.exists());
-    // An interrupted creation of the old kind is cleared away.
-    fs::create_dir(&data).unwrap();
-    fs::write(data.join("vault.db.tmp"), b"half").unwrap();
-    assert_eq!(adopt(&data, 1).unwrap(), None);
-    assert_eq!(fs::read_dir(&data).unwrap().count(), 0);
-}
-
-#[test]
-fn a_crash_between_any_two_steps_is_finished_the_next_time() {
-    // While computer.db was being made.
-    let a = old();
-    fs::write(a.data.join("computer.db.tmp"), b"half").unwrap();
-    // After it was made, with nothing in it.
-    let b = old();
-    drop(Computer::create(&b.data).unwrap());
-    // With some of the browsers copied.
-    let c = old();
-    let mut computer = Computer::create(&c.data).unwrap();
-    computer
-        .approve_browser(&ApprovedBrowser {
-            secret_hash: [0; 32],
-            ..browser("a", "Chrome", 5)
-        })
-        .unwrap();
-    drop(computer);
-    // With everything copied and the target directory made, not yet renamed. A
-    // log lying at the target belongs to nothing and must not be replayed.
-    let d = old();
-    let mut computer = Computer::create(&d.data).unwrap();
-    computer.put_vault(d.id, "Vault", 3).unwrap();
-    computer.put_state("selected", &d.id.0).unwrap();
-    drop(computer);
-    fs::create_dir_all(vault_dir(&d.data, d.id)).unwrap();
-    fs::write(vault_dir(&d.data, d.id).join("vault.db-wal"), [7; 4096]).unwrap();
-
-    for old in [a, b, c, d] {
-        assert_eq!(adopt(&old.data, 1).unwrap(), Some(old.id));
-        old.assert_adopted();
-    }
-}
-
-#[test]
-fn what_a_killed_daemon_left_in_the_log_moves_too() {
-    let mut old = old();
-    // A copy taken while a connection is open: the last write is only in the
-    // log, as after a crash.
-    let db = Connection::open(old.data.join("vault.db")).unwrap();
-    db.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))
-        .unwrap();
-    db.execute("INSERT INTO local VALUES ('state/late', x'01')", [])
-        .unwrap();
-    let (_other, data) = temp();
-    fs::create_dir(&data).unwrap();
-    for name in ["vault.db", "vault.db-wal"] {
-        fs::copy(old.data.join(name), data.join(name)).unwrap();
-    }
-    assert!(fs::metadata(data.join("vault.db-wal")).unwrap().len() > 0);
-    drop(db);
-    old.data = data;
-
-    assert_eq!(adopt(&old.data, 1).unwrap(), Some(old.id));
-    old.assert_adopted();
-    let store = Store::open(&vault_dir(&old.data, old.id)).unwrap().unwrap();
-    assert_eq!(store.state::<u8>("late").unwrap(), Some(1));
-}
-
-#[test]
-fn an_existing_target_means_nothing_changes() {
-    let old = old();
-    let target = vault_dir(&old.data, old.id);
-    fs::create_dir_all(&target).unwrap();
-    fs::write(target.join("vault.db"), b"another").unwrap();
-    let before = fs::read(old.data.join("vault.db")).unwrap();
-    assert!(adopt(&old.data, 1).is_err());
-    assert_eq!(fs::read(old.data.join("vault.db")).unwrap(), before);
-    assert_eq!(fs::read(target.join("vault.db")).unwrap(), b"another");
-    assert!(!old.data.join("computer.db").exists());
-}
-
-#[test]
-fn a_log_that_cannot_be_emptied_keeps_the_vault_where_it_is() {
-    let old = old();
-    let path = old.data.join("vault.db");
-    // A reader in the middle of a transaction keeps the log from being moved
-    // into the file.
-    let writer = Connection::open(&path).unwrap();
-    writer
-        .query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))
-        .unwrap();
-    let reader = Connection::open(&path).unwrap();
-    reader.execute_batch("BEGIN").unwrap();
-    reader
-        .query_row("SELECT count(*) FROM frames", [], |_| Ok(()))
-        .unwrap();
-    writer
-        .execute("INSERT INTO local VALUES ('state/late', x'01')", [])
-        .unwrap();
-
-    assert!(adopt(&old.data, 1).is_err());
-    assert!(path.exists());
-    assert!(!vault_dir(&old.data, old.id).join("vault.db").exists());
-
-    drop(reader);
-    drop(writer);
-    assert_eq!(adopt(&old.data, 2).unwrap(), Some(old.id));
-    old.assert_adopted();
 }

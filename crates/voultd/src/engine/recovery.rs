@@ -304,7 +304,7 @@ impl Engine {
         vault
             .apply(vec![Op::PasswordSet(record.clone())], now_ms())
             .map_err(vault_error)?;
-        let recovery = vault.graph().membership().current_recovery().copied();
+        let recovery = vault.graph().membership().current_recovery().cloned();
         let recovery = recovery.ok_or_else(|| {
             fail(
                 Code::RecoveryFile,
@@ -422,7 +422,8 @@ impl Engine {
             }
         };
         let membership = vault.graph().membership();
-        let current = *membership.current_recovery().ok_or_else(|| {
+        let current = membership.current_recovery().cloned();
+        let current = current.ok_or_else(|| {
             fail(
                 Code::RecoveryFile,
                 "That recovery file cannot take back control.",

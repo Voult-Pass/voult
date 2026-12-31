@@ -12,7 +12,11 @@ base64 = "0.22"
 argon2 = { version = "0.6", default-features = false, features = ["alloc", "parallel", "zeroize"] }
 chacha20poly1305 = { version = "0.11", features = ["zeroize"] }
 ed25519-dalek = { version = "3", features = ["zeroize"] }
-hpke = { version = "0.15", default-features = false, features = ["alloc", "chacha", "getrandom", "x25519"] }
+# Post-quantum halves (plans/post-quantum.md). Young and never audited, so each
+# only ever works together with a curve, and all are pinned: a new version is read
+# before it is used.
+ml-dsa = { version = "=0.1.3", default-features = false, features = ["alloc", "rand_core", "zeroize"] }
+hpke = { version = "=0.15.3", default-features = false, features = ["alloc", "chacha", "getrandom", "mlkem", "x25519"] }
 hkdf = "0.13"
 sha2 = "0.11"
 getrandom = "0.4"
@@ -32,6 +36,8 @@ csv = "1"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
+# To make a second valid signature of one message.
+ed25519-dalek = { version = "3", features = ["hazmat"] }
 proptest = "1"
 
 [features]

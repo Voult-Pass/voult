@@ -16,7 +16,7 @@ use voult_core::frame::{Frame, FrameKind};
 use voult_core::graph::Graph;
 use voult_core::member::{MemberOp, Membership};
 use voult_core::ops::{self, Op, Value};
-use voult_core::testkit::{Mix, Sim, copy_graph, seeded};
+use voult_core::testkit::{Mix, Sim, copy_graph, seeded, stand_in_signatures};
 use voult_core::vault::Vault;
 use voult_core::{EpochId, FrameHash, PrincipalId};
 
@@ -461,6 +461,7 @@ fn assert_current_read_everything(sim: &Sim) -> u64 {
 
 #[test]
 fn edits_delivered_in_any_order_converge() {
+    stand_in_signatures();
     let seen: [AtomicU64; 3] = Default::default();
     run_cases(|seed| {
         let sim = history(seed, Mix::Edits);
@@ -480,6 +481,7 @@ fn edits_delivered_in_any_order_converge() {
 
 #[test]
 fn membership_changes_converge_and_keys_reach_exactly_the_right_principals() {
+    stand_in_signatures();
     let checked = AtomicU64::new(0);
     run_cases(|seed| {
         let sim = history(seed, Mix::Membership);

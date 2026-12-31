@@ -25,6 +25,24 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.curve25519-dalek]
 opt-level = 3
+# The post-quantum crates are generic, so their code is compiled into the crate
+# that names the parameter set. Without this a signature takes 25 times as long.
+[profile.dev.package.voult-core]
+opt-level = 2
+[profile.dev.package.ml-dsa]
+opt-level = 3
+[profile.dev.package.ml-kem]
+opt-level = 3
+[profile.dev.package.module-lattice]
+opt-level = 3
+[profile.dev.package.x-wing]
+opt-level = 3
+[profile.dev.package.keccak]
+opt-level = 3
+[profile.dev.package.shake]
+opt-level = 3
+[profile.dev.package.sha3]
+opt-level = 3
 
 # The art of the door is computed for every frame, and its pictures decoded.
 [profile.dev.package.voult-app]

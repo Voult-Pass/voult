@@ -454,3 +454,63 @@ fn answer(request: &str, state: &str) -> Option<Result<String, SignInError>> {
     }
     get("code").map(Ok)
 }
+
+#[cfg(test)]
+mod tests {
+    use rustls::NamedGroup;
+    use rustls::server::Acceptor;
+    use tokio::io::AsyncReadExt;
+    use tokio::net::TcpListener;
+
+    use super::*;
+
+    /// The providers decide what is used, so classical groups stay allowed; the
+    /// hybrid has to be offered, and first.
+    #[tokio::test]
+    async fn https_offers_the_post_quantum_hybrid_first() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let url = format!("https://{}", listener.local_addr().expect("address"));
+        let app = App {
+            provider: Provider::Drive,
+            client_id: String::new(),
+            client_secret: None,
+            endpoints: Endpoints {
+                authorize: url.clone(),
+                token: url.clone(),
+                api: url.clone(),
+                content: url.clone(),
+            },
+            ports: vec![0],
+        };
+        // The client every request to Drive and Dropbox goes through.
+        let client = app.client().expect("client");
+        // Reads the ClientHello and hangs up.
+        let hello = async {
+            let (mut stream, _) = listener.accept().await.expect("accept");
+            let mut acceptor = Acceptor::default();
+            let mut buffer = [0; 4096];
+            loop {
+                let read = stream.read(&mut buffer).await.expect("read");
+                assert!(read > 0, "closed before the ClientHello");
+                let mut rest = &buffer[..read];
+                while !rest.is_empty() {
+                    acceptor.read_tls(&mut rest).expect("TLS");
+                }
+                if let Some(accepted) = acceptor.accept().map_err(|(e, _)| e).expect("hello") {
+                    let groups = accepted.client_hello().named_groups();
+                    return groups.expect("groups").to_vec();
+                }
+            }
+        };
+        let both = async { tokio::join!(hello, client.get(url).send()) };
+        let (groups, _) = tokio::time::timeout(Duration::from_secs(10), both)
+            .await
+            .expect("in time");
+        assert_eq!(
+            groups.first(),
+            Some(&NamedGroup::X25519MLKEM768),
+            "{groups:?}"
+        );
+        assert!(groups.contains(&NamedGroup::X25519), "{groups:?}");
+    }
+}

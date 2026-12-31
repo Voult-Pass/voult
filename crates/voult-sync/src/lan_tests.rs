@@ -5,6 +5,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use iroh::EndpointAddr;
+use rustls::NamedGroup;
+use rustls::crypto::{CryptoProvider, aws_lc_rs};
 use tokio::sync::watch;
 use tokio::time::{sleep, timeout};
 use voult_core::testkit::{Sim, identity};
@@ -126,6 +128,15 @@ async fn members_find_each_other_and_stay_in_step() {
 
 /// Opens an endpoint for computer `n` that admits the given members.
 async fn raw(n: u32, members: &[u32]) -> (Endpoint, watch::Sender<Peers>) {
+    raw_with(n, members, None).await
+}
+
+/// The same, with another TLS provider than ours if one is given.
+async fn raw_with(
+    n: u32,
+    members: &[u32],
+    provider: Option<CryptoProvider>,
+) -> (Endpoint, watch::Sender<Peers>) {
     let key = |n| SecretKey::from_bytes(identity(n).net_secret().expose());
     let peers = watch::Sender::new(Peers {
         members: members
@@ -134,8 +145,11 @@ async fn raw(n: u32, members: &[u32]) -> (Endpoint, watch::Sender<Peers>) {
             .collect(),
         ..Peers::default()
     });
-    let endpoint = builder(key(n), &[loopback(1)], ALPN)
-        .expect("builder")
+    let mut endpoint = builder(key(n), &[loopback(1)], ALPN).expect("builder");
+    if let Some(provider) = provider {
+        endpoint = endpoint.crypto_provider(Arc::new(provider));
+    }
+    let endpoint = endpoint
         .hooks(Members(peers.subscribe()))
         .bind()
         .await
@@ -176,6 +190,49 @@ async fn strangers_are_refused_both_ways() {
     assert!(reaches(&a, &b).await, "members connect");
     assert!(!reaches(&stranger, &a).await, "a stranger dialing");
     assert!(!reaches(&a, &stranger).await, "dialing a stranger");
+}
+
+/// What TLS agreed on for this connection.
+fn group(connection: &Connection) -> Option<NamedGroup> {
+    connection
+        .handshake_data()?
+        .downcast::<noq::crypto::rustls::HandshakeData>()
+        .ok()?
+        .negotiated_key_exchange_group
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn connections_use_the_post_quantum_hybrid() {
+    let _network = NETWORK.lock().await;
+    let (a, _a) = raw(0, &[1]).await;
+    let (b, _b) = raw(1, &[0]).await;
+    let address =
+        EndpointAddr::from_parts(b.id(), b.bound_sockets().into_iter().map(TransportAddr::Ip));
+    let accept = async {
+        let incoming = b.accept().await.expect("incoming");
+        incoming.accept().expect("accept").await.expect("accepted")
+    };
+    let both = async { tokio::join!(accept, a.connect(address, ALPN)) };
+    let (accepted, connected) = timeout(Duration::from_secs(10), both)
+        .await
+        .expect("in time");
+    let hybrid = Some(NamedGroup::X25519MLKEM768);
+    assert_eq!(group(&accepted), hybrid);
+    assert_eq!(group(&connected.expect("connected")), hybrid);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_peer_with_x25519_alone_is_refused_both_ways() {
+    let _network = NETWORK.lock().await;
+    let classical = CryptoProvider {
+        kx_groups: vec![aws_lc_rs::kx_group::X25519],
+        ..aws_lc_rs::default_provider()
+    };
+    let (ours, _a) = raw(0, &[1]).await;
+    // A member in every other way, so only the key exchange can be in the way.
+    let (old, _b) = raw_with(1, &[0], Some(classical)).await;
+    assert!(!reaches(&old, &ours).await, "X25519 alone dialing");
+    assert!(!reaches(&ours, &old).await, "dialing X25519 alone");
 }
 
 #[tokio::test(flavor = "multi_thread")]
