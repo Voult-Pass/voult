@@ -77,13 +77,7 @@ pub fn warning(text: impl Into<SharedString>) -> Div {
 
 /// The top of a page of Settings.
 pub fn page_title(section: Section) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .pb_6()
-        .child(ui::heading(section.title()))
-        .child(muted(section.about()))
+    div().child(ui::heading(section.title()))
 }
 
 /// A page of Settings: it scrolls, follows the keyboard, and is as wide as its
@@ -105,6 +99,8 @@ pub fn page(
                     .id(id)
                     .flex()
                     .flex_col()
+                    // A column in the middle, as wide as its cards can use.
+                    .items_center()
                     .size_full()
                     .map(|d| match tight {
                         true => d.p(theme::at(20.)),
@@ -122,9 +118,34 @@ pub fn page(
     )
 }
 
+/// From a card's edge to what is in it.
+pub const INSET: Rems = theme::at(20.);
+
+/// The rows of one group, as one card with a line between them. Each row stays
+/// a part of its own, so that the keyboard can scroll to it in a long card.
+pub fn card(rows: Vec<Div>) -> Vec<Div> {
+    let last = rows.len().saturating_sub(1);
+    rows.into_iter()
+        .enumerate()
+        .map(|(i, row)| {
+            div()
+                .flex()
+                .flex_col()
+                .bg(color(theme::PANE))
+                .border_color(color(theme::RIM))
+                // The top edge of the card, then the lines between the rows.
+                .border_t_1()
+                .border_l_1()
+                .border_r_1()
+                .when(i == 0, |d| d.rounded_t(theme::PANE_RADIUS))
+                .when(i == last, |d| d.border_b_1().rounded_b(theme::PANE_RADIUS))
+                .child(row)
+        })
+        .collect()
+}
+
 /// One setting: its name and what it does on the left, its control on the
-/// right. In a small window the control goes below. Rows are told apart by the
-/// line above each.
+/// right. In a small window the control goes below. To stand in a [`card`].
 #[track_caller]
 pub fn row(
     title: impl Into<SharedString>,
@@ -146,13 +167,14 @@ pub fn row_with(
     window: &Window,
 ) -> Div {
     let tight = theme::tight(window);
-    ruled()
+    div()
         .flex()
         .map(|d| match tight {
             true => d.flex_col().gap_3(),
             false => d.items_center().gap(theme::at(40.)),
         })
-        .py(theme::at(20.))
+        .px(INSET)
+        .py(theme::at(16.))
         .child(
             div()
                 .flex()
@@ -166,9 +188,9 @@ pub fn row_with(
         .child(div().flex_none().max_w_full().child(control))
 }
 
-/// The line above a row.
+/// A line above something that is set off from what is before it.
 pub fn ruled() -> Div {
-    div().border_t_1().border_color(color(theme::HAIRLINE))
+    div().border_t_1().border_color(color(theme::RIM))
 }
 
 /// The plate the picture of a computer, a browser or a provider stands on.
@@ -188,11 +210,12 @@ pub fn plate(icon: &str) -> Div {
 /// can be done with it at the right edge. Where there is no room beside the
 /// name, the buttons go below, still at the right.
 pub fn entry(icon: &str, name: impl IntoElement, detail: impl IntoElement, buttons: Div) -> Div {
-    ruled()
+    div()
         .flex()
         .flex_wrap()
         .items_center()
         .gap_3()
+        .px(INSET)
         .py(theme::at(14.))
         .child(plate(icon))
         .child(
@@ -207,16 +230,14 @@ pub fn entry(icon: &str, name: impl IntoElement, detail: impl IntoElement, butto
         .child(buttons.flex_none().ml_auto())
 }
 
-/// The title of a group of rows further down a page.
+/// The title of a group, above its card.
 #[track_caller]
-pub fn section(title: &'static str) -> Div {
+pub fn section(title: impl Into<SharedString>) -> Div {
     div()
-        .flex()
-        .flex_col()
         .flex_none()
-        .gap_1()
         .pt_6()
-        .pb_3()
+        .pb(theme::at(10.))
+        .px(theme::at(2.))
         .child(
             ui::text(title)
                 .text_size(theme::SECTION)

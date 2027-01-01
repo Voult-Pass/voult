@@ -227,7 +227,7 @@ pub fn notice(text: impl Into<SharedString>) -> Div {
         )
 }
 
-/// A sidebar entry. Add `.on_click`. Where the user is, is lifted, not violet:
+/// A sidebar entry. Add `.on_click`. Where the user is, is lifted and white, not violet:
 /// that is for what they have selected.
 pub fn nav_row(
     id: impl Into<ElementId>,
@@ -260,16 +260,17 @@ pub fn nav_row(
             // style: without one, the row stays lit when it is left later.
             true => d
                 .bg(color(theme::LIFT))
+                .text_color(color(theme::WHITE))
                 .font_weight(FontWeight::MEDIUM)
                 .hover(|s| s.bg(color(theme::LIFT))),
             false => d
                 .text_color(color(theme::MUTED))
-                .hover(|s| s.bg(color(theme::PANE)).text_color(color(theme::TEXT))),
+                .hover(|s| s.bg(color(theme::GLOW)).text_color(color(theme::TEXT))),
         })
         .focus_visible(focus_ring)
         .child(icon(
             icon_name,
-            color(if here { theme::RING } else { theme::MUTED }),
+            color(if here { theme::WHITE } else { theme::MUTED }),
         ))
         .child(div().flex_1().min_w_0().truncate().child(label))
         .children(count.map(|n| {

@@ -1,6 +1,6 @@
 //! The door: unlocking, first run and a removed computer. The window has two
-//! halves there, the form on the left and on the right the logo in
-//! scrambled text. It moves while somebody is there and answers the
+//! parts there, the form on the left and in the larger one on the right the
+//! logo in scrambled text. It moves while somebody is there and answers the
 //! pointer, typing and a wrong password. Left alone it comes to rest and costs
 //! nothing.
 
@@ -66,13 +66,13 @@ pub fn prepare(cx: &mut App) {
     .detach();
 }
 
-/// How wide the form's half is, or `None` where there is only room for it.
+/// How wide the form's part is, or `None` where there is only room for it.
 pub fn split(window: &Window) -> Option<Pixels> {
     let (width, rem) = (window.viewport_size().width, window.rem_size());
-    (width >= rem * 45.).then(|| (width * 0.5).max(rem * 25.))
+    (width >= rem * 45.).then(|| (width * 0.4).max(rem * 25.))
 }
 
-/// The art's half. Shown by [`beside`].
+/// The art's part. Shown by [`door`].
 pub struct Art {
     image: Option<Arc<RenderImage>>,
     /// The size of `image`, a little more than the area it is for.

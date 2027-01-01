@@ -1,12 +1,13 @@
 //! Signing in to Drive or Dropbox: the browser does it, and the daemon says how
 //! far it is (`SyncStatus::signing_in`).
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::*;
 use gpui_component::input::{InputEvent, InputState};
 use voult_proto::Text;
 use voult_proto::app::{Provider, Reply, Request, SigningIn, SyncState};
 
-use super::common::{actions, entry, muted, provider_name, ruled};
+use super::common::{INSET, actions, entry, muted, provider_name, ruled};
 use crate::daemon;
 use crate::ui;
 
@@ -242,17 +243,18 @@ impl MailboxConnect {
             .flex()
             .flex_col()
             .child(row("drive", Provider::Drive, cx))
-            .child(row("dropbox", Provider::Dropbox, cx))
+            .child(ruled().child(row("dropbox", Provider::Dropbox, cx)))
     }
 }
 
 impl Render for MailboxConnect {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let state = signing_in(cx);
-        // On the page, everything but the two rows is set off by a line.
+        // On the page it stands in a card: the two rows reach its edges, and
+        // anything else keeps in from them.
         let resting = state.is_none() && !self.asking;
         let column = match self.on_page && !resting {
-            true => ruled().py_5(),
+            true => div().px(INSET).py_4(),
             false => div(),
         };
         let column = column.flex().flex_col().gap_3();
@@ -326,6 +328,11 @@ impl Render for MailboxConnect {
                     })
             }
         };
-        column.children(self.error.clone().map(ui::error_line))
+        let inset = self.on_page && resting;
+        column.children(self.error.clone().map(|error| {
+            div()
+                .when(inset, |d| d.px(INSET).pb_3())
+                .child(ui::error_line(error))
+        }))
     }
 }

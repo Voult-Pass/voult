@@ -249,7 +249,7 @@ fn way(
         .px(theme::at(14.))
         .py(theme::at(10.))
         .rounded(theme::RADIUS)
-        .bg(color(theme::PANE))
+        .bg(color(theme::GLOW))
         .cursor_pointer()
         .hover(|s| s.bg(color(theme::LIFT)))
         .active(|s| s.bg(color(theme::CONTROL_DOWN)))

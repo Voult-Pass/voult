@@ -1,7 +1,6 @@
 //! The window: background, rounded corners, our own title bar (GNOME gives
 //! none) and the activity signal for the idle lock.
 
-use gpui::prelude::FluentBuilder as _;
 use gpui::*;
 
 use super::button::{Button, icon_button};
@@ -110,7 +109,9 @@ impl RenderOnce for TitleBar {
             .flex_none()
             .items_center()
             .relative()
-            .gap_3()
+            // The same as between the window buttons, so that a button at the
+            // end of the children (Lock) reads as one of them.
+            .gap_1()
             .h(theme::TITLE_BAR)
             .pl(theme::at(18.))
             .pr(theme::GAP)
@@ -138,7 +139,6 @@ impl RenderOnce for TitleBar {
                     .flex()
                     .flex_none()
                     .gap_1()
-                    .when(self.all_controls, |d| d.ml_1())
                     .children(controls(self.all_controls, window)),
             )
     }

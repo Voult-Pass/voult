@@ -28,22 +28,22 @@ When the vault is locked, the main window shows the unlock form in place. When i
 | `vaults.rs` | The switcher, its menu, `Ctrl+1` to `Ctrl+8` |
 | `removed.rs` | A vault this computer was removed from, or one that cannot be read |
 | `items/` | Sidebar, list, the sheet with details, editor and history, trash, merge |
-| `settings/` | One page per category, devices, recovery file, import, export. Categories are in two groups: This computer, and the vault by its name |
+| `settings/` | One page per category, devices, recovery file, import, export. Categories are one flat list: General, Security, Sync, Devices, Browsers, Vault. Each page is made of titled cards (`common::card`) |
 
-Views never talk to the socket themselves and never keep a secret longer than it is visible. `SecretField` follows plan 11.4. `TextField` may use gpui-component's input (non-secret text only).
+Views never talk to the socket themselves and never keep a secret longer than it is visible. `SecretField` follows plan 11.4; it paints its own text, so that the pointer can place the caret and select. While masked, a double click selects everything, so that nothing shows where words end. `TextField` may use gpui-component's input (non-secret text only).
 
 ## 3. Look
 
-Dark greys in clear steps, with purple only for what is selected, focused, switched on or the one main action. This replaces the palette and sizes of plan 11.3. The values are in `theme.rs`, whose tests hold every text pair to 4.5:1 and the focus ring to 3:1.
+Dark greys in clear steps, with purple only for a selected item or text, focus, what is switched on or the one main action. The place in the sidebar where the user is is lifted and white. This replaces the palette and sizes of plan 11.3. The values are in `theme.rs`, whose tests hold every text pair to 4.5:1 and the focus ring to 3:1.
 
-- **Elevation:** the higher something lies, the lighter it is. The title bar and sidebar stand on `GROUND`. The list or a page of Settings is a raised `PANE`. An open item, dialogs, menus and messages lie on a `SHEET`. Text fields and passwords are cut into a `WELL`.
-- **Rooms:** the vault and Settings. In Settings the sidebar becomes the list of categories, with "Back to vault" on top. The title bar has only the logo (the bare bolt, without its tile or the name), Lock and the window's buttons. The sync status stands above Trash in the sidebar; below them, one row holds the vault switcher and Settings, an icon.
+- **Elevation:** the higher something lies, the lighter it is. The title bar and sidebar stand on `GROUND`. The list is a raised `PANE`; a page of Settings stands on the ground, and each of its groups is a `PANE` card. An open item, dialogs, menus and messages lie on a `SHEET`. Text fields and passwords are cut into a `WELL`.
+- **Rooms:** the vault and Settings. In Settings the sidebar becomes the list of categories, with "Back" on top; each page has one title and no sentence under it. The title bar has only the logo (the bare bolt, without its tile or the name), then Lock and the window's buttons, spaced and sized alike. The sync status stands above Trash in the sidebar; below them, one row holds the vault switcher, by name alone, and Settings, a gear. Both are flat like the rows above until pointed at.
 - **Items:** the list fills the pane, with the search above it. The open item, its history and the editor slide over its right side, and the list makes room.
-- **Door:** unlocking, first run and a removed computer have the form on the left and the logo in scrambled text on the right. It answers the pointer and typing, and rests after 40 s without either. The one main action there is white.
+- **Door:** unlocking, first run and a removed computer have the form in the left 40 % (at least 400 px) and the logo in scrambled text in the rest. It answers the pointer and typing, and rests after 40 s without either. The one main action there is white.
 - **Type:** Inter 400/500/600. 15 px body, 13 px secondary, 17 px section titles, 25 px one title per screen, 24 px a revealed password. Digits and symbols in a revealed password are marked by shape, not colour.
 - **Sizes:** controls 36 px, at the door 46 px, rows 60 px, the sheet 480 px wide, 8 px around the pane.
 - **Text size:** the sizes above are at the desktop's factor 1. Type, spacing and control sizes are rems, so they follow its text scaling; corners and hairlines stay in px. Below 64 rem of width the sheet takes the list's place. At 640x480 and at 200% nothing may be cut off or out of the keyboard's reach (`scripts/test-desktop/test_keyboard.py`).
-- **Lines:** a hairline only between rows of one group, never around anything.
+- **Lines:** a hairline between rows of one group. The pane and the cards of Settings, hardly lighter than the ground, have a thin `RIM` around them.
 - **Corners:** 8 px on controls, 12 px on sheets and dialogs, 14 px on the pane and the window.
 - **Focus** is always visible, for the keyboard only.
 - **Motion:** at most 150 ms, only to explain a change. None when reduced motion is on.
@@ -58,7 +58,7 @@ Plain and short, sentence case. Buttons say what happens ("Move to Trash", "Remo
 - Search is focused on open. Typing filters titles, usernames and addresses as you type; Down moves into the results; nothing is selected until then.
 - Moving through the list only selects; `Enter` or a click opens. `Ctrl+E` edits. `Esc` goes back one step and never discards edits without asking; in the search field it clears the search first. `Ctrl+C` copies the password only when no text is selected.
 - Revealed secrets hide again after 30 s, on lock, and when another item is opened. Copy does not reveal.
-- Every window asks to be left out of screenshots, recordings and shared screens, before its first frame. The choice "Hide Voult from screen captures" (Settings, Screen) is on unless `$XDG_CONFIG_HOME/voult/allow-capture` exists. Where the system cannot do it, as on GNOME, the page says so and has no switch: nobody may believe they are covered when they are not. What each system does: `docs/notes/screen-capture.md`.
+- Every window asks to be left out of screenshots, recordings and shared screens, before its first frame. The choice "Hide Voult from screen captures" (Settings, General) is on unless `$XDG_CONFIG_HOME/voult/allow-capture` exists. Where the system cannot do it, as on GNOME, the page says so and has no switch: nobody may believe they are covered when they are not. What each system does: `docs/notes/screen-capture.md`.
 - Copying sends `Copied` to the daemon and shows "Copied. Clears in 30 s."
 - "Two versions": the detail view shows both, when and on which computer each was saved, each can be revealed and copied, and **Use this one** settles it.
 - Every icon-only control has a tooltip and a name for screen readers. Every action is reachable by keyboard; dialogs trap focus and give it back.

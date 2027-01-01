@@ -257,7 +257,7 @@ impl Switcher {
     }
 
     /// The button: the selected vault's name.
-    fn trigger(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn trigger(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let session = daemon::session(cx);
         let session = session.read(cx);
         let selected = session.vault();
@@ -290,23 +290,24 @@ impl Switcher {
                 None => this.open(window, cx),
             }))
             .map(|d| match self.look {
-                // Its icon stands under those of the rows above.
+                // Flat at rest and lit as the rows above are; it stays lifted
+                // while its menu is open.
                 Look::Sidebar => d
                     .w_full()
                     .gap(theme::at(10.))
                     .px(theme::at(10.))
-                    .bg(color(theme::CONTROL))
-                    .hover(|s| s.bg(color(theme::CONTROL_HOVER)))
-                    // Beside Settings a narrow sidebar has room for the icon
-                    // or the name, and the name says more.
-                    .when(!theme::tight(window), |d| {
-                        d.child(ui::icon("vault", color(theme::TEXT)))
-                    }),
+                    .when(open, |d| d.bg(color(theme::LIFT)))
+                    .when(!open, |d| d.text_color(color(theme::MUTED)))
+                    .hover(move |s| {
+                        s.bg(color(if open { theme::LIFT } else { theme::GLOW }))
+                            .text_color(color(theme::TEXT))
+                    })
+                    .active(|s| s.bg(color(theme::LIFT))),
                 Look::Door => d
                     .max_w_full()
                     .gap(theme::at(8.))
                     .px(theme::at(12.))
-                    .bg(color(theme::PANE))
+                    .bg(color(theme::GLOW))
                     .hover(|s| s.bg(color(theme::LIFT)))
                     .child(ui::icon("vault", color(theme::MUTED))),
             })
@@ -525,7 +526,7 @@ fn item(id: impl Into<ElementId>, name: String, at: usize, focus: &FocusHandle) 
 
 impl Render for Switcher {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let trigger = self.trigger(window, cx);
+        let trigger = self.trigger(cx);
         let panel = self.panel(window, cx);
         let menu = panel.map(|panel| {
             let room = window.viewport_size();

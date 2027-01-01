@@ -352,9 +352,8 @@ def nodes(d):
 
 
 # The pages of Settings: the word in the list, and the title.
-PAGES = {"Locking": "Locking", "Screen": "Screen", "Startup": "Startup", "Password": "Password and recovery",
-         "Sync": "Sync and backup", "Devices": "Devices", "Browsers": "Browsers",
-         "Vault": "Vault"}
+PAGES = {"General": "General", "Security": "Security", "Sync": "Sync and backup", "Devices": "Devices",
+         "Browsers": "Browsers", "Vault": "Vault"}
 
 
 def find(d, name, role=None):

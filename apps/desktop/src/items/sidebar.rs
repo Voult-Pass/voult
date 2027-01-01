@@ -387,7 +387,7 @@ impl Sidebar {
             .text_size(theme::SMALL)
             .text_color(tone)
             .cursor_pointer()
-            .hover(|s| s.bg(color(theme::PANE)).text_color(color(theme::TEXT)))
+            .hover(|s| s.bg(color(theme::GLOW)).text_color(color(theme::TEXT)))
             .focus_visible(ui::focus_ring)
             // The longer ones are cut off in a narrow sidebar.
             .when(text.chars().count() > 16, |d| {
@@ -455,9 +455,9 @@ impl Render for Sidebar {
         );
         let nav = self.nav.clone();
         let settings = ui::icon_button("settings", "settings", "Settings")
-            .filled()
+            .quiet()
             .on_click(move |_, _, cx| {
-                nav.update(cx, |nav, cx| nav.go(Place::Settings(Section::Locking), cx))
+                nav.update(cx, |nav, cx| nav.go(Place::Settings(Section::General), cx))
             });
         // What is about the vault as a whole, set apart from the places in it.
         let foot = div()
