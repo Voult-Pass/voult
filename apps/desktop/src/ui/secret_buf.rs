@@ -143,6 +143,40 @@ impl SecretBuf {
         self.remove(self.selection());
     }
 
+    /// Puts the caret at `at`, a character boundary: where the pointer is.
+    pub fn place(&mut self, at: usize, extend: bool) {
+        self.caret = at.min(self.len);
+        if !extend {
+            self.anchor = self.caret;
+        }
+    }
+
+    /// Selects the run of letters and digits, or of anything else, that has the
+    /// character at `at`. With `words` off (a masked field) that is everything.
+    pub fn select_word(&mut self, at: usize, words: bool) {
+        if !words {
+            return self.select_all();
+        }
+        let text = self.as_str();
+        let at = at.min(self.len);
+        let there = text[at..].chars().next();
+        let Some(kind) = there.or_else(|| text.chars().next_back()) else {
+            return;
+        };
+        let other = |c: char| c.is_alphanumeric() != kind.is_alphanumeric();
+        let start = text[..at]
+            .char_indices()
+            .rev()
+            .find(|(_, c)| other(*c))
+            .map_or(0, |(i, c)| i + c.len_utf8());
+        let end = text[at..]
+            .char_indices()
+            .find(|(_, c)| other(*c))
+            .map_or(self.len, |(i, _)| at + i);
+        self.anchor = start;
+        self.caret = end;
+    }
+
     pub fn select_all(&mut self) {
         self.anchor = 0;
         self.caret = self.len;
@@ -216,6 +250,25 @@ mod tests {
         buf.delete(Move::WordLeft, false);
         assert_eq!(buf.as_str(), "");
         assert!(rest_is_zero(&buf));
+    }
+
+    #[test]
+    fn the_pointer_places_and_selects() {
+        let mut buf = typed("pa\u{e9} two--x");
+        buf.place(2, false);
+        assert_eq!(buf.selection(), 2..2);
+        buf.place(6, true);
+        assert_eq!((buf.selection(), buf.caret()), (2..6, 6));
+        buf.place(0, true);
+        assert_eq!((buf.selection(), buf.caret()), (0..2, 0));
+        buf.select_word(2, true);
+        assert_eq!(buf.selection(), 0..4);
+        buf.select_word(9, true);
+        assert_eq!(buf.selection(), 8..10);
+        buf.select_word(buf.len, true);
+        assert_eq!(buf.selection(), 10..11);
+        buf.select_word(2, false);
+        assert_eq!(buf.selection(), 0..11);
     }
 
     #[test]
