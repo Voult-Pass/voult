@@ -1,9 +1,11 @@
 //! Known-answer constants come from `tests/vectors.py`, which computes them
-//! without this crate.
+//! without this crate. Where a value is long it is in `testdata/vectors/`, or the
+//! constant is its SHA-256.
 
 use super::*;
 
 const SIGN: [u8; 32] = [1; 32];
+const SIGN_PQ: [u8; 32] = [13; 32];
 const KEM: [u8; 32] = [2; 32];
 const NET: [u8; 32] = [3; 32];
 const EPOCH_KEY: [u8; 32] = [4; 32];
@@ -19,7 +21,11 @@ fn recovery() -> RecoverySecret {
 }
 
 fn device() -> DeviceKeys {
-    DeviceKeys::from_bytes(SIGN, KEM, NET)
+    DeviceKeys::from_bytes(SIGN, SIGN_PQ, KEM, NET)
+}
+
+fn sha256(bytes: &[u8]) -> String {
+    hex::encode(Sha256::digest(bytes))
 }
 
 fn unhex<const N: usize>(text: &str) -> [u8; N] {
@@ -127,12 +133,12 @@ fn a_record_matches_only_its_password() {
 fn device_public_keys_and_principal_id() {
     let pubs = device().pubs();
     assert_eq!(
-        hex::encode(pubs.sign),
-        "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c"
+        sha256(&pubs.sign[..]),
+        "75e0ebe189683f4e34a96bde7ca1a1dd15f5a8ae0e3c2dde461541620ae2d536"
     );
     assert_eq!(
-        hex::encode(pubs.kem),
-        "ce8d3ad1ccb633ec7b70c17814a5c76ecd029685050d344745ba05870e587d59"
+        sha256(&pubs.kem[..]),
+        "01eba7f63ebe3bde984385c499280859aac9a8c403804fe47ebbf31982d74353"
     );
     assert_eq!(
         hex::encode(pubs.net),
@@ -140,7 +146,7 @@ fn device_public_keys_and_principal_id() {
     );
     assert_eq!(
         pubs.id().to_string(),
-        "85dbb7f0069918ecae06391aea021cb314a3d7dc29e3bcd3415906fc821cb144"
+        "1030b57e8aa5bc5c507b8dd5ab98a8659f50ff4bfcba5e4543b0b4856473026f"
     );
     assert_eq!(device().id(), pubs.id());
     assert_eq!(device().kem_pub(), pubs.kem);
@@ -152,16 +158,16 @@ fn recovery_keys_and_principal_id() {
     let keys = recovery().keys();
     let pubs = keys.pubs();
     assert_eq!(
-        hex::encode(pubs.sign),
-        "73aa1f0942399f90bfc07369e32d2b75b1c3d1242097acf81fa572da95485306"
+        sha256(&pubs.sign[..]),
+        "6cc3aac67a4eb018850a106b5a3ac46aa93f04e079cd1705c6d839275d4614de"
     );
     assert_eq!(
-        hex::encode(pubs.kem),
-        "ec8e3aae58fb5506d0e1ad338e7e766aa188d5ebfa24b49ffe663569b3af0849"
+        sha256(&pubs.kem[..]),
+        "e76b631f6499772aee457afc9a9e26fa038c8c7227ca9c6db224eeb8ce6ff449"
     );
     assert_eq!(
         pubs.id().to_string(),
-        "b7576cad9de4a2324a41c701f2d5efab6366dce8e7d2b58ccd5110bb6ee48b00"
+        "a188df4fb5d0d5d1bfff2ebc3016bc7bc53300ca9624fd8fa8433e6abdef4a04"
     );
     assert_eq!(keys.id(), pubs.id());
     assert_eq!(keys.kem_pub(), pubs.kem);
@@ -178,7 +184,7 @@ fn epoch_id_data_key_and_tags() {
         hex::encode(key.data_key().expose()),
         "589ae1009b5073e42dc9f2106f5cb1373e41e2fbd9a95052e8749c6a24864275"
     );
-    assert_eq!(device_tag(device().id()), "01681ca6193021eb");
+    assert_eq!(device_tag(device().id()), "bf6ea35dfa41ae1c");
 }
 
 #[test]
@@ -199,60 +205,123 @@ fn signature_is_over_context_then_message() {
          0909090909090909090909090909090909090909090909090909090909090909\
          cfdfcbc7bddad79f64457059b7332192adfe709d296919f4b319b8665fad9056"
     );
+    // Made with OpenSSL.
+    let theirs = include_bytes!("../testdata/vectors/cosign-signature.bin");
     let keys = recovery().keys();
-    let signature = keys.sign("voult/1/cosign", &message);
-    assert_eq!(
-        hex::encode(signature),
-        "801c41f67dadb1a1f5e4f1aa0dd1b30ad1e611c031bbbbbf4e72b3bfcad325354305d445196459896b49f24b800917e4c47c588ce88f737dfcd16f60bb947001"
-    );
     let public = keys.pubs().sign;
-    assert_eq!(
-        verify(&public, "voult/1/cosign", &message, &signature),
-        Ok(())
-    );
-    assert_eq!(
-        verify(&public, "voult/1/frame", &message, &signature),
-        Err(CryptoError::Signature)
-    );
-}
+    let ours = keys.sign("voult/1/cosign", &message);
+    assert_eq!(ours[..ED_SIGNATURE], theirs[..ED_SIGNATURE]);
+    // The ML-DSA half has randomness in it, theirs is the variant without.
+    let signed = [b"voult/1/cosign", &message[..], &theirs[..ED_SIGNATURE]].concat();
+    let key = pq_key(&keys.sign_pq);
+    let without = key.expanded_key().sign_deterministic(&signed, PQ_CONTEXT);
+    assert_eq!(without.unwrap().encode()[..], theirs[ED_SIGNATURE..]);
 
-// RFC 8032 section 7.1, tests 1 and 2.
-#[test]
-fn verify_accepts_the_rfc_8032_vectors() {
-    let vectors: [(&str, &[u8], &str); 2] = [
-        (
-            "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
-            b"",
-            "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b",
-        ),
-        (
-            "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
-            b"\x72",
-            "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00",
-        ),
-    ];
-    for (public, message, signature) in vectors {
+    for signature in [&ours, theirs] {
         assert_eq!(
-            verify(&unhex(public), "", message, &unhex(signature)),
+            verify(&public, "voult/1/cosign", &message, signature),
             Ok(())
+        );
+        assert_eq!(
+            verify(&public, "voult/1/frame", &message, signature),
+            Err(CryptoError::Signature)
         );
     }
 }
 
+/// The public key and the signature of `b"message"` for two seeds.
+fn signed_by(ed: &[u8; 32], pq: &[u8; 32]) -> (Public<SIGN_PUB>, [u8; SIGNATURE]) {
+    (sign_public(ed, pq), sign_both(ed, pq, "", b"message"))
+}
+
+/// Whoever has broken one of the two algorithms has the key of that half and not
+/// the other.
+#[test]
+fn a_signature_needs_both_keys() {
+    let (public, signature) = signed_by(&SIGN, &SIGN_PQ);
+    assert_eq!(verify(&public, "", b"message", &signature), Ok(()));
+    for (ed, pq) in [([9; 32], SIGN_PQ), (SIGN, [9; 32]), ([9; 32], [9; 32])] {
+        let (_, forged) = signed_by(&ed, &pq);
+        assert_eq!(
+            verify(&public, "", b"message", &forged),
+            Err(CryptoError::Signature)
+        );
+    }
+}
+
+/// The second half covers the first: a frame's hash covers both, so nobody may
+/// swap one half for another valid one of the same key and message.
+#[test]
+fn the_halves_of_two_signatures_do_not_mix() {
+    // Two Ed25519 signatures that both hold need another nonce. This one is made
+    // the way a holder of the key could, with a nonce of its own.
+    let (public, signature) = signed_by(&SIGN, &SIGN_PQ);
+    let hazmat = ed25519_dalek::hazmat::ExpandedSecretKey::from(&SIGN);
+    let mut other_nonce = hazmat;
+    other_nonce.hash_prefix = [7; 32];
+    let key = SigningKey::from_bytes(&SIGN).verifying_key();
+    let other = ed25519_dalek::hazmat::raw_sign::<sha2::Sha512>(&other_nonce, b"message", &key);
+    assert!(key.verify_strict(b"message", &other).is_ok());
+    let mut mixed = signature;
+    mixed[..ED_SIGNATURE].copy_from_slice(&other.to_bytes());
+    assert_ne!(mixed, signature);
+    assert_eq!(
+        verify(&public, "", b"message", &mixed),
+        Err(CryptoError::Signature)
+    );
+}
+
+/// A signature with FIPS 204's empty context is one of another program.
+#[test]
+fn plain_ml_dsa_signatures_do_not_pass() {
+    let (public, mut signature) = signed_by(&SIGN, &SIGN_PQ);
+    let signed = [b"message", &signature[..ED_SIGNATURE]].concat();
+    let key = pq_key(&SIGN_PQ);
+    let plain = key.expanded_key().sign_deterministic(&signed, b"").unwrap();
+    signature[ED_SIGNATURE..].copy_from_slice(&plain.encode());
+    assert_eq!(
+        verify(&public, "", b"message", &signature),
+        Err(CryptoError::Signature)
+    );
+}
+
+#[test]
+fn flipping_any_bit_of_a_signature_breaks_it() {
+    let (public, signature) = signed_by(&SIGN, &SIGN_PQ);
+    let verifier = Verifier::new(&public).unwrap();
+    for i in 0..SIGNATURE {
+        let mut bad = signature;
+        bad[i] ^= 1 << (i % 8);
+        assert!(verifier.verify("", b"message", &bad).is_err(), "byte {i}");
+    }
+}
+
+/// Somebody with a good ML-DSA key may pick an Ed25519 key under which one
+/// signature holds for every message. It must not count as a signature.
 #[test]
 fn verify_rejects_small_order_keys() {
     // R = identity, S = 0 satisfies the cofactorless equation for every message
     // under the identity key, so only the strict check refuses it.
     let mut identity = [0; 32];
     identity[0] = 1;
-    let mut signature = [0; 64];
-    signature[0] = 1;
+    let mut first = [0; ED_SIGNATURE];
+    first[0] = 1;
     let mut order_two = [0xff; 32];
     order_two[0] = 0xec;
     order_two[31] = 0x7f;
-    for public in [identity, [0; 32], order_two] {
+    let signed = [&b"message"[..], &first].concat();
+    let second = pq_key(&SIGN_PQ);
+    let second = second
+        .expanded_key()
+        .sign_deterministic(&signed, PQ_CONTEXT);
+    let mut signature = [0; SIGNATURE];
+    signature[..ED_SIGNATURE].copy_from_slice(&first);
+    signature[ED_SIGNATURE..].copy_from_slice(&second.unwrap().encode());
+    for weak in [identity, [0; 32], order_two] {
+        let mut public = *sign_public(&SIGN, &SIGN_PQ);
+        public[..ED_PUB].copy_from_slice(&weak);
         assert_eq!(
-            verify(&public, "", b"anything", &signature),
+            verify(&Public::new(public), "", b"message", &signature),
             Err(CryptoError::Signature)
         );
     }
@@ -262,16 +331,23 @@ fn verify_rejects_small_order_keys() {
 fn verify_rejects_a_non_canonical_s() {
     // The group order L, little-endian.
     let order: [u8; 32] = unhex("edd3f55c1a631258d69cf7a2def9de1400000000000000000000000000000010");
-    let keys = device();
-    let mut signature = keys.sign("", b"message");
-    let public = keys.pubs().sign;
-    assert_eq!(verify(&public, "", b"message", &signature), Ok(()));
+    let public = sign_public(&SIGN, &SIGN_PQ);
+    let mut first = SigningKey::from_bytes(&SIGN).sign(b"message").to_bytes();
     let mut carry = 0;
-    for (byte, add) in signature[32..].iter_mut().zip(order) {
+    for (byte, add) in first[32..].iter_mut().zip(order) {
         let sum = u16::from(*byte) + u16::from(add) + carry;
         *byte = sum as u8;
         carry = sum >> 8;
     }
+    // The ML-DSA half is good, so only the check of the first can refuse it.
+    let signed = [&b"message"[..], &first].concat();
+    let second = pq_key(&SIGN_PQ);
+    let second = second
+        .expanded_key()
+        .sign_deterministic(&signed, PQ_CONTEXT);
+    let mut signature = [0; SIGNATURE];
+    signature[..ED_SIGNATURE].copy_from_slice(&first);
+    signature[ED_SIGNATURE..].copy_from_slice(&second.unwrap().encode());
     assert_eq!(
         verify(&public, "", b"message", &signature),
         Err(CryptoError::Signature)
@@ -330,26 +406,32 @@ fn open_fails_on_any_change() {
     assert!(open(&Key::random(), b"aad", &sealed).is_err());
 }
 
-// RFC 9180 appendix A.2.1: DHKEM(X25519), HKDF-SHA256, ChaCha20-Poly1305, base.
+/// FIPS 203 section 7.2: a key whose coefficients are not reduced is no key.
 #[test]
-fn hpke_opens_the_rfc_9180_vector() {
-    let private = unhex("8057991eef8f1f1af18f4a9491d16a1ce333f695d4db8e38da75975c4478e0fb");
-    let sealed = hex::decode(concat!(
-        "1afa08d3dec047a643885163f1180476fa7ddb54c6a8029ea33f95796bf2ac4a",
-        "1c5250d8034ec2b784ba2cfd69dbdb8af406cfe3ff938e131f0def8c8b60b4db",
-        "21993c62ce81883d2dd1b51a28",
-    ))
-    .unwrap();
-    let plain = hpke_open_with(&private, "Ode on a Grecian Urn", b"Count-0", &sealed).unwrap();
-    assert_eq!(plain.as_slice(), b"Beauty is truth, truth beauty");
+fn hpke_rejects_an_invalid_ml_kem_key() {
+    let mut public = *device().kem_pub();
+    assert!(hpke_seal(&Public::new(public), "info", b"", b"plain").is_ok());
+    public[..3].fill(0xff);
+    assert_eq!(
+        hpke_seal(&Public::new(public), "info", b"", b"plain"),
+        Err(CryptoError::PublicKey)
+    );
 }
 
+/// Both halves of X-Wing go into the key: somebody who has one of the two
+/// private keys and not the other opens nothing.
 #[test]
-fn hpke_rejects_small_order_public_keys() {
-    let mut one = [0; 32];
-    one[0] = 1;
-    for public in [[0; 32], one] {
-        assert!(hpke_seal(&public, "info", b"", b"plain").is_err());
+fn hpke_open_needs_both_halves() {
+    let (mine, other) = (kem_public(&KEM), kem_public(&[9; 32]));
+    let split = KEM_PUB - 32;
+    for (pq, x) in [(&mine, &other), (&other, &mine)] {
+        let mut mixed = [0; KEM_PUB];
+        mixed[..split].copy_from_slice(&pq[..split]);
+        mixed[split..].copy_from_slice(&x[split..]);
+        let sealed = hpke_seal(&Public::new(mixed), "info", b"", b"plain").unwrap();
+        for private in [&KEM, &[9; 32]] {
+            assert!(hpke_open_with(private, "info", b"", &sealed).is_err());
+        }
     }
 }
 
@@ -373,7 +455,7 @@ fn sealed_epoch_key_matches_the_independent_implementation() {
     let entry = SealedEpochKey {
         epoch: EpochKey(Key::from_bytes(EPOCH_KEY)).id(),
         recipient: device().id(),
-        sealed: hex::decode("57db4b359f23ae5e146e4e2512056704722506348c150c14753d0c933d04d421421410c623e30d82309897369c085546fecf8b7da8517e2ecf56a2ea503620648f2e0f9396fe754485ed5b06b366fc66").unwrap(),
+        sealed: include_bytes!("../testdata/vectors/sealed-epoch-key.bin").to_vec(),
     };
     assert_eq!(entry.open(&device()).unwrap().0.expose(), &EPOCH_KEY);
 }
@@ -413,7 +495,8 @@ fn an_opened_key_must_hash_to_the_epoch_id() {
 #[test]
 fn generated_secrets_are_random_and_independent() {
     let (a, b) = (DeviceKeys::generate(), DeviceKeys::generate());
-    let mut all = vec![*a.sign, *a.kem, *a.net, *b.sign, *b.kem, *b.net];
+    let all = [&a, &b].map(DeviceKeys::expose).concat();
+    let mut all: Vec<[u8; 32]> = all.into_iter().copied().collect();
     all.extend([*Key::random().0, *Key::random().0]);
     all.extend([*EpochKey::random().0.0, *EpochKey::random().0.0]);
     let count = all.len();
@@ -424,6 +507,15 @@ fn generated_secrets_are_random_and_independent() {
         RecoverySecret::generate().expose(),
         RecoverySecret::generate().expose()
     );
+}
+
+#[test]
+fn public_keys_are_written_without_a_length() {
+    let pubs = device().pubs();
+    let bytes = postcard::to_allocvec(&pubs).unwrap();
+    assert_eq!(bytes, include_bytes!("../testdata/vectors/device-pubs.bin"));
+    assert_eq!(postcard::from_bytes::<DevicePubs>(&bytes).unwrap(), pubs);
+    assert!(postcard::from_bytes::<DevicePubs>(&bytes[..bytes.len() - 1]).is_err());
 }
 
 /// The limits decide which stored records open, so changing one is a format

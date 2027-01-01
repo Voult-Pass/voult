@@ -24,8 +24,8 @@ password, taking back control, joining (both sides) and restoring.
 Last, a second vault is added next to the first, and switching to it must leave
 nothing of the first behind.
 
-Positive controls: each session must show the computer's local root and signing
-key while unlocked. In order of strength, further: a secret found while the daemon holds it
+Positive controls: each session must show the computer's local root and its
+signing and sealing seeds (Ed25519, ML-DSA, X-Wing) while unlocked. In order of strength, further: a secret found while the daemon holds it
 in the normal course of use; one found in the daemon's read buffer while a request
 carrying it is half sent; and, last, every searched pattern planted in the locked
 daemon and found by the same scan.
@@ -51,6 +51,8 @@ ENV = ("VOULT_LOG_LEVEL=debug "
 # Kept in memory while locked: the network key (plan 5.3), and the names of the
 # vaults, which the lock screen shows.
 ALLOWED = {"device-net", "vault name", "new vault name", "second vault name"}
+# What an unlocked daemon holds, so a scan that misses one of these sees nothing.
+HELD_UNLOCKED = {"local-root", "device-sign", "device-sign-pq", "device-kem"}
 
 
 def boot(work):
@@ -209,7 +211,7 @@ class Guest:
         """Ends a session: the control while unlocked, then the lock and scans."""
         self.learn(password)
         held = {hit[0].split(" (")[0] for hit in self.scan(f"{label}, unlocked")}
-        missing = {"local-root", "device-sign"} - held
+        missing = HELD_UNLOCKED - held
         assert not missing, f"{label}: the scan cannot see {missing} while unlocked"
         return (label, self.lock_and_scan(f"{label}, locked"))
 
@@ -425,7 +427,7 @@ def switch_session(world, found, password):
     world.ask("app", "select_vault", vault=first)
     unlock_and_use(world, found, password)
     held = {hit[0].split(" (")[0] for hit in world.scan("before switching, unlocked")}
-    missing = {"local-root", "device-sign"} - held
+    missing = HELD_UNLOCKED - held
     assert not missing, f"the scan cannot see {missing} while unlocked"
     other = next(v["id"] for v in world.ask("app", "status")["vaults"] if v["id"] != first)
     world.ask("app", "select_vault", vault=other)

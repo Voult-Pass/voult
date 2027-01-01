@@ -21,6 +21,13 @@ _REMAP = (
 )
 
 
+# Chrome looks for a native host in /etc before it looks in the profile, so with
+# Voult installed on this computer the extension under test would talk to that
+# one. The tests therefore load a copy that asks for a host of another name.
+HOST_NAME = b"app.voult.host"
+TEST_HOST_NAME = "app.voult.test"
+
+
 class CdpError(RuntimeError):
     pass
 
@@ -36,8 +43,9 @@ class Chrome:
         self.next_id = 0
         self.events = []  # (method, params, session), as they arrive
 
-    def install_native_host(self, name, host_path, extension_id):
+    def install_native_host(self, host_path, extension_id):
         """User-level manifest inside the throwaway profile, never in HOME."""
+        name = TEST_HOST_NAME
         directory = os.path.join(self.profile, "NativeMessagingHosts")
         os.makedirs(directory, exist_ok=True)
         with open(os.path.join(directory, name + ".json"), "w") as f:
@@ -92,7 +100,17 @@ class Chrome:
             self.buffer += chunk
 
     def load_extension(self, path):
-        return self.cdp("Extensions.loadUnpacked", {"path": os.path.abspath(path)})["id"]
+        """Loads a copy of the built extension that asks for our host. Its id
+        comes from the key in its manifest and stays the same."""
+        copy = os.path.join(self.desktop.root, "extension")
+        shutil.copytree(path, copy)
+        worker = os.path.join(copy, "sw.js")
+        with open(worker, "rb") as f:
+            code = f.read()
+        assert code.count(HOST_NAME) == 1, "sw.js names the host in another way"
+        with open(worker, "wb") as f:
+            f.write(code.replace(HOST_NAME, TEST_HOST_NAME.encode()))
+        return self.cdp("Extensions.loadUnpacked", {"path": copy})["id"]
 
     def open_page(self, url):
         """Navigates the first tab to url and returns (targetId, sessionId)."""

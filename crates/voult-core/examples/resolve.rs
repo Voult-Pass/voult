@@ -41,7 +41,7 @@ use voult_core::crypto::{
 };
 use voult_core::frame::{Frame, FrameKind, Header, VERSION};
 use voult_core::graph::{Graph, Insert};
-use voult_core::member::{Cosign, MemberOp};
+use voult_core::member::{Cosign, MemberOp, ResetMember};
 use voult_core::{EpochId, FrameHash, PrincipalId, VaultId};
 
 /// The keys behind the names of one history, made as the names appear.
@@ -140,8 +140,8 @@ fn frame(
                 .as_array()
                 .ok_or("reset takes a list")?
                 .iter()
-                .map(|name| names.computer(text(name)?))
-                .collect::<Result<_, _>>()?,
+                .map(|name| Ok(ResetMember::New(names.computer(text(name)?)?)))
+                .collect::<Result<_, String>>()?,
             keep: {
                 let kept = spec["keep"].as_array().map_or(&[][..], Vec::as_slice);
                 let mut ids = kept

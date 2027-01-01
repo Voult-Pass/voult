@@ -14,6 +14,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{Notify, watch};
 use tokio::time::{Instant, sleep_until};
 use voult_core::FrameHash;
+use voult_core::crypto::SIGNATURE;
 use voult_core::pack::{self, MAX_PACK};
 
 use crate::{Log, Peers};
@@ -31,9 +32,9 @@ const MAX_MESSAGE: usize = MAX_PACK + 1024;
 const MAX_HAVE: usize = 4096;
 /// Hashes remembered per connection. More than any real log holds.
 const MAX_KNOWN: usize = 1_000_000;
-/// A frame ends in a 64-byte signature, so nothing shorter is one. Dropping
-/// those early bounds how many allocations one pack can turn into.
-const MIN_FRAME: usize = 64;
+/// A frame ends in its signature, so nothing shorter is one. They are dropped
+/// before they are hashed and remembered.
+const MIN_FRAME: usize = SIGNATURE;
 /// A `Have` is answered at most this often; the newest one wins meanwhile.
 const ANSWER_EVERY: Duration = Duration::from_millis(500);
 /// Our own repeated `Have` while frames wait for parents.

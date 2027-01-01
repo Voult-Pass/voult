@@ -4,7 +4,7 @@ use super::*;
 use crate::crypto::{DeviceKeys, Key};
 
 fn signer() -> DeviceKeys {
-    DeviceKeys::from_bytes([1; 32], [2; 32], [3; 32])
+    DeviceKeys::from_bytes([1; 32], [13; 32], [2; 32], [3; 32])
 }
 
 fn epoch() -> EpochKey {
@@ -51,7 +51,7 @@ fn raw(header: &Header, body: &[u8]) -> Vec<u8> {
     let mut bytes = postcard::to_allocvec(header).unwrap();
     bytes.extend(postcard::to_allocvec(&(body.len() as u64)).unwrap());
     bytes.extend_from_slice(body);
-    bytes.extend_from_slice(&[0; 64]);
+    bytes.extend_from_slice(&[0; SIGNATURE]);
     bytes
 }
 
@@ -69,17 +69,31 @@ fn rejected(header: &Header) -> bool {
     )
 }
 
+/// `theirs` is from `tests/vectors.py`. The ML-DSA half of a signature has
+/// randomness in it, so ours differs there and only there, and both hold.
+fn same_but_for_randomness(ours: &Frame, theirs: &[u8]) {
+    let fixed = theirs.len() - (SIGNATURE - 64);
+    assert_eq!(ours.bytes().len(), theirs.len());
+    assert_eq!(
+        hex::encode(&ours.bytes()[..fixed]),
+        hex::encode(&theirs[..fixed])
+    );
+    let public = signer().pubs().sign;
+    assert_eq!(ours.verify_signature(&public), Ok(()));
+    let theirs = Frame::parse(theirs.to_vec()).unwrap();
+    assert_eq!(theirs.verify_signature(&public), Ok(()));
+}
+
 #[test]
 fn data_frame_has_the_expected_bytes_and_hash() {
     let frame = Frame::sign_data_with_nonce(data_header(), b"hello", &epoch(), &signer(), &[5; 24])
         .unwrap();
-    assert_eq!(
-        hex::encode(frame.bytes()),
-        "0106060606060606060606060606060606060606060606060606060606060606060185dbb7f0069918ecae06391aea021cb314a3d7dc29e3bcd3415906fc821cb14401070707070707070707070707070707070707070707070707070707070707070701013c9e67a80b05b82b02f914b929a32f15a1ab914554103f3a12a0dcdf2a0f260e80d095ffbc31a80205050505050505050505050505050505050505050505050543e3109e60e6b8ce67f22f1fc405fd038b9fcbd899233e8f4102f6a02516677a05655b453b4ea7c0c517dbd30a66a8cab66c59bcb00c27f9ea658a339ee71961dac2daf5aa41232608096347dff75cc1c9418866aec6af54ce241fec2da884c57b3f1ed35e2ada163fa1062b1049d7109aa130aa2666605769f00be3fef492e9b211e72fd930a91fa43a64d128ce06ca324bee5c5f1f4ceb69cafc71227fcdeecfc7f5941edde3085964f66271b80c24bd7360728e98082e74731dff4b49476fae5ea993243a21dae71a09f25820267768a7e5fca71f5b13f752725819211955960bda98b3ce106361bb0843b91d90e8d51f0a1bb48a755ca0e7fcd0eafa7aa32e8d0e5c12744f94aa58d3e323b7473d7a829f36917934e7b9db2969630954b7ef90751b138fefd0d2b483519218e8e2d4f205a069d34164c7ce83339ac0e3ef80953709c5b3dad5219abd063bb3650d"
-    );
+    let theirs = include_bytes!("../testdata/vectors/data-frame.bin");
+    same_but_for_randomness(&frame, theirs);
+    let frame = Frame::parse(theirs.to_vec()).unwrap();
     assert_eq!(
         frame.hash().to_string(),
-        "96eaacd084b4832c4c064b7d5612b82487e366f9eb61ffc69ff338543de71a82"
+        "ee180c40b398672ce348f8377adff8323c9e6da04fa90a495ec50eaf570796b2"
     );
     assert_eq!(frame.open(&epoch()).unwrap().as_slice(), b"hello");
 }
@@ -87,13 +101,12 @@ fn data_frame_has_the_expected_bytes_and_hash() {
 #[test]
 fn genesis_frame_has_the_expected_bytes_and_hash() {
     let frame = Frame::sign_member(genesis_header(), b"abc", &signer()).unwrap();
-    assert_eq!(
-        hex::encode(frame.bytes()),
-        "0100000000000000000000000000000000000000000000000000000000000000000085dbb7f0069918ecae06391aea021cb314a3d7dc29e3bcd3415906fc821cb14400000000036162630efad25b26b58ce4ce7d8b55c065d3fafe9d0a17f18733c752b5a4bdcfa826eafbfe8f1532b41e27706ba3f7236f15b03b6f8739ecf9ececb64c9587a6cae301"
-    );
+    let theirs = include_bytes!("../testdata/vectors/genesis-frame.bin");
+    same_but_for_randomness(&frame, theirs);
+    let frame = Frame::parse(theirs.to_vec()).unwrap();
     assert_eq!(
         frame.hash().to_string(),
-        "07c17f16ffb131bced17bdecda4ec124f292b5a78d220518fb812bdcf7d5abd7"
+        "1a71382c18ae702f9cd44e8eaa32f16195338022f6176590d357ee2795ed67e2"
     );
     assert_eq!(frame.body(), b"abc");
 }
@@ -182,7 +195,7 @@ fn rejects_a_body_length_that_does_not_match() {
     // A length of u64::MAX must neither allocate nor overflow.
     let mut huge = postcard::to_allocvec(&member_header()).unwrap();
     huge.extend(postcard::to_allocvec(&u64::MAX).unwrap());
-    huge.extend([0; 64]);
+    huge.extend([0; SIGNATURE]);
     assert!(Frame::parse(huge).is_err());
 }
 
@@ -322,7 +335,7 @@ fn open_needs_the_named_epoch_and_a_data_frame() {
 fn flipping_any_byte_breaks_the_signature_or_the_body() {
     let frame = data_frame(b"secret");
     let public = signer().pubs().sign;
-    let signature_start = frame.bytes().len() - 64;
+    let signature_start = frame.bytes().len() - SIGNATURE;
     for i in 0..frame.bytes().len() {
         for mask in [0x01, 0x80] {
             let mut bytes = frame.bytes().to_vec();

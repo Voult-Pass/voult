@@ -8,7 +8,10 @@ description = "Moves Voult frames between computers: local network, mailbox, joi
 [dependencies]
 voult-core = { path = "../voult-core" }
 logger = { path = "../logger" }
-iroh = { version = "1.7", default-features = false, features = ["tls-ring"] }
+iroh = { version = "1.7", default-features = false, features = ["tls-aws-lc-rs"] }
+# The version iroh uses, to pick its key exchange. `prefer-post-quantum` also
+# makes the mailbox's HTTPS client offer the hybrid first.
+rustls = { version = "0.23.46", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std"] }
 swarm-discovery = "=0.6.6"
 tokio = { version = "1", features = ["rt", "macros", "time", "io-util", "sync", "net", "fs"] }
 futures-util = "0.3"
@@ -26,5 +29,7 @@ zeroize = "1.9"
 
 [dev-dependencies]
 voult-core = { path = "../voult-core", features = ["testkit"] }
+# Only to read which key exchange group a connection of iroh negotiated.
+noq = { version = "1.7", default-features = false, features = ["rustls"] }
 tempfile = "3"
 tokio = { version = "1", features = ["rt-multi-thread", "test-util"] }

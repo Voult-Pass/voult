@@ -167,6 +167,8 @@ CREATE TABLE browsers (...);     -- moved from vault.db unchanged
 
 ### 4.1 Adopting the existing vault (temporary)
 
+*2026-12-31: deleted. `voult-store/src/adopt.rs` and its call in the hub are gone: the post-quantum formats start fresh (`plans/post-quantum.md` 2.4), so there is no old vault to adopt.*
+
 `voult_store::adopt`, run by the hub at start while `daemon.lock` is held, if `<data>/vault.db` exists:
 
 1. Open it and read its vault id. Copy its browsers and settings to `computer.db`. Repeating this does no harm.
@@ -400,7 +402,7 @@ Switcher, shortcuts, lock screen, setup as "Add a vault", grouped settings, reco
 - [ ] Logs of the whole test run contain no vault name.
 - [ ] Memory of the daemon with 8 locked vaults of 1,000 items each is measured and written into the daemon's DESIGN.
 - [ ] `AGENTS.md`, DESIGN files, README and the main plan say what the code does.
-- [ ] Once the user's own computers have been upgraded, and before the first public release: delete `crates/voult-store/src/adopt.rs`, its call in the hub and its tests.
+- [x] Delete `crates/voult-store/src/adopt.rs`, its call in the hub and its tests. Done 2026-12-31 with the post-quantum formats, which no older vault can be read in.
 
 ---
 

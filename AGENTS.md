@@ -113,10 +113,11 @@ GPUI (`docs/notes/gpui.md`):
 Network, browser, build:
 
 - iroh: `presets::Minimal` with relays off (the default preset publishes addresses to third parties). Discovery is our own on `swarm-discovery`, IPv4, on listed interfaces; the stock mDNS crate fails when the LAN is not the default route. A rejected dialer still sees `connect()` succeed.
-- Branded Chrome ignores `--load-extension`; tests use CDP `Extensions.loadUnpacked`.
+- Branded Chrome ignores `--load-extension`; tests use CDP `Extensions.loadUnpacked`. It also prefers a native host registered in `/etc` (an installed Voult), so the tests load a copy of the extension that asks for `app.voult.test`.
 - `content.js` must be one file with no imports. The host accepts only the ids in `ORIGINS` (`crates/voult-browser-host/src/main.rs`).
 - A protocol change in `voult-proto` also goes into `apps/extension/src/background/protocol.ts` and the fakes (`fake_voultd.py`, `fake_browser_daemon.py`).
-- The root `Cargo.toml` builds the crypto crates with `opt-level = 3` in dev; without it Argon2id takes many seconds.
+- The root `Cargo.toml` builds the crypto crates with `opt-level = 3` in dev; without it Argon2id takes many seconds. `voult-core` itself has `opt-level = 2`: the generic post-quantum code is compiled into it.
+- Signatures are randomised: signing the same frame twice gives two frames. `testkit::stand_in_signatures` is only for the random-history tests.
 
 Logging:
 

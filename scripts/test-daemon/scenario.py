@@ -43,6 +43,31 @@ def ed25519_expanded(seed):
     return bytes(wide[:32]), bytes(wide[32:])
 
 
+def mldsa_expanded(seed):
+    """The secret halves of what ML-DSA-65 makes of its seed (FIPS 204, KeyGen):
+    SHAKE256(xi || k=6 || l=5) = rho (32, public) || rho' (64) || K (32)."""
+    wide = hashlib.shake_256(seed + bytes((6, 5))).digest(128)
+    return wide[32:96], wide[96:]
+
+
+def xwing_expanded(seed):
+    """What X-Wing makes of its seed: SHAKE256(seed, 96) = the ML-KEM seed
+    d || z (64) || the X25519 private key (32)."""
+    wide = hashlib.shake_256(seed).digest(96)
+    return wide[:64], wide[64:]
+
+
+def expanded(prefix, sign, sign_pq, kem):
+    """name -> value for everything derived from one set of seeds that is as
+    good as the seed. `prefix` ends where "sign" and "kem" follow."""
+    s, n = ed25519_expanded(sign)
+    rho_prime, k = mldsa_expanded(sign_pq)
+    dz, x25519 = xwing_expanded(kem)
+    return {f"{prefix}sign expanded s": s, f"{prefix}sign expanded n": n,
+            f"{prefix}sign-pq expanded rho'": rho_prime, f"{prefix}sign-pq expanded K": k,
+            f"{prefix}kem expanded dz": dz, f"{prefix}kem expanded x25519": x25519}
+
+
 ED25519_ORDER = 2**252 + 27742317777372353535851937790883648493
 SHA256_K = [int(x, 16) for x in """
 428a2f98 71374491 b5c0fbcf e9b5dba5 3956c25b 59f111f1 923f82a4 ab1c5ed5 d807aa98 12835b01
@@ -97,9 +122,11 @@ def derived_forms(name, value):
         clamped = bytearray(value)
         clamped[0] &= 248
         clamped[31] = clamped[31] & 127 | 64
-        if "kem" in name and bytes(clamped) != value:
+        # The X-Wing seed is no scalar; the X25519 key expanded from it is.
+        if "kem expanded x25519" in name and bytes(clamped) != value:
             forms["clamped"] = bytes(clamped)
-        if "sign" in name and "expanded" not in name:
+        # An Ed25519 seed: the ML-DSA seed ("sign-pq") is used otherwise.
+        if "sign" in name and "sign-pq" not in name and "expanded" not in name:
             scalar = int.from_bytes(ed25519_expanded(value)[0], "little") % ED25519_ORDER
             forms["reduced scalar"] = scalar.to_bytes(32, "little")
             forms["sha512 words"] = swapped(hashlib.sha512(value).digest(), 8)
@@ -119,10 +146,10 @@ class Secrets(dict):
         self[f"{name} raw"] = raw
         self[f"{name} code"] = code
         self[f"{name} code without dashes"] = code.replace("-", "")
-        for use in ("sign", "kem"):
-            self[f"{name} {use} key"] = hkdf32(raw, f"voult/1/recovery-{use}")
-        for part, value in zip("sn", ed25519_expanded(self[f"{name} sign key"])):
-            self[f"{name} sign expanded {part}"] = value
+        seeds = [hkdf32(raw, f"voult/1/recovery-{use}") for use in ("sign", "sign-pq", "kem")]
+        for use, seed in zip(("sign", "sign-pq", "kem"), seeds):
+            self[f"{name} {use} key"] = seed
+        self.update(expanded(f"{name} ", *seeds))
 
 
 def patterns(values):
@@ -156,8 +183,8 @@ def stored_keys(tool_output, password):
     values["argon2id output"] = Argon2id(
         salt=salt, length=32, iterations=3, lanes=4, memory_cost=256 * 1024
     ).derive(password.encode())
-    for part, value in zip("sn", ed25519_expanded(values["device-sign"])):
-        values[f"device-sign expanded {part}"] = value
+    values.update(expanded(
+        "device-", values["device-sign"], values["device-sign-pq"], values["device-kem"]))
     return values
 
 

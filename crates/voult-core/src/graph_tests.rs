@@ -15,7 +15,7 @@ use crate::member::{BitSet, Node, Resolution, hits};
 use crate::testkit::{Rng, flood};
 
 fn device(n: u8) -> DeviceKeys {
-    DeviceKeys::from_bytes([n; 32], [n; 32], [n; 32])
+    DeviceKeys::from_bytes([n; 32], [n; 32], [n; 32], [n; 32])
 }
 fn recovery(n: u8) -> RecoveryKeys {
     RecoverySecret::from_bytes([n; 20]).keys()
@@ -24,7 +24,13 @@ fn epoch_key() -> EpochKey {
     EpochKey(Key::from_bytes([4; 32]))
 }
 
+/// Made once: signing uses randomness, so another would be another vault.
 fn genesis() -> Frame {
+    static GENESIS: std::sync::OnceLock<Frame> = std::sync::OnceLock::new();
+    GENESIS.get_or_init(sign_genesis).clone()
+}
+
+fn sign_genesis() -> Frame {
     let op = MemberOp::Genesis {
         recovery: recovery(0).pubs(),
         first_device: device(1).pubs(),
@@ -176,7 +182,9 @@ fn remove(n: u8) -> MemberOp {
 }
 fn reset(members: &[u8]) -> MemberOp {
     MemberOp::Reset {
-        members: members.iter().map(|&n| device(n).pubs()).collect(),
+        members: (members.iter())
+            .map(|&n| ResetMember::New(device(n).pubs()))
+            .collect(),
         keep: vec![],
         epoch: EpochId([250; 32]),
         sealed: vec![],
@@ -199,7 +207,7 @@ fn sorted(ns: &[u8]) -> Vec<PrincipalId> {
     out
 }
 fn current(graph: &Graph) -> RecoveryPubs {
-    *graph.membership().current_recovery().unwrap()
+    graph.membership().current_recovery().unwrap().clone()
 }
 
 // -- section 3: admission ----------------------------------------------------
@@ -316,7 +324,7 @@ fn a_cosign_must_be_signed_by_the_old_key_for_exactly_this_frame() {
         },
     ] {
         let op = MemberOp::RotateRecovery {
-            recovery: new,
+            recovery: new.clone(),
             epoch: EpochId([1; 32]),
             sealed: vec![],
             cosign: Some(cosign),
@@ -895,12 +903,12 @@ fn four_thousand_adds_in_a_chain_load() {
         let mut keys = [7; 32];
         keys[..8].copy_from_slice(&depth.to_le_bytes());
         let device = crate::crypto::DevicePubs {
-            sign: keys,
-            kem: keys,
+            sign: Public::new(std::array::from_fn(|i| keys[i % 32])),
+            kem: Public::new(std::array::from_fn(|i| keys[i % 32])),
             net: keys,
         };
         let op = MemberOp::Add {
-            device,
+            device: device.clone(),
             sealed: vec![SealedEpochKey {
                 epoch: epoch_key().id(),
                 recipient: device.id(),
@@ -989,8 +997,11 @@ impl<'a> Scratch<'a> {
             }
             let op = MemberOp::decode(frame.body()).unwrap();
             let past = scratch.past(&scratch.below(hash));
-            let seen = matches!(op, MemberOp::Reset { .. })
-                .then(|| member::resolve(&scratch.nodes, &past).seen());
+            let own = matches!(op, MemberOp::Reset { .. })
+                .then(|| member::resolve(&scratch.nodes, &past));
+            let seen = own.as_ref().map(Resolution::seen);
+            let view = own.map(|own| own.membership).unwrap_or_default();
+            let op = op.into_judged(&view);
             let past = Arc::new(past);
             let node = Node::new(*hash, header.depth, header.author, op, past, seen);
             scratch.nodes.push(node);
@@ -1226,4 +1237,78 @@ fn cached_resolution_equals_resolving_from_scratch_on_every_flood_shape() {
             check_against_scratch(&admitted, branches as u64, me);
         }
     }
+}
+
+// -- computers a `Reset` names by their id ------------------------------------
+
+fn naming(members: Vec<ResetMember>) -> MemberOp {
+    MemberOp::Reset {
+        members,
+        keep: vec![],
+        epoch: EpochId([250; 32]),
+        sealed: vec![],
+    }
+}
+
+/// `Known` is looked up in the `Reset`'s own view and nowhere else, or two
+/// computers with different frames would judge it differently.
+#[test]
+fn a_reset_may_name_only_members_of_its_own_view() {
+    let known = |n: u8| ResetMember::Known(device(n).id());
+    let mut sim = Sim::new();
+    let root = sim.root();
+    let two = sim.op(&[root], &device(1), add(2));
+    let gone = sim.op(&[two], &device(1), remove(2));
+    let refused = Err(Reject::NotAuthorised);
+    // Not there yet, never there, removed, and on another branch.
+    let beside = sim.op(&[root], &device(1), add(3));
+    for (parent, who) in [(root, 2), (two, 9), (gone, 2), (beside, 2)] {
+        let op = naming(vec![known(1), known(who)]);
+        let frame = sim.member_frame(&[parent], &recovery(0), &op);
+        assert_eq!(sim.graph.insert(frame.clone()), refused, "computer {who}");
+        // Loading everything at once comes to the same.
+        let mut all = sim.frames[1..].to_vec();
+        all.push(frame);
+        let (_, rejected) = Graph::load(genesis(), all).unwrap();
+        assert_eq!(rejected.len(), 1);
+    }
+    // The same computer twice, once by its id and once with its keys.
+    let twice = naming(vec![known(1), ResetMember::New(device(1).pubs())]);
+    let frame = sim.member_frame(&[two], &recovery(0), &twice);
+    assert!(matches!(
+        sim.graph.insert(frame),
+        Err(Reject::BadMemberOp(_))
+    ));
+}
+
+/// Both ways to list a computer give the same membership, also for a `Reset`
+/// that builds on one, and whoever is named by the id can sign afterwards.
+#[test]
+fn a_reset_by_id_does_what_a_reset_with_keys_does() {
+    let known = |n: u8| ResetMember::Known(device(n).id());
+    let mut members = Vec::new();
+    for by_id in [false, true] {
+        let mut sim = Sim::new();
+        let root = sim.root();
+        let two = sim.op(&[root], &device(1), add(2));
+        let three = sim.op(&[two], &device(2), add(3));
+        let listed = |ids: &[u8]| {
+            if by_id {
+                naming(ids.iter().map(|&n| known(n)).collect())
+            } else {
+                reset(ids)
+            }
+        };
+        let first = sim.op(&[three], &recovery(0), listed(&[1, 2]));
+        let second = sim.op(&[first], &recovery(0), listed(&[2]));
+        let data = sim.data_frame(&[second], &device(2), b"x");
+        sim.put(data).expect("a member writes");
+        let membership = sim.graph.membership();
+        assert_eq!(membership.members[&device(2).id()], device(2).pubs());
+        members.push((membership.members.clone(), membership.removed.clone()));
+        let (loaded, rejected) = Graph::load(genesis(), sim.frames[1..].to_vec()).unwrap();
+        assert!(rejected.is_empty());
+        assert_eq!(loaded.membership(), membership);
+    }
+    assert_eq!(members[0], members[1]);
 }

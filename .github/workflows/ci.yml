@@ -74,3 +74,23 @@
 #         env:
 #           VOULT_CASES: "100000"
 #           VOULT_THREADS: "4"
+#
+#   # The cryptography crates are young and unaudited, so advisories are watched
+#   # (plan post-quantum 2.3). Also: the programs we ship must not have
+#   # voult-core's `testkit`, which can replace ML-DSA by a forgeable hash (5.1).
+#   audit:
+#     runs-on: ubuntu-24.04
+#     steps:
+#       - uses: actions/checkout@v4
+#       - run: rustup show
+#       - run: cargo install cargo-audit --locked
+#       - run: cargo audit
+#       # One package at a time: across the workspace, features would be unified.
+#       - run: |
+#           for p in voultd voult-app voult-tray voult-browser-host; do
+#             tree=$(cargo tree --locked -e normal,features -p "$p")
+#             if grep -q 'voult-core feature "testkit"' <<<"$tree"; then
+#               echo "$p is built with voult-core's testkit" >&2
+#               exit 1
+#             fi
+#           done

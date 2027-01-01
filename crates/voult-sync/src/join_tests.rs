@@ -1,4 +1,4 @@
-use voult_core::crypto::Principal;
+use voult_core::crypto::{KEM_PUB, Principal, Public, SIGN_PUB};
 use voult_core::frame::{Header, VERSION as FRAME_VERSION};
 use voult_core::testkit::{Rng, identity, password, recovery_secret};
 
@@ -49,7 +49,7 @@ impl Existing {
     fn add(&mut self, device: &NewDevice) -> Vec<Vec<u8>> {
         let frames = self
             .vault
-            .add_device(device.pubs, &device.name, 2)
+            .add_device(device.pubs.clone(), &device.name, 2)
             .expect("add");
         self.log.extend(raw(&frames));
         self.log.clone()
@@ -668,15 +668,15 @@ fn sessions_expire_at_every_step() {
 #[test]
 fn matches_the_independent_python_vectors() {
     let pubs = |a, b, c| DevicePubs {
-        sign: [a; 32],
-        kem: [b; 32],
+        sign: Public::new([a; SIGN_PUB]),
+        kem: Public::new([b; KEM_PUB]),
         net: [c; 32],
     };
     let name = "Zoë's laptop";
     let commit = commitment(&SESSION, &pubs(1, 2, 3), name, &R_N);
     assert_eq!(
         hex::encode(commit),
-        "0179f7bccc6995e4f86e74b85031d5ae072a918b0fcfa05b603d71ebeb683273"
+        "b09deb5ee7862646c2582fd74195eb13649d9edcd014bd6c46f2986d013556a8"
     );
     let hello = Message::Hello {
         version: VERSION,
@@ -700,10 +700,10 @@ fn matches_the_independent_python_vectors() {
         r_n: R_N,
     }
     .encode();
-    assert_eq!(number(&hello, &reply(R_E), &reveal), "793600");
+    assert_eq!(number(&hello, &reply(R_E), &reveal), "068467");
     let mut r_e = [0; 32];
-    r_e[..4].copy_from_slice(&114u32.to_le_bytes());
-    assert_eq!(number(&hello, &reply(r_e), &reveal), "004494");
+    r_e[..4].copy_from_slice(&1u32.to_le_bytes());
+    assert_eq!(number(&hello, &reply(r_e), &reveal), "002071");
 }
 
 #[test]
@@ -823,7 +823,7 @@ fn each_message_has_one_encoding() {
     assert!(n.receive(&padded(&reply, 0), 0).events.is_empty());
     let reveal = n.receive(&reply, 0).send.remove(0);
     // The variant index, and the length of the name.
-    let name_len = 1 + SESSION.len() + 96;
+    let name_len = 1 + SESSION.len() + SIGN_PUB + KEM_PUB + 32;
     assert_eq!(usize::from(reveal[name_len]), "New laptop".len());
     for at in [0, name_len] {
         let other = padded(&reveal, at);
@@ -877,11 +877,11 @@ fn a_notification_is_withdrawn_when_its_session_ends() {
 
 #[test]
 fn the_commitment_and_the_hello_bytes_match_the_vectors() {
-    let pubs = DeviceKeys::from_bytes([1; 32], [2; 32], [3; 32]).pubs();
+    let pubs = DeviceKeys::from_bytes([1; 32], [13; 32], [2; 32], [3; 32]).pubs();
     let commitment = commitment(&SESSION, &pubs, "Läptop", &R_N);
     assert_eq!(
         hex::encode(commitment),
-        "5cc1116bcaffe6bebee2badcbb1e0f2f82be1ec52ef4af4f8fbbef6424f46378"
+        "9ef510e42195a9fd57d23a9491b34bd9a7df9e4ceb3a5abf0b58c5b7f5dc7732"
     );
     let hello = Message::Hello {
         version: VERSION,
@@ -890,14 +890,14 @@ fn the_commitment_and_the_hello_bytes_match_the_vectors() {
     };
     assert_eq!(
         hex::encode(hello.encode()),
-        "0001111111111111111111111111111111115cc1116bcaffe6bebee2badcbb1e0f2f82be1ec52ef4af4f8fbbef6424f46378"
+        "0001111111111111111111111111111111119ef510e42195a9fd57d23a9491b34bd9a7df9e4ceb3a5abf0b58c5b7f5dc7732"
     );
 }
 
 #[test]
 fn the_number_matches_the_vectors_and_keeps_its_leading_zero() {
-    let hello = hex::decode("0001111111111111111111111111111111115cc1116bcaffe6bebee2badcbb1e0f2f82be1ec52ef4af4f8fbbef6424f46378")
+    let hello = hex::decode("0001111111111111111111111111111111119ef510e42195a9fd57d23a9491b34bd9a7df9e4ceb3a5abf0b58c5b7f5dc7732")
     .unwrap();
-    assert_eq!(number(&hello, b"reply", b"reveal"), "450746");
-    assert_eq!(number(&hello, b"reply", b"reveal 0"), "048536");
+    assert_eq!(number(&hello, b"reply", b"reveal"), "642852");
+    assert_eq!(number(&hello, b"reply", b"reveal 8"), "055147");
 }

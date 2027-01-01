@@ -3,9 +3,12 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 
+use crate::crypto::{Public, SIGN_PUB, SIGNATURE, Verifier};
 use crate::frame::{Frame, FrameKind, Header};
 use crate::ids::{FrameHash, PrincipalId, VaultId};
-use crate::member::{self, BitSet, Cosign, MemberOp, Membership, Node, Resolution, Seen};
+use crate::member::{
+    self, BitSet, Cosign, MemberOp, Membership, Node, ResetMember, Resolution, Seen,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Insert {
@@ -54,7 +57,7 @@ struct View {
     set: Arc<BitSet>,
     /// Per data author already asked about: its signing key, if it is a member
     /// here. So that data frames of old views cost no second resolution.
-    authors: HashMap<PrincipalId, Option<[u8; 32]>>,
+    authors: HashMap<PrincipalId, Option<Public<SIGN_PUB>>>,
 }
 
 /// Resolutions kept besides the one for everything. A resolution is large and
@@ -139,6 +142,7 @@ impl Graph {
             cuts: Vec::new(),
         };
         let empty = graph.intern(BitSet::default());
+        let op = op.into_judged(&Membership::default());
         let judged = Judged { op, seen: None };
         graph.push(genesis, Vec::new(), empty, Some(judged));
         Ok(graph)
@@ -277,22 +281,23 @@ impl Graph {
         }
         Ok(Some(Judged {
             seen: matches!(op, MemberOp::Reset { .. }).then(|| resolution.seen()),
-            op,
+            op: op.into_judged(view),
         }))
     }
 
     /// The signing key of `author` if it is a member in this view.
-    fn data_author(&mut self, view: usize, author: PrincipalId) -> Option<[u8; 32]> {
+    fn data_author(&mut self, view: usize, author: PrincipalId) -> Option<Public<SIGN_PUB>> {
         if let Some(known) = self.views.get(view).and_then(|v| v.authors.get(&author)) {
-            return *known;
+            return known.clone();
         }
         let resolution = self.resolve_view(view);
-        let key = resolution.membership.members.get(&author).map(|d| d.sign);
+        let key = resolution.membership.members.get(&author);
+        let key = key.map(|d| d.sign.clone());
         // Only members are remembered: a stranger's frame must leave nothing.
         if key.is_some()
             && let Some(v) = self.views.get_mut(view)
         {
-            v.authors.insert(author, key);
+            v.authors.insert(author, key.clone());
         }
         key
     }
@@ -373,7 +378,7 @@ impl Graph {
         let bad = Reject::BadMemberOp("cosign signature");
         let old = view.recovery_key(&cosign.old);
         let old = old.ok_or(Reject::NotAuthorised)?;
-        let signature: &[u8; 64] = cosign
+        let signature: &[u8; SIGNATURE] = cosign
             .signature
             .as_slice()
             .try_into()
@@ -671,6 +676,16 @@ impl Graph {
         set
     }
 
+    /// Who is a member in the own view of a frame with these admitted parents.
+    pub(crate) fn members_seen_by(&mut self, parents: &[FrameHash]) -> BTreeSet<PrincipalId> {
+        let parents: Vec<usize> = (parents.iter())
+            .filter_map(|h| self.index.get(h).copied())
+            .collect();
+        let view = self.union_of(&parents);
+        let resolution = self.resolve_view(view);
+        resolution.membership.members.keys().copied().collect()
+    }
+
     /// Membership as of all admitted frames.
     pub fn membership(&self) -> &Membership {
         self.full_membership.get_or_init(|| {
@@ -759,6 +774,10 @@ impl Graph {
 /// Below this many frames, starting threads costs more than it saves.
 const PARALLEL_FROM: usize = 64;
 
+/// Signing keys kept unpacked during a bulk load. At 35 KB each this is 9 MB,
+/// and a hostile log with thousands of authors takes no more than that.
+const UNPACKED_KEYS: usize = 256;
+
 /// The hashes of the frames whose signature verifies under the key their author
 /// id stands for, checked on all cores. An id is a hash of the public keys, so
 /// any member operation that names them gives the one key that can be right.
@@ -768,20 +787,25 @@ fn verify_signatures(graph: &Graph, frames: &[Frame]) -> HashSet<FrameHash> {
         // Admission checks them one by one.
         return HashSet::new();
     }
-    let mut keys: HashMap<PrincipalId, [u8; 32]> = HashMap::new();
+    let mut keys: HashMap<PrincipalId, Public<SIGN_PUB>> = HashMap::new();
     let start = &graph.everything().membership;
-    keys.extend(start.members.iter().map(|(id, m)| (*id, m.sign)));
-    keys.extend(start.recovery.iter().map(|k| (k.id(), k.sign)));
-    for frame in frames
-        .iter()
-        .filter(|f| f.header().kind == FrameKind::Member)
-    {
+    keys.extend(start.members.iter().map(|(id, m)| (*id, m.sign.clone())));
+    keys.extend(start.recovery.iter().map(|k| (k.id(), k.sign.clone())));
+    let mut written: HashMap<PrincipalId, usize> = HashMap::new();
+    for frame in frames {
+        let header = frame.header();
+        *written.entry(header.author).or_default() += 1;
+        if header.kind != FrameKind::Member {
+            continue;
+        }
         match MemberOp::decode(frame.body()) {
             Some(MemberOp::Add { device, .. }) => {
                 keys.insert(device.id(), device.sign);
             }
+            // One that is only named was brought in with its keys before.
             Some(MemberOp::Reset { members, .. }) => {
-                keys.extend(members.iter().map(|m| (m.id(), m.sign)));
+                let written_out = members.iter().filter_map(ResetMember::device);
+                keys.extend(written_out.map(|m| (m.id(), m.sign.clone())));
             }
             Some(MemberOp::RotateRecovery { recovery, .. }) => {
                 keys.insert(recovery.id(), recovery.sign);
@@ -789,9 +813,32 @@ fn verify_signatures(graph: &Graph, frames: &[Frame]) -> HashSet<FrameHash> {
             _ => {}
         }
     }
+    // Unpacking a key costs more than using it once, so the threads share those
+    // of the busiest authors. Each is made by the first thread that needs it.
+    let mut busiest: Vec<(usize, PrincipalId)> =
+        written.into_iter().map(|(id, count)| (count, id)).collect();
+    busiest.sort_unstable_by(|a, b| b.cmp(a));
+    busiest.truncate(UNPACKED_KEYS);
+    let unpacked: HashMap<PrincipalId, OnceLock<Option<Verifier>>> = (busiest.into_iter())
+        .map(|(_, id)| (id, OnceLock::new()))
+        .collect();
+    let holds = |frame: &Frame| {
+        let author = &frame.header().author;
+        let Some(key) = keys.get(author) else {
+            return false;
+        };
+        match unpacked.get(author) {
+            Some(slot) => slot
+                .get_or_init(|| Verifier::new(key).ok())
+                .as_ref()
+                .is_some_and(|key| frame.verify_with(key).is_ok()),
+            None => frame.verify_signature(key).is_ok(),
+        }
+    };
+
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
     let chunk = frames.len().div_ceil(cores).max(1);
-    let keys = &keys;
+    let holds = &holds;
     std::thread::scope(|scope| {
         let workers: Vec<_> = frames
             .chunks(chunk)
@@ -799,10 +846,7 @@ fn verify_signatures(graph: &Graph, frames: &[Frame]) -> HashSet<FrameHash> {
                 scope.spawn(move || {
                     chunk
                         .iter()
-                        .filter(|f| {
-                            keys.get(&f.header().author)
-                                .is_some_and(|key| f.verify_signature(key).is_ok())
-                        })
+                        .filter(|f| holds(f))
                         .map(Frame::hash)
                         .collect::<Vec<_>>()
                 })

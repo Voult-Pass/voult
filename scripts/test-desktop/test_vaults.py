@@ -221,7 +221,12 @@ def test_damaged(d, run):
     vault = status(daemon)["vault_id"]
     daemon.proc.terminate()
     daemon.proc.wait(20)
-    with open(os.path.join(daemon.data, "vaults", vault, "vault.db"), "r+b") as f:
+    file = os.path.join(daemon.data, "vaults", vault, "vault.db")
+    # SQLite would put good pages back from the write-ahead log.
+    for side in ("-wal", "-shm"):
+        if os.path.exists(file + side):
+            os.remove(file + side)
+    with open(file, "r+b") as f:
         f.write(os.urandom(8192))
     start_again(d, daemon)
     daemon.app()

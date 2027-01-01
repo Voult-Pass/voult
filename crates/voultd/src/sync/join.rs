@@ -21,6 +21,7 @@ use voult_sync::mailbox::{self, AnyMailbox, Knowledge, MailboxError};
 use voult_sync::{Peers, lan};
 
 use super::LOG;
+use crate::engine::stack::wiped;
 use crate::engine::{Carrier as Route, Outgoing, Peer};
 
 pub(super) const OPEN_FOR_MS: u64 = 10 * 60 * 1000;
@@ -404,22 +405,25 @@ async fn ask(
         };
         let carrier = slot.insert(found);
         let network = finder.is_some();
-        let (mut joiner, hello) = starts
-            .start(
+        // Whatever uses the private keys on this thread runs in `wiped`: the
+        // engine's loop, which wipes its own stack, is not above it.
+        let (mut joiner, hello) = wiped(|| {
+            starts.start(
                 device.clone(),
                 name,
                 session,
                 *Key::random().expose(),
                 now_ms(),
             )
-            .ok_or(JoinFailure::NoVaultFound)?;
+        })
+        .ok_or(JoinFailure::NoVaultFound)?;
         if !carrier.send(&hello).await {
             if network {
                 continue;
             }
             return Err(JoinFailure::Offline);
         }
-        let pubs = device.pubs();
+        let pubs = wiped(|| device.pubs());
         let session = run_session(
             peer,
             attempt,
@@ -525,9 +529,9 @@ async fn run_session(
                             }
                             sleep(RETRY).await;
                         };
-                        out = joiner.add_frames(frames, now_ms());
+                        out = wiped(|| joiner.add_frames(frames, now_ms()));
                     }
-                    let received = joiner.receive(&bytes, now_ms());
+                    let received = wiped(|| joiner.receive(&bytes, now_ms()));
                     out.events.extend(received.events);
                     out.send.extend(received.send);
                     out
@@ -538,7 +542,7 @@ async fn run_session(
                     return Err(JoinFailure::Expired);
                 }
                 said_yes = true;
-                joiner.confirm(now_ms())
+                wiped(|| joiner.confirm(now_ms()))
             }
             () = tokio::time::sleep_until(deadline) => return Err(JoinFailure::Expired),
         };

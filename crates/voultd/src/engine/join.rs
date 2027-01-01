@@ -390,10 +390,11 @@ impl Engine {
             device: join.device.clone(),
         };
         let graph = vault.graph();
-        let current = graph.membership().current_recovery().copied();
+        let current = graph.membership().current_recovery().cloned();
         // Without a current recovery key the slot is sealed to one nobody holds.
-        let recovery =
-            current.unwrap_or_else(|| voult_core::crypto::RecoverySecret::generate().keys().pubs());
+        let recovery = current
+            .clone()
+            .unwrap_or_else(|| voult_core::crypto::RecoverySecret::generate().keys().pubs());
         let frames: Vec<_> = graph
             .ordered()
             .iter()

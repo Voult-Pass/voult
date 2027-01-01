@@ -53,8 +53,8 @@ fn keys(data: &Path, password: &str) {
         line(&format!("root-{label}"), keys.root.derive(label).expose());
     }
     let device = postcard::to_allocvec(&keys.device).expect("device keys");
-    assert_eq!(device.len(), 96, "DeviceKeys is sign, kem, net");
-    for (name, key) in ["device-sign", "device-kem", "device-net"]
+    assert_eq!(device.len(), 128, "DeviceKeys is sign, sign_pq, kem, net");
+    for (name, key) in ["device-sign", "device-sign-pq", "device-kem", "device-net"]
         .iter()
         .zip(device.chunks(32))
     {

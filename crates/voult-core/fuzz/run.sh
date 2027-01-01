@@ -17,9 +17,12 @@ mkdir -p "$work/logs" "$work/artifacts"
 
 one() {
   local t=$1 max=4096
+  # A computer's public keys take 3 KB and a signature 3.3 KB: a small frame is
+  # about 3.5 KB, one that carries keys (Add, Reset) about 7 KB, and a seed holds
+  # several. A lower limit would cut the seeds short.
   case $t in
-    pack_decode|frame_parse) max=8192 ;;
-    member_insert) max=4096 ;;
+    frame_parse) max=16384 ;;
+    pack_decode|member_insert) max=65536 ;;
     recovery_pdf|import_*) max=8192 ;;
     ops_decode) max=4096 ;;
   esac

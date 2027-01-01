@@ -2,12 +2,18 @@
 //! `scripts/test-lan/test_daemon_lan.py`. It stands in for the existing
 //! computer and swaps that computer's keys for its own on the way through.
 
-use voult_core::crypto::DeviceKeys;
+use voult_core::crypto::{DeviceKeys, KEM_PUB, SIGN_PUB};
 use voult_sync::lan;
 
-/// Where the inviter's keys sit in a `Reply`: after the variant, the session
-/// and the vault id (voult-sync DESIGN section 4).
-const E_PUBS: std::ops::Range<usize> = 49..145;
+// A `Reply` is the variant (one byte), the session, the vault id, the
+// inviter's keys and its random bytes, all of fixed length (voult-sync DESIGN
+// section 4).
+const BEFORE_PUBS: usize = 1 + 16 + 32;
+/// `sign`, `kem` and `net`.
+const PUBS: usize = SIGN_PUB + KEM_PUB + 32;
+const REPLY: usize = BEFORE_PUBS + PUBS + 32;
+/// Where the inviter's keys sit in a `Reply`.
+const E_PUBS: std::ops::Range<usize> = BEFORE_PUBS..BEFORE_PUBS + PUBS;
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "a network attacker, run by scripts/test-lan/test_daemon_lan.py"]
@@ -27,9 +33,9 @@ async fn swapping_proxy() {
         }
     };
     let mut reply = old.recv().await.unwrap().expect("no Reply");
-    assert_eq!(reply.len(), 177);
+    assert_eq!(reply.len(), REPLY);
     let own = DeviceKeys::generate().pubs();
-    reply[E_PUBS].copy_from_slice(&[own.sign, own.kem, own.net].concat());
+    reply[E_PUBS].copy_from_slice(&[&own.sign[..], &own.kem[..], &own.net].concat());
     new.send(&reply).await.unwrap();
     let reveal = new.recv().await.unwrap().expect("no Reveal");
     old.send(&reveal).await.unwrap();

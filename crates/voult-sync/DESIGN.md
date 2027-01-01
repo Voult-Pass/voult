@@ -32,6 +32,7 @@ enum Message { Have(Vec<FrameHash>), Frames(Vec<u8> /* pack */) }
 ```
 
 - Both sides send `Have` at the start: all heads (at most 1,000), then frames at distances 1, 2, 4, 8, … back from the end of the canonical order. The sample keeps two logs that both moved on from sending each other everything.
+- A piece shorter than a signature (3,373 bytes) is no frame and is dropped.
 - On `Have`: answer with `missing(known)` in packs. Nothing missing, nothing sent.
 - When the local log grows, from whatever source: send `Have`-less `Frames` with what the peer is not known to have. Each side tracks, per connection, the hashes it received from and sent to the peer; frames the peer sent are not sent back.
 - If received frames wait for unknown parents: send `Have` again, at most once a second.
@@ -41,6 +42,8 @@ enum Message { Have(Vec<FrameHash>), Frames(Vec<u8> /* pack */) }
 ## 3. Local network
 
 - One endpoint per process, with the `net` key as identity, bound to the addresses of real local-network interfaces only: not loopback, not point-to-point, not container or VPN interfaces; IPv4. Rebuilt when they change. Relays, port mapping, net report probes and DNS off.
+- TLS, for syncing and joining: the key exchange is `X25519MLKEM768`, from aws-lc-rs, and no other group is allowed, so a peer without it fails the handshake. Recorded traffic must not become readable once X25519 alone can be broken.
+- Known limit: iroh identifies computers by Ed25519 and has no post-quantum identity. Somebody on the same network who can break Ed25519 could pose as one of your computers. They would get the sealed log, which is what Google or Dropbox already have, and could send frames, which the engine refuses without a valid signature. They get no passwords and cannot join.
 - Discovery: `swarm-discovery` directly, dialling members at the addresses it reports, service name `voult`, `IpClass::V4Only`, on every bound interface. Announced only while **Sync on local networks** is on and a vault exists, or while joining is allowed.
 - Limits of discovery, from reading `swarm-discovery` 0.6.6, which only a change to the crate would lift. It sends on the bound interfaces alone and joins the multicast group on each, so several networks work; but its receiving socket also joins on the default route's interface, even a VPN's (an IGMP report leaves there, and what arrives there is read; only addresses on our own links are dialled). Changes are seen by comparing addresses every 2 s: a device replaced between two looks, with the same address, keeps a socket without the membership until the next change. **Add on this network** keeps the interfaces it started with. At most 8 addresses.
 - Only current members' `net` ids are accepted (`EndpointHooks`), incoming and outgoing. On every change of the member list, connections to ids that left are closed at once.
@@ -60,6 +63,8 @@ Welcome { session, frames: Vec<Vec<u8>> }      // several, `last: bool`
 Refused { session, reason }
 ```
 
+- A `Reply` is 3,313 bytes. `E` reads only `Hello` and `Reveal`, at most 4,096 bytes each. `N` takes a log of at most 384 MiB and 100,000 frames.
+
 - `commitment = SHA-256("voult/1/join-commit" ‖ session ‖ n_pubs ‖ u32 len ‖ n_name ‖ r_n)`.
 - `number = u64 BE(first 8 bytes of SHA-256("voult/1/join-number" ‖ encode(Hello) ‖ encode(Reply) ‖ encode(Reveal))) mod 1,000,000`, six digits. The encodings are the exact bytes sent.
 - `N` keeps its device keys in memory. `E` checks the commitment, version, the name (unchanged by `normalize_name`, so 1 to 48 characters) before showing anything.
@@ -75,7 +80,7 @@ Carriers:
 
 - **Network**, ALPN `voult/join/1`: `E` announces service `voult-join` with a throwaway endpoint key for 10 minutes after **Add on this network**. `N` uses a throwaway key too, looks for the service, and dials what it finds. One stream, messages as in section 2. The existing computer counts a connection only once a whole message arrived on it, within 10 s.
 - **Mailbox**: files `v1.<vault tag>.join.<session hex>.<n|e><counter>`. `N` finds vault tags from pack names and sends one `Hello` per tag; more than three tags is an error the user sees. Both sides look every 3 s while a session is open. While it waits, `N` also writes an empty `…join.<session>.a<counter>` every 10 s and deletes the one before. `E` ends a session whose `n` and `a` files are all gone, or whose counter has not moved for 40 s, and answers no request that stopped showing signs of life; so a computer that gave up or died holds up others for less than one look (60 s). Each side deletes its own files at the end; files older than an hour are deleted by whoever sees them. Ages are taken from the provider's clock: the newest `modified` time in the listing, or that of a file just written, stands for "now", never the local clock. `E` ignores sessions it has already answered. One it turned away because it was busy with another is looked at again once that one ends.
-- **Junk.** Anybody who can write to the folder can add files. A file is taken for a message only if it decodes as one of its session; a request is at most 1 KiB; one look reads at most 64 files, and what was rejected is not read again. What remains, since such a writer can also delete and replace every file: they can stop joining over the mailbox (join on the same network, or take their access away); more than three vault tags stop the new computer; well-formed requests of their own count as attempts at `E`, three of which pause it; a file dated far ahead, where the provider lets the writer choose the date, makes every request look dead; many fresh junk requests delay a real one by one look per 64; the new computer downloads every pack of the vault that answers. None of this gets a computer in: the number check does that.
+- **Junk.** Anybody who can write to the folder can add files. A file is taken for a message only if it decodes as one of its session; a request is at most 4 KiB; one look reads at most 64 files, and what was rejected is not read again. What remains, since such a writer can also delete and replace every file: they can stop joining over the mailbox (join on the same network, or take their access away); more than three vault tags stop the new computer; well-formed requests of their own count as attempts at `E`, three of which pause it; a file dated far ahead, where the provider lets the writer choose the date, makes every request look dead; many fresh junk requests delay a real one by one look per 64; the new computer downloads every pack of the vault that answers. None of this gets a computer in: the number check does that.
 
 ## 5. Mailbox
 
@@ -93,7 +98,7 @@ Implementations: `Folder` (a directory; tests and development), `Drive`, `Dropbo
 
 **A file that does not download** (network error for it alone, cut short, listed but gone, a server error) does not fail the round: the others are read, ours are uploaded, and it is counted in `Outcome::unread`. It is tried again at once, then after 5 s doubling to 15 min. While there is one the state is `Waiting`, never `Synced`, since it may hold what we never got. A new computer joining leaves it out of the log. A restore has to look at `unread` itself. Eight network errors in a row end the round as offline.
 
-A pack is refused before decoding if it holds more than `MAX_PACK / 128` pieces, more than real frames can make: a pack of one-byte pieces costs no memory instead of 150 MB.
+A pack is refused before decoding if it holds more than `MAX_PACK / 2048` pieces, more than real frames can make: a pack of one-byte pieces costs no memory instead of 150 MB.
 
 `Folder` opens a file once, without following a link or waiting on a pipe, and judges what it opened.
 
@@ -114,6 +119,6 @@ When: 2 s after the log grew, on unlock, when the app gets focus, on network cha
 
 ## 6. Sign-in
 
-System browser, authorisation code with PKCE (S256) and random `state`, answered on `127.0.0.1`: a random port for Google, one of 53117, 53118, 53119 for Dropbox, else Dropbox shows a code to paste. The listener accepts one request with the right `state`, answers with a small static page, and closes after 5 minutes. Tokens: refresh token sealed by the engine (`secret/mailbox`), access token in memory. Client ids come from `VOULT_GOOGLE_CLIENT_ID`, `VOULT_GOOGLE_CLIENT_SECRET` (Google requires it for desktop apps and says it is not a secret) and `VOULT_DROPBOX_APP_KEY` at build time, overridable at run time in debug builds. Without them the provider is not offered. Endpoints can be replaced in tests, which run against a local fake of both APIs.
+System browser, authorisation code with PKCE (S256) and random `state`, answered on `127.0.0.1`: a random port for Google, one of 53117, 53118, 53119 for Dropbox, else Dropbox shows a code to paste. The listener accepts one request with the right `state`, answers with a small static page, and closes after 5 minutes. Tokens: refresh token sealed by the engine (`secret/mailbox`), access token in memory. Client ids come from `VOULT_GOOGLE_CLIENT_ID`, `VOULT_GOOGLE_CLIENT_SECRET` (Google requires it for desktop apps and says it is not a secret) and `VOULT_DROPBOX_APP_KEY` at build time, overridable at run time in debug builds. Without them the provider is not offered. HTTPS to the providers offers `X25519MLKEM768` first and also accepts classical groups. Endpoints can be replaced in tests, which run against a local fake of both APIs.
 
 Never logged: tokens, codes, file ids, file names, frame contents, computer names.

@@ -408,7 +408,7 @@ impl Engine {
         let current = open.vault.graph().membership().current_recovery();
         // Without a current recovery key the slot is sealed to one nobody holds.
         let pubs = current
-            .copied()
+            .cloned()
             .unwrap_or_else(|| recovery_throwaway().keys().pubs());
         let id = current.map(|k| k.id());
         match store.change_password(open.vault.graph(), &open.keys, &record, &pubs, &frames) {
@@ -448,7 +448,7 @@ impl Engine {
             .map_err(super::vault_error)?;
         let pubs = open.vault.graph().membership().current_recovery();
         let pubs = pubs
-            .copied()
+            .cloned()
             .unwrap_or_else(|| recovery_throwaway().keys().pubs());
         let keys = disk
             .store

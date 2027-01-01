@@ -4,7 +4,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
-use crate::crypto::{self, CryptoError, EpochKey, Principal, SEAL_OVERHEAD};
+use crate::crypto::{
+    self, CryptoError, EpochKey, Principal, Public, SEAL_OVERHEAD, SIGN_PUB, SIGNATURE, Verifier,
+};
 use crate::ids::{EpochId, FrameHash, PrincipalId, VaultId};
 
 pub const VERSION: u8 = 1;
@@ -12,7 +14,6 @@ pub const MAX_FRAME: usize = 1024 * 1024;
 pub const MAX_PARENTS: usize = 64;
 
 const CONTEXT: &str = "voult/1/frame";
-const SIGNATURE_LEN: usize = 64;
 /// Smallest padding bucket of a data body.
 const MIN_BUCKET: usize = 256;
 /// The little-endian length in front of the padded plaintext.
@@ -90,7 +91,7 @@ impl Frame {
         let (body_len, rest) =
             postcard::take_from_bytes::<u64>(rest).map_err(|_| Malformed("body length"))?;
         let body_len = usize::try_from(body_len).map_err(|_| Malformed("body length"))?;
-        if body_len.checked_add(SIGNATURE_LEN) != Some(rest.len()) {
+        if body_len.checked_add(SIGNATURE) != Some(rest.len()) {
             return Err(Malformed("body length does not match"));
         }
         let body_start = bytes.len() - rest.len();
@@ -157,7 +158,7 @@ impl Frame {
         }
         let length = postcard::to_allocvec(&(body.len() as u64))
             .map_err(|_| FrameError::Malformed("body length"))?;
-        bytes.reserve_exact(length.len() + body.len() + SIGNATURE_LEN);
+        bytes.reserve_exact(length.len() + body.len() + SIGNATURE);
         bytes.extend_from_slice(&length);
         bytes.extend_from_slice(body);
         let signature = signer.sign(CONTEXT, &bytes);
@@ -170,13 +171,18 @@ impl Frame {
         Ok(max_padded(encode_header(header)?.len()) - LEN_PREFIX)
     }
 
-    pub fn verify_signature(&self, sign_pub: &[u8; 32]) -> Result<(), CryptoError> {
-        // `parse` guarantees the last 64 bytes are the signature.
+    pub fn verify_signature(&self, sign_pub: &Public<SIGN_PUB>) -> Result<(), CryptoError> {
+        self.verify_with(&Verifier::new(sign_pub)?)
+    }
+
+    /// [`Frame::verify_signature`] with a key that is unpacked already.
+    pub fn verify_with(&self, author: &Verifier) -> Result<(), CryptoError> {
+        // `parse` guarantees that a frame ends with a whole signature.
         let (signed, signature) = self
             .bytes
-            .split_last_chunk::<SIGNATURE_LEN>()
+            .split_last_chunk::<SIGNATURE>()
             .ok_or(CryptoError::Signature)?;
-        crypto::verify(sign_pub, CONTEXT, signed, signature)
+        author.verify(CONTEXT, signed, signature)
     }
 
     /// Decrypts a data frame and strips the padding.
@@ -243,7 +249,7 @@ fn encode_header(header: &Header) -> Result<Vec<u8>, FrameError> {
 /// The largest padded length that still fits a whole frame into `MAX_FRAME`.
 /// A body this close to 1 MiB has a three byte length varint.
 fn max_padded(header_len: usize) -> usize {
-    MAX_FRAME - header_len - 3 - SEAL_OVERHEAD - SIGNATURE_LEN
+    MAX_FRAME - header_len - 3 - SEAL_OVERHEAD - SIGNATURE
 }
 
 /// `u32 LE length || plain || zeros`, sized to 256 or the next power of two,

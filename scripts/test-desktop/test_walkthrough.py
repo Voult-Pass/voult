@@ -719,7 +719,7 @@ def main():
         chrome = world["chrome"] = Chrome(d)
         from test_extension import EXTENSION, HOST
 
-        chrome.install_native_host("app.voult.host", HOST, EXTENSION)
+        chrome.install_native_host(HOST, EXTENSION)
         try:
             for name in names:
                 try:

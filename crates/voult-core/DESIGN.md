@@ -9,21 +9,36 @@ Fixes what `plans/local-first-redesign.md` sections 5 to 8 leave to the implemen
 | `derive(key, label)` | HKDF-SHA256, no salt, `ikm = key`, `info = "voult/1/" + label`, 32 bytes |
 | `seal` / `open` | XChaCha20-Poly1305, random 24-byte nonce first, tag last |
 | Password key | `NFKD(password)` as UTF-8, `Argon2id(v0x13)` to 32 bytes, then `derive(.., "password-slot")` |
-| Principal id | `SHA-256("voult/1/device" ‖ sign ‖ kem ‖ net)` or `SHA-256("voult/1/recovery-id" ‖ sign ‖ kem)` |
-| Recovery keys | `ikm` = the 20 secret bytes. Ed25519 seed = HKDF `info "voult/1/recovery-sign"`. X25519 private key = HKDF `info "voult/1/recovery-kem"` (used as raw X25519 scalar bytes) |
+| Public keys | `sign`: Ed25519 (32) ‖ ML-DSA-65 (1,952), 1,984 bytes. `kem`: X-Wing (ML-KEM-768 with X25519), 1,216 bytes. `net`: Ed25519, 32 bytes |
+| Device private keys | Four independent random 32-byte seeds: `sign`, `sign_pq`, `kem`, `net` |
+| Principal id | `SHA-256("voult/1/device" ‖ sign ‖ kem ‖ net)` or `SHA-256("voult/1/recovery-id" ‖ sign ‖ kem)`, so the id fixes both halves of each key |
+| Recovery keys | `ikm` = the 20 secret bytes, three HKDF outputs: Ed25519 seed `info "voult/1/recovery-sign"`, ML-DSA-65 seed `info "voult/1/recovery-sign-pq"`, X-Wing seed `info "voult/1/recovery-kem"` |
 | Epoch id | `SHA-256("voult/1/epoch" ‖ key)`. A commitment: the opener checks it, so nobody can hand different keys to different computers |
 | Data key | `derive(epoch_key, "data")` |
-| Sealed epoch key | HPKE base mode, `info "voult/1/epoch-seal"`, `aad = epoch id ‖ recipient id`, plaintext = 32 key bytes |
-| Signature | Ed25519 over `context ‖ message`. Contexts: `"voult/1/frame"`, `"voult/1/cosign"`, later `"voult/1/join"` |
+| Sealed epoch key | HPKE base mode, X-Wing / HKDF-SHA256 / ChaCha20-Poly1305, `info "voult/1/epoch-seal"`, `aad = epoch id ‖ recipient id`, plaintext = 32 key bytes. `enc` (1,120) ‖ ciphertext (48) = 1,168 bytes |
+| Signature | Ed25519 and ML-DSA-65, both over `context ‖ message`, 3,373 bytes (below). Contexts: `"voult/1/frame"`, `"voult/1/cosign"`, later `"voult/1/join"` |
 | Cosign message | `vault_id ‖ old id ‖ new id ‖ id of the authoring computer ‖ SHA-256(parent hashes in order)`. Tied to one frame position, so a copy pasted into another frame does not verify |
 | Accepted Argon2id settings | 64 MiB to 2 GiB, 3 to 16 passes, 1 to 16 lanes. A `PasswordSet` outside that is never adopted |
 | Tag of a computer in logs | `hex(SHA-256("voult/1/device-tag" ‖ id)[..8])`. The mailbox's names are voult-sync's |
 
-HPKE with an all-zero shared secret must fail (small-order public key).
+A signature is made and checked as follows.
+
+```
+ed = Ed25519(context ‖ message)
+pq = ML-DSA-65(context ‖ message ‖ ed, ctx = "voult/1/hybrid")
+signature = ed (64) ‖ pq (3,309)
+```
+
+- Both halves must verify, Ed25519 with `verify_strict`. The error does not say which failed.
+- The ML-DSA half covers the Ed25519 one because a frame's hash covers both. Otherwise somebody who can forge Ed25519 alone could give a frame any number of other valid first halves, and each would be a new frame.
+- ML-DSA signing is hedged: it takes fresh bytes from `crypto::random`. Two signatures of one message differ, so signing the same frame twice gives two frames. Seeded tests still replay.
+- In `testkit` builds, `testkit::stand_in_signatures()` replaces the ML-DSA half of keys and signatures by a hash that anybody could forge, with the same sizes. Only the random-history tests (`tests/convergence.rs`, `tests/adversary.rs`) call it: they test merging, not cryptography.
+
+Sealing fails for a public key that ML-KEM's input check refuses. A small-order X25519 half is not refused: both public halves go into the shared secret, and the ML-KEM half still protects it.
 
 ## 2. Frame bytes
 
-`postcard(Header) ‖ varint(body length) ‖ body ‖ signature (64 bytes)`, nothing after it.
+`postcard(Header) ‖ varint(body length) ‖ body ‖ signature (3,373 bytes)`, nothing after it.
 
 - The signature covers every byte before it. The hash is SHA-256 of all bytes, signature included. Frames are never re-encoded: hash, signature and associated data always use the received bytes.
 - `parse` rejects: over 1 MiB (checked before anything else), version other than 1, more than 64 parents, parents not strictly ascending, body length not matching the input exactly, `Member` with an epoch, `Data` without one, no parents unless `vault_id` is zero, `vault_id` zero with parents or with depth other than 0 or with kind Data.
@@ -45,7 +60,9 @@ Canonical order everywhere is `(depth, hash)`.
 
 `is_ancestor` must be quick for the fold. Hint: in canonical order, a frame v is a *cut* when it is the only head after inserting it and no later frame has a parent before v. Everything before a cut is an ancestor of everything from the cut on. Number the segments between cuts; only pairs inside one segment need a walk, pruned by depth. Recomputing cuts after an insert must not cost O(n) for the ordinary case of extending the only head.
 
-`load` for 20,000 frames: parse and verify on all cores with `std::thread::scope`.
+The resolver keeps a member operation without the ciphertext of its sealed keys, which no rule reads, and a `Reset` with the keys of everybody it lists (4.2), taken from its own view once, at admission.
+
+`load` for 20,000 frames: parse and verify on all cores with `std::thread::scope`. The threads share the unpacked signing keys of the 256 busiest authors (`UNPACKED_KEYS`, about 35 KB each); other authors' keys are unpacked for every frame, so a log with thousands of authors takes no more memory.
 
 ## 4. Membership
 
@@ -73,8 +90,19 @@ So a dispute can shut computers out, but never lets one in.
 | `Remove` | member, or current recovery key | target is a member |
 | `Epoch`, `Share` | member, or current recovery key | |
 | `RotateRecovery` | member | new key never named before in this view (genesis or any rotation). With `cosign`: `old` in `recovery` and the signature valid for this frame |
-| `Reset` | any key in `recovery` | `members` not empty, no duplicates. Signed by a key that is not on the root line of the own view: only computers that are members there, and `keep` empty. `keep` sorted, no duplicates, at most `MAX_KEEP` |
+| `Reset` | any key in `recovery` | `members` not empty, no id twice, every `Known` a member. Signed by a key that is not on the root line of the own view: only computers that are members there, and `keep` empty. `keep` sorted, no duplicates, at most `MAX_KEEP` (10,922) |
 | data frame | member | |
+
+`Reset.members` is a list of
+
+```rust
+enum ResetMember {
+    Known(PrincipalId), // a member in the Reset's own view: its keys are in the log
+    New(DevicePubs),
+}
+```
+
+A `Known` id that is not a member in the own view is refused. It is looked up there and nowhere else, so every computer judges it alike. After that the two forms mean the same, and 4.3 to 4.6 see only keys. An id takes 33 bytes and a computer's keys 3 KB, so writers use `Known` wherever they can. Tests in `graph_tests.rs`: `a_reset_may_name_only_members_of_its_own_view`, `a_reset_by_id_does_what_a_reset_with_keys_does`.
 
 ### 4.3 Replaced recovery keys
 
@@ -156,8 +184,17 @@ If two computers remove each other, both are out (plan rule 5).
 - `Reset` and `RotateRecovery` seal every epoch key the signer has to the current recovery key they leave behind. `RotateRecovery` seals every epoch key the signer has to the new recovery key. (The plan listed only the new epoch; without the older keys a new file could not read older data.)
 - After receiving frames, an unlocked computer that holds an epoch key missing from some current principal writes a `Share`.
 
-- A frame takes at most `MAX_PARENTS` parents. With more heads, writers first merge them: the current recovery key and computers with an empty `Share`, any other recovery key with a `Reset` that lists every present member and has an empty `keep`. The first merge names the heads that bring in the signer, then those with the newest frames that decide membership. A flood of heads must not stop anybody from taking back control.
-- One frame carries at most 4,000 sealed keys. What does not fit follows in `Share`s of the computer.
+**Room in a frame.** A sealed key takes over 1 KB, so one frame carries at most 400 (`SEALED_PER_FRAME`). This holds for every operation that seals:
+
+- For a new epoch the author comes first and the current recovery key second, so that the operation itself has both, also if there are more computers than fit and only part of a batch arrives. What does not fit follows in `Share`s of the signer.
+- A computer that removes itself may write nothing afterwards. Its `Remove` carries the first 400 keys; the others get the key from a computer that has it, or make a new epoch.
+- A `Reset` carries the new epoch key for the members first, then older keys, and fewer than 400 if the lists leave less room. It is followed by no `Share`s, since the signer may not be allowed to write one; what is left out is shared later.
+
+So computers that somebody added, however many, cannot stop a removal, a rotation or a "Take back control" (`vault_tests.rs`, `attack_*_added_computers_*`).
+
+**Merging heads.** A frame takes at most `MAX_PARENTS` parents. With more heads, writers first merge them: the current recovery key and computers with an empty `Share`, any other recovery key with a `Reset` that has an empty `keep`, no sealed keys, and lists every member of its own view by id. A key on the root line also writes out, with their keys, computers that stay and that this view does not have, up to 200 per merge, so that none of them is out while the batch is half received. The first merge names the heads that bring in the signer, then those with the newest frames that decide membership. A flood of heads must not stop anybody from taking back control.
+
+The `Reset` that follows the merges lists by id the computers its view has and writes out the others. A key off the root line can list only members of its own view: if a chosen computer is not one, the writer fails with `CannotTakeBack` instead of leaving it out.
 
 ### 4.8 What a computer that is out still holds
 
@@ -191,7 +228,7 @@ Only frames with `counts` and readable contents take part. Position of an operat
 
 Two folds of equal frame sets are equal, whatever order the frames arrived in, and `State` never depends on local data.
 
-Budget: 20,000 frames load, decrypt and fold in under 500 ms in a release build.
+Budget: 20,000 frames load, decrypt and fold in under 800 ms in a release build.
 
 ## 7. Packs
 

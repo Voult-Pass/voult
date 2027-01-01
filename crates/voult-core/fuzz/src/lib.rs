@@ -79,7 +79,7 @@ pub fn genesis() -> Frame {
     };
     let op = MemberOp::Genesis {
         recovery: recovery.pubs(),
-        first_device: device,
+        first_device: device.clone(),
         epoch: EPOCH,
         sealed: vec![sealed(device.id()), sealed(recovery.id())],
     };

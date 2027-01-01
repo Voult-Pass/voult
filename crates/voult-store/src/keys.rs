@@ -73,7 +73,8 @@ pub(crate) fn write_identity(
     let pubs = postcard::to_allocvec(&keys.device.pubs())
         .map_err(|_| StoreError::Damaged("public keys could not be encoded"))?;
     // A fixed buffer: a growing one would leave copies of the private keys.
-    let mut buffer = Zeroizing::new([0; 128]);
+    // Four seeds of 32 bytes, written without lengths, fill it exactly.
+    let mut buffer = Zeroizing::new([0; 4 * 32]);
     let plain = postcard::to_slice(&keys.device, buffer.as_mut_slice())
         .map_err(|_| StoreError::Damaged("device keys could not be encoded"))?;
     let sealed = crypto::seal(&device_key(&keys.root), &vault_id.0, plain);
@@ -362,26 +363,30 @@ mod tests {
 
     /// Rows built by voult-core's `tests/vectors.py`, without any of our code,
     /// for the root `[13; 32]`: a change here would lock people out.
-    const ROWS: [(&str, &str); 5] = [
+    const ROWS: [(&str, &str); 3] = [
         (
             "password_slot",
             "000102030405060708090a0b0c0d0e0f808004030148050505050505050505050505050505050505050505050505b1c9b173dc9bcefa56686e844172973e05d9811220d0150aa954d99a5f0649d3a789a0437ba135a8260d942cdfce98c3",
         ),
         (
-            "recovery_slot",
-            "57db4b359f23ae5e146e4e2512056704722506348c150c14753d0c933d04d4213af3170e086c510be4d5afa7b1dcfc455b73cb53a2fae799451c10d6b5e4caa5702bfd2408d12f2380e1d42798016ed4",
-        ),
-        (
-            "device_pubs",
-            "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5cce8d3ad1ccb633ec7b70c17814a5c76ecd029685050d344745ba05870e587d59ed4928c628d1c2c6eae90338905995612959273a5c63f93636c14614ac8737d1",
-        ),
-        (
             "device_keys",
-            "050505050505050505050505050505050505050505050505fef9ca477679f73114b81d1247252ef1db5dec90ff018d58f44dcef036a50e9b8d630548dcb29cde4da16350857fafa554873699ebaf4c7e0f7392dfec32103492a9516bba7ec96da07f3fc81a733cd46e68ff2afc19c4474605eedb00eb0cdeb00363ac27b50489b0ec24345d8e1a84",
+            "050505050505050505050505050505050505050505050505fef9ca477679f73114b81d1247252ef1db5dec90ff018d58f44dcef036a50e9b826c0a47d3bd93d142ae6c5f8a70a0aa5b883996e4a04371007c9dd0e33d1f3b93a8506abb7fc86ca17e3ec91b723dd56f69fe2bfd18c5464704efda01ea0ddf02f34d785a865226d4a8330ddda138bdc77a755a2e7aa8ca4b053676febbe23031dad19fc64251e8a9c66ea4cdd124b1",
         ),
         (
             "secret/token",
             "0505050505050505050505050505050505050505050505051200c5dc74fe436fd9f0f264b3efdecd6128cd33cfa1",
+        ),
+    ];
+
+    /// The same, too long to write out here.
+    const FILES: [(&str, &[u8]); 2] = [
+        (
+            "recovery_slot",
+            include_bytes!("../../voult-core/testdata/vectors/recovery-slot.bin"),
+        ),
+        (
+            "device_pubs",
+            include_bytes!("../../voult-core/testdata/vectors/device-pubs.bin"),
         ),
     ];
 
@@ -399,6 +404,9 @@ mod tests {
         for (name, value) in ROWS {
             local::put(&db, name, &unhex(value)).unwrap();
         }
+        for (name, value) in FILES {
+            local::put(&db, name, value).unwrap();
+        }
         Store {
             db,
             path: Default::default(),
@@ -409,7 +417,10 @@ mod tests {
 
     fn check(store: &Store, keys: &LocalKeys) {
         assert_eq!(keys.root.expose(), &[13; 32]);
-        assert_eq!(keys.device.expose(), [&[1; 32], &[2; 32], &[3; 32]]);
+        assert_eq!(
+            keys.device.expose(),
+            [&[1; 32], &[13; 32], &[2; 32], &[3; 32]]
+        );
         // Sealed under the "local-secret" key; opening the device keys above
         // already needed the "device-keys" one.
         let secret = store.secret(keys, "token").unwrap().unwrap();

@@ -94,7 +94,7 @@ impl Resolution {
             deciding: std::mem::take(&mut self.carry.deciding),
         };
         match &node.op {
-            MemberOp::Add { device, .. } => self.follow_add(x, node, *device),
+            MemberOp::Add { device, .. } => self.follow_add(x, node, device.clone()),
             MemberOp::Remove { device, .. } => {
                 hit!("remove");
                 let judge = Arc::make_mut(&mut self.judge);
@@ -107,7 +107,7 @@ impl Resolution {
             MemberOp::Reset { .. } => self.follow_reset(&input, x, node),
             MemberOp::RotateRecovery {
                 recovery, cosign, ..
-            } => self.follow_rotation(&mut input, x, node, *recovery, cosign.as_ref()),
+            } => self.follow_rotation(&mut input, x, node, recovery, cosign.as_ref()),
             MemberOp::Genesis { .. } | MemberOp::Epoch { .. } | MemberOp::Share { .. } => {}
         }
         self.carry.deciding = input.deciding;
@@ -213,14 +213,14 @@ impl Resolution {
         input: &mut Input,
         x: usize,
         node: &Node,
-        recovery: RecoveryPubs,
+        recovery: &RecoveryPubs,
         cosign: Option<&Cosign>,
     ) {
         let Some(new) = node.named else {
             return;
         };
         hit!("rotation");
-        self.carry.keys.insert(new, recovery);
+        self.carry.keys.insert(new, recovery.clone());
         self.carry.naming.push(x);
         self.membership.named.insert(new);
 
@@ -256,7 +256,7 @@ impl Resolution {
             author: node.author,
         };
         self.carry.rotations.entry(new).or_default().push(rotation);
-        self.membership.recovery.push(recovery);
+        self.membership.recovery.push(recovery.clone());
         self.membership.recovery_ids.push(new);
         self.membership.newer_lost = false;
         self.places.push(x);

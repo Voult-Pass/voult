@@ -11,7 +11,10 @@ pub mod flood;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
+
+use sha2::{Digest, Sha256};
 
 use crate::crypto::{DeviceKeys, PasswordRecord, Principal, RecoverySecret};
 use crate::fold::{COPY_MARK, copy_id};
@@ -86,6 +89,39 @@ pub(crate) fn fill_seeded(out: &mut [u8]) -> bool {
     })
 }
 
+static STAND_IN: AtomicBool = AtomicBool::new(false);
+
+/// From here on, this whole process replaces the ML-DSA half of keys and
+/// signatures by a hash that anybody could forge. Frames keep their real sizes.
+///
+/// For long runs of random histories, which test what is made of valid frames
+/// and would spend nearly all their time signing. Call it before any key is
+/// made: keys and signatures of the two kinds do not go together.
+pub fn stand_in_signatures() {
+    STAND_IN.store(true, Ordering::Relaxed);
+}
+
+pub(crate) fn stands_in() -> bool {
+    STAND_IN.load(Ordering::Relaxed)
+}
+
+/// A hash and zeros.
+fn stand_in<const N: usize>(parts: &[&[u8]]) -> [u8; N] {
+    let mut hash = Sha256::new_with_prefix("stand-in");
+    parts.iter().for_each(|part| hash.update(part));
+    let mut out = [0; N];
+    out[..32].copy_from_slice(&hash.finalize());
+    out
+}
+
+pub(crate) fn stand_in_public(seed: &[u8; 32]) -> [u8; 1952] {
+    stand_in(&[seed])
+}
+
+pub(crate) fn stand_in_signature(public: &[u8], signed: &[u8]) -> [u8; 3309] {
+    stand_in(&[public, signed])
+}
+
 /// The `n`th computer identity. The same number gives the same keys.
 pub fn identity(n: u32) -> DeviceKeys {
     let key = |role: u8| {
@@ -93,7 +129,7 @@ pub fn identity(n: u32) -> DeviceKeys {
         out[..4].copy_from_slice(&n.to_le_bytes());
         out
     };
-    DeviceKeys::from_bytes(key(1), key(2), key(3))
+    DeviceKeys::from_bytes(key(1), key(4), key(2), key(3))
 }
 
 /// The `n`th recovery secret.

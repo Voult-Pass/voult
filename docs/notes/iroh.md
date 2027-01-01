@@ -60,8 +60,19 @@ Endpoint::builder(presets::Minimal)          // crypto provider only; endpoint.r
     .bind().await?
 ```
 
-Cargo: `default-features = false, features = ["tls-ring"]`. That leaves out the
-`portmapper` feature (`portmapper.rs:41`) and metrics.
+Cargo: `default-features = false, features = ["tls-aws-lc-rs"]`. That leaves out
+the `portmapper` feature (`portmapper.rs:41`) and metrics.
+
+The preset's `CryptoProvider` also allows classical key exchange. Replace it, after
+the preset, with one of our own that has one group, using `rustls` as a direct
+dependency (the version iroh uses):
+
+```rust
+builder.crypto_provider(Arc::new(CryptoProvider {
+    kx_groups: vec![aws_lc_rs::kx_group::X25519MLKEM768],
+    ..aws_lc_rs::default_provider()
+}))
+```
 
 `Minimal` adds no address lookup and no relay, so there is no DNS or pkarr
 publishing. With no relays, net report has no probe targets and the captive

@@ -6,7 +6,6 @@
 
 #![forbid(unsafe_code)]
 
-mod adopt;
 mod browsers;
 mod computer;
 mod db;
@@ -26,9 +25,8 @@ use voult_core::{FrameHash, VaultId};
 
 pub const MAX_PENDING_PER_PEER: usize = 10_000;
 /// And their size. All of them are loaded with every change that arrives.
-pub const MAX_PENDING_BYTES_PER_PEER: usize = 32 * 1024 * 1024;
+pub const MAX_PENDING_BYTES_PER_PEER: usize = 64 * 1024 * 1024;
 
-pub use adopt::adopt;
 pub use computer::{Computer, VaultRow, delete_vault_dir, vault_dir, vault_dirs};
 
 const LOG: VoultLogger = Logger::create(VoultContext::Store);
@@ -190,13 +188,6 @@ impl Store {
 
     pub fn path(&self) -> &Path {
         &self.path
-    }
-
-    /// Closes after moving the write-ahead log into the file. Whether that
-    /// worked is for the caller to check.
-    pub(crate) fn close(self) -> Result<(), StoreError> {
-        self.checkpoint();
-        self.db.close().map_err(|(_, e)| e.into())
     }
 
     /// Moves the write-ahead log into the database and empties it, so replaced

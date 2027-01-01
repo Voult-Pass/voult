@@ -104,6 +104,8 @@ fn run() -> Result<(), String> {
         data_dir(|name| std::env::var_os(name)).ok_or("no data directory: HOME is not set")?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
+        // Room for a join under the part that `stack::wiped` writes.
+        .thread_stack_size(4 << 20)
         .enable_all()
         .build()
         .map_err(|e| format!("cannot start the runtime: {e}"))?;
