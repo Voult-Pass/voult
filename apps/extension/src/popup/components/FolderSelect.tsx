@@ -6,25 +6,28 @@ import { shown, UNFILED } from "../../lib/display.ts";
 /**
  * Folder filter. A native `<select>` cannot take the palette, so this is a
  * small listbox: arrows move, Enter picks, Escape returns to the button.
+ * As a `destination` there is no "All folders", and null is Unfiled.
  */
 export function FolderSelect({
   folders,
   selected,
   onSelect,
+  destination = false,
 }: {
   folders: FolderRow[];
   selected: string | null;
   onSelect: (folder: string | null) => void;
+  destination?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const options: { value: string | null; label: string }[] = [
-    { value: null, label: "All folders" },
+    ...(destination ? [] : [{ value: null, label: "All folders" }]),
     ...folders.map((f) => ({ value: f.id, label: shown(f.name) })),
-    { value: UNFILED, label: "Unfiled" },
+    { value: destination ? null : UNFILED, label: "Unfiled" },
   ];
-  const label = options.find((o) => o.value === selected)?.label ?? "All folders";
+  const label = options.find((o) => o.value === selected)?.label ?? options[0].label;
 
   useEffect(() => {
     if (open) list.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();

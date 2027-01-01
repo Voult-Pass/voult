@@ -29,6 +29,9 @@ const ACCOUNT_CHOICES: usize = 8;
 /// Sites named in one `MissingIcons` answer, which keeps it far below 1 MB.
 const MAX_ORIGINS: usize = 1_000;
 
+/// Longest symbol list taken for `Generate`, in characters.
+const MAX_SYMBOLS: usize = 128;
+
 /// A page's origin, as the browser named it.
 fn page(origin: &str) -> Result<String, Error> {
     origin
@@ -146,6 +149,7 @@ impl Engine {
             | R::RequestUnlock
             | R::SwitchVault { .. }
             | R::OpenApp
+            | R::SameSite { .. }
             | R::Lock => return Err(invalid("Voult cannot do that here.")),
             R::LoginsFor { origin } => return self.logins_for(&origin),
             R::Fill { item, origin } => return self.fill(item, &origin),
@@ -178,8 +182,20 @@ impl Engine {
                 }
                 let state = self.state()?;
                 // A repeated save is the same login, not a second one.
-                let same = find_for_account(state.items.iter(), &origin, &username)
-                    .filter(|id| state.items[id].text(PASSWORD) == password);
+                let same = if normalize_account(&username).is_empty() {
+                    // No account to find it by: the unnamed login with this password.
+                    let unnamed = |item: &Item| {
+                        is_login(item)
+                            && normalize_account(item.text(USERNAME)).is_empty()
+                            && item.text(PASSWORD) == password
+                            && rank(item.urls(), &origin) == Some(Rank::Exact)
+                    };
+                    let found = state.items.iter().find(|(_, item)| unnamed(item));
+                    found.map(|(id, _)| *id)
+                } else {
+                    find_for_account(state.items.iter(), &origin, &username)
+                        .filter(|id| state.items[id].text(PASSWORD) == password)
+                };
                 if let Some(id) = same {
                     return Ok(Reply::Id(id));
                 }
@@ -227,9 +243,18 @@ impl Engine {
                     default: default_folder(state).map(|f| f.to_string()),
                 });
             }
-            R::Generate { options } => {
+            R::Generate { options, symbols } => {
                 self.open()?;
-                let password = voult_core::generator::generate(options);
+                if symbols
+                    .as_ref()
+                    .is_some_and(|s| s.chars().nth(MAX_SYMBOLS).is_some())
+                {
+                    return Err(invalid("That is too long a list of symbols."));
+                }
+                let password = match symbols {
+                    Some(symbols) => voult_core::generator::generate_from(options, &symbols),
+                    None => voult_core::generator::generate(options),
+                };
                 return Ok(Reply::Secret(Text::new(password.expose())));
             }
             R::Copied { text } => self.copied(text.expose())?,
@@ -388,22 +413,30 @@ impl Engine {
         let Ok(origin) = page(origin) else {
             return nothing;
         };
-        if username.is_empty() || password.is_empty() || is_never(state, &origin) {
+        if password.is_empty() || is_never(state, &origin) {
             return nothing;
         }
+        // Empty when the page did not ask for it: then every login here counts.
         let account = normalize_account(username);
         let same: Vec<(&ItemId, &Item)> = state
             .items
             .iter()
             .filter(|(_, item)| {
                 is_login(item)
-                    && normalize_account(item.text(USERNAME)) == account
+                    && (account.is_empty() || normalize_account(item.text(USERNAME)) == account)
                     && rank(item.urls(), &origin) == Some(Rank::Exact)
             })
             .collect();
         let offer = if same.iter().any(|(_, i)| i.text(PASSWORD) == password) {
             SaveOffer::Nothing
-        } else if let Some((id, item)) = same.first() {
+        } else if let Some((id, item)) = if account.is_empty() {
+            // A step or a change form names nobody: only a single password at
+            // this origin says which login it is.
+            let mut with = same.iter().filter(|(_, i)| i.has_password());
+            with.next().filter(|_| with.next().is_none())
+        } else {
+            same.first()
+        } {
             SaveOffer::Update {
                 item: **id,
                 title: item.text(TITLE).to_owned(),

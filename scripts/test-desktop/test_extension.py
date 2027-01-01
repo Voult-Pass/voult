@@ -52,6 +52,9 @@ PASSWORD = "correct horse battery staple"
 OUT = os.environ.get("VOULT_TEST_OUT", "/tmp/claude-1000/voult/m3real-ext/shots")
 EXTENSION = "bcbfnfgpmicbchfpnaidaefpncbpcjjj"
 SECRET = "Sup3r-secret-pw!"
+# Chrome reads these too: a Voult package installed on this computer.
+SYSTEM_HOSTS = ["/etc/opt/chrome/native-messaging-hosts/app.voult.host.json",
+                "/etc/chromium/native-messaging-hosts/app.voult.host.json"]
 
 FORM = """<form method="post" action="{action}">{fields}<p><button id="go">Sign in</button></p></form>"""
 USER = '<p><input id="u" name="username" autocomplete="username" placeholder="Email"></p>'
@@ -688,6 +691,11 @@ def test_states(w):
     assert len(w.ask("browsers")) == 1
     w.close(popup)
 
+    system = [p for p in SYSTEM_HOSTS if os.path.exists(p)]
+    if system:
+        # It would answer in place of the profile's, and it is not the tap.
+        print("skip test_states, host missing: %s is installed" % system[0])
+        return
     os.rename(manifest, manifest + ".off")
     try:
         w.kill_hosts()  # the open port closes, and no new one can start
@@ -1267,8 +1275,8 @@ def test_moved_ui(w):
     moves = {
         "custom properties": "const h = document.querySelector('[popover]');"
                              "h.style.setProperty('--top', '330px', 'important')",
-        "anchor and a fake resize": "document.querySelector('#p').style.cssText ="
-                                    "'position:fixed;left:40px;top:300px'; dispatchEvent(new Event('resize'))",
+        "anchor": "document.querySelector('#p').style.cssText ="
+                                    "'position:fixed;left:40px;top:300px'",
         "anchor and a scroll": "document.body.style.height = '3000px'; scrollTo(0, 100)",
         "zoom": "document.documentElement.style.zoom = '1.6'",
     }
@@ -1280,8 +1288,9 @@ def test_moved_ui(w):
         before = w.tab.button("sam@example.com")
         w.tab.js(script)
         time.sleep(0.05)
-        # Neither the host's style nor the page's own events move our list.
-        if name in ("custom properties", "anchor and a fake resize"):
+        # The host's style moves nothing. The list does follow its field, and
+        # then no click counts until it has been still again.
+        if name == "custom properties":
             assert w.tab.button("sam@example.com") == before, "the page moved our list"
             continue
         assert w.tab.button("sam@example.com") != before, name + " moved nothing"

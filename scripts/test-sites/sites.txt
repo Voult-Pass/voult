@@ -1,0 +1,168 @@
+# id | kind | url | notes
+# kind: login (user name and password), step (user name first), oauth (buttons only),
+#       signup, change (new password for an existing account), none (no sign-in here).
+# A trailing "held" keeps a page out of every round but the last.
+# "open=TEXT" clicks the button or link with that text first (modals).
+
+# -- login: one page --
+github-login | login | https://github.com/login
+gitlab-login | login | https://gitlab.com/users/sign_in
+hn-login | login | https://news.ycombinator.com/login
+wikipedia-login | login | https://en.wikipedia.org/w/index.php?title=Special:UserLogin
+wordpress-org-login | login | https://login.wordpress.org/
+stackoverflow-login | login | https://stackoverflow.com/users/login
+reddit-login | login | https://www.reddit.com/login/
+facebook-login | login | https://www.facebook.com/login/
+instagram-login | login | https://www.instagram.com/accounts/login/
+linkedin-login | login | https://www.linkedin.com/login
+pinterest-login | login | https://www.pinterest.com/login/
+npm-login | login | https://www.npmjs.com/login
+pypi-login | login | https://pypi.org/account/login/
+codeberg-login | login | https://codeberg.org/user/login
+mastodon-login | login | https://mastodon.social/auth/sign_in
+lobsters-login | login | https://lobste.rs/login
+goodreads-login | login | https://www.goodreads.com/user/sign_in
+archive-login | login | https://archive.org/account/login
+bitwarden-login | step | https://vault.bitwarden.com/#/login
+proton-login | login | https://account.proton.me/login
+netflix-login | login | https://www.netflix.com/login
+spotify-login | step | https://accounts.spotify.com/en/login
+duolingo-login | login | https://www.duolingo.com/log-in
+trello-login | step | https://id.atlassian.com/login
+openstreetmap-login | login | https://www.openstreetmap.org/login
+discourse-login | login | https://meta.discourse.org/login
+udemy-login | step | https://www.udemy.com/join/login-popup/
+herokuapp-login | login | https://the-internet.herokuapp.com/login
+saucedemo-login | login | https://www.saucedemo.com/
+kaggle-login | login | https://www.kaggle.com/account/login?phase=emailSignIn
+zeit-login | login | https://meine.zeit.de/anmelden
+allegro-login | login | https://allegro.pl/logowanie
+mercadolibre-home | none | https://www.mercadolibre.com.ar/
+
+# -- user name first --
+google-login | step | https://accounts.google.com/signin/v2/identifier
+microsoft-login | step | https://login.live.com/
+dropbox-login | step | https://www.dropbox.com/login
+paypal-login | step | https://www.paypal.com/signin
+ebay-login | step | https://signin.ebay.com/ws/eBayISAPI.dll?SignIn
+amazon-login | step | https://www.amazon.com/ap/signin?openid.pape.max_auth_age=0&openid.return_to=https%3A%2F%2Fwww.amazon.com%2F&openid.identity=http%3A%2F%2Fspecs.openid.net%2Fauth%2F2.0%2Fidentifier_select&openid.assoc_handle=usflex&openid.mode=checkid_setup&openid.claimed_id=http%3A%2F%2Fspecs.openid.net%2Fauth%2F2.0%2Fidentifier_select&openid.ns=http%3A%2F%2Fspecs.openid.net%2Fauth%2F2.0
+slack-login | step | https://slack.com/signin
+notion-login | step | https://www.notion.so/login
+figma-login | login | https://www.figma.com/login
+canva-login | oauth | https://www.canva.com/login
+zoom-login | login | https://zoom.us/signin
+wordpress-com-login | step | https://wordpress.com/log-in
+digitalocean-login | login | https://cloud.digitalocean.com/login
+shopify-login | step | https://accounts.shopify.com/lookup
+stripe-login | login | https://dashboard.stripe.com/login
+yahoo-login | step | https://login.yahoo.com/
+x-login | step | https://x.com/i/flow/login
+bbc-login | step | https://account.bbc.com/signin
+nytimes-login | step | https://myaccount.nytimes.com/auth/login
+
+# -- buttons --
+medium-login | oauth | https://medium.com/m/signin
+vercel-login | step | https://vercel.com/login
+netlify-login | oauth | https://app.netlify.com/login
+linear-login | oauth | https://linear.app/login
+chatgpt-login | step | https://chatgpt.com/auth/login
+claude-login | step | https://claude.ai/login
+devto-login | login | https://dev.to/enter
+producthunt-login | oauth | https://www.producthunt.com/login
+huggingface-login | login | https://huggingface.co/login
+supabase-login | login | https://supabase.com/dashboard/sign-in
+render-login | login | https://dashboard.render.com/login
+sentry-login | login | https://sentry.io/auth/login/
+bitbucket-login | step | https://bitbucket.org/account/signin/
+codepen-login | login | https://codepen.io/login
+hashnode-login | oauth | https://hashnode.com/onboard
+replit-login | login | https://replit.com/login
+airtable-login | step | https://airtable.com/login
+quora-login | login | https://www.quora.com/
+soundcloud-login | step | https://soundcloud.com/signin
+
+# -- signup --
+github-signup | signup | https://github.com/signup
+gitlab-signup | signup | https://gitlab.com/users/sign_up
+wikipedia-signup | signup | https://en.wikipedia.org/w/index.php?title=Special:CreateAccount
+pypi-signup | signup | https://pypi.org/account/register/
+npm-signup | signup | https://www.npmjs.com/signup
+codeberg-signup | signup | https://codeberg.org/user/sign_up
+archive-signup | signup | https://archive.org/account/signup
+linkedin-signup | signup | https://www.linkedin.com/signup
+openstreetmap-signup | signup | https://www.openstreetmap.org/user/new
+stackoverflow-signup | signup | https://stackoverflow.com/users/signup
+digitalocean-signup | signup | https://cloud.digitalocean.com/registrations/new
+huggingface-signup | signup | https://huggingface.co/join
+proton-signup | signup | https://account.proton.me/signup
+facebook-signup | signup | https://www.facebook.com/r.php
+instagram-signup | signup | https://www.instagram.com/accounts/emailsignup/
+dropbox-signup | signup | https://www.dropbox.com/register
+discourse-signup | signup | https://meta.discourse.org/signup
+stripe-signup | signup | https://dashboard.stripe.com/register
+heroku-signup | signup | https://signup.heroku.com/
+supabase-signup | signup | https://supabase.com/dashboard/sign-up
+sentry-signup | signup | https://sentry.io/signup/
+twitch-signup | signup | https://www.twitch.tv/signup
+hn-signup | login | https://news.ycombinator.com/login?creating=t
+mastodon-signup | signup | https://mastodon.social/auth/sign_up
+wordpress-org-signup | signup | https://login.wordpress.org/register
+duolingo-signup | signup | https://www.duolingo.com/register
+
+# -- hosts that share a suffix --
+githubio-login | none | https://octocat.github.io/
+github-gist | none | https://gist.github.com/discover
+
+# -- no sign-in here --
+wikipedia-main | none | https://en.wikipedia.org/wiki/Main_Page
+ddg-search | none | https://duckduckgo.com/
+google-search | none | https://www.google.com/
+github-repo | none | https://github.com/rust-lang/rust
+github-search | none | https://github.com/search/advanced
+mdn-search | none | https://developer.mozilla.org/en-US/
+smashing-newsletter | none | https://www.smashingmagazine.com/the-smashing-newsletter/
+jsweekly-newsletter | none | https://javascriptweekly.com/
+css-tricks-newsletter | none | https://css-tricks.com/newsletters/
+substack-home | none | https://www.lennysnewsletter.com/
+gov-uk-contact | none | https://www.gov.uk/contact/govuk
+eff-contact | none | https://www.eff.org/about/contact
+python-home | none | https://www.python.org/
+wikimedia-donate | none | https://donate.wikimedia.org/
+eff-donate | none | https://supporters.eff.org/donate/join-eff-today
+httpbin-form | none | https://httpbin.org/forms/post
+archive-search | none | https://archive.org/advancedsearch.php
+openstreetmap-home | none | https://www.openstreetmap.org/
+debian-lists | none | https://lists.debian.org/debian-announce/
+hubspot-contact | none | https://www.hubspot.com/contact-sales
+
+# -- held back until the end --
+tumblr-login | step | https://www.tumblr.com/login | held
+imgur-login | login | https://imgur.com/signin | held
+etsy-login | step | https://www.etsy.com/signin | held
+vimeo-login | step | https://vimeo.com/log_in | held
+twitch-login | login | https://www.twitch.tv/login | held
+flickr-login | step | https://identity.flickr.com/login | held
+behance-login | step | https://auth.services.adobe.com/en_US/index.html | held
+disqus-login | login | https://disqus.com/profile/login/ | held
+strava-login | login | https://www.strava.com/login | held
+fly-login | login | https://fly.io/app/sign-in | held
+cloudflare-login | login | https://dash.cloudflare.com/login | held
+docker-login | step | https://app.docker.com/login | held
+asana-login | step | https://app.asana.com/-/login | held
+patreon-login | step | https://www.patreon.com/login | held
+steam-login | login | https://store.steampowered.com/login/ | held
+lemonde-login | login | https://secure.lemonde.fr/sfuser/connexion | held
+gitea-login | login | https://gitea.com/user/login | held
+strava-signup | signup | https://www.strava.com/register/free | held
+imgur-signup | signup | https://imgur.com/register | held
+fly-signup | signup | https://fly.io/app/sign-up | held
+cloudflare-signup | signup | https://dash.cloudflare.com/sign-up | held
+gitea-signup | signup | https://gitea.com/user/sign_up | held
+goodreads-signup | signup | https://www.goodreads.com/user/sign_up | held
+steam-signup | signup | https://store.steampowered.com/join/ | held
+smitten-newsletter | none | https://smittenkitchen.com/ | held
+nodeweekly-newsletter | none | https://nodeweekly.com/ | held
+mozilla-newsletter | none | https://www.mozilla.org/en-US/newsletter/ | held
+w3-contact | none | https://www.w3.org/help/ | held
+arxiv-search | none | https://arxiv.org/search/advanced | held
+rust-lang-home | none | https://www.rust-lang.org/ | held

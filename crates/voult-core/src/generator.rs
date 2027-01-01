@@ -40,15 +40,28 @@ const AMBIGUOUS: &str = "O0l1I|";
 /// Uniform and unbiased (rejection sampling). Contains at least one character of
 /// each chosen class. Out-of-range options are clamped; no class means lowercase.
 pub fn generate(options: Options) -> Secret {
+    generate_from(options, SYMBOLS)
+}
+
+/// [`generate`] with `symbols` as the only symbols, for sites that take few.
+/// `symbols` comes from a page: only ASCII punctuation counts, once each, and
+/// when none is left the class is off.
+pub fn generate_from(options: Options, symbols: &str) -> Secret {
+    let mut allowed = String::new();
+    for c in symbols.chars() {
+        if c.is_ascii_punctuation() && !allowed.contains(c) {
+            allowed.push(c);
+        }
+    }
     let length = usize::from(options.length.clamp(8, 128));
     let mut classes: Vec<Vec<char>> = [
         (options.lowercase, LOWERCASE),
         (options.uppercase, UPPERCASE),
         (options.digits, DIGITS),
-        (options.symbols, SYMBOLS),
+        (options.symbols, allowed.as_str()),
     ]
     .into_iter()
-    .filter(|(chosen, _)| *chosen)
+    .filter(|(chosen, class)| *chosen && !class.is_empty())
     .map(|(_, class)| usable(class, options.avoid_ambiguous))
     .collect();
     if classes.is_empty() {
@@ -70,11 +83,17 @@ pub fn generate(options: Options) -> Secret {
     }
 }
 
+/// Never empties a class: one made of look-alikes only is used whole.
 fn usable(class: &str, avoid_ambiguous: bool) -> Vec<char> {
-    class
+    let clear: Vec<char> = class
         .chars()
         .filter(|c| !(avoid_ambiguous && AMBIGUOUS.contains(*c)))
-        .collect()
+        .collect();
+    if clear.is_empty() {
+        class.chars().collect()
+    } else {
+        clear
+    }
 }
 
 /// Appends uniformly chosen characters. `alphabet` holds 1..=256 entries.
@@ -195,6 +214,41 @@ mod tests {
             all.push_str(generate(options(128, [true; 4], false)).expose());
         }
         assert!("O0l1I|".chars().all(|c| all.contains(c)));
+    }
+
+    #[test]
+    fn only_the_allowed_symbols_are_used() {
+        let mut seen = String::new();
+        for _ in 0..200 {
+            let password = generate_from(options(8, [true; 4], true), "-_-a 1é\u{ff01}");
+            assert!(password.expose().contains(['-', '_']));
+            seen.push_str(password.expose());
+        }
+        assert!(
+            seen.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_".contains(c))
+        );
+        assert!("-_".chars().all(|c| seen.contains(c)));
+    }
+
+    #[test]
+    fn no_allowed_symbol_turns_the_class_off() {
+        for symbols in ["", "abc 12\u{ff01}"] {
+            for _ in 0..50 {
+                let password = generate_from(options(16, [true; 4], true), symbols);
+                assert!(password.expose().chars().all(|c| c.is_ascii_alphanumeric()));
+            }
+        }
+        let password = generate_from(options(16, [false, false, false, true], true), "");
+        assert!(password.expose().chars().all(|c| c.is_ascii_lowercase()));
+    }
+
+    #[test]
+    fn avoid_ambiguous_never_empties_a_class() {
+        for _ in 0..50 {
+            let password = generate_from(options(8, [true; 4], true), "|");
+            assert!(password.expose().contains('|'));
+        }
     }
 
     #[test]

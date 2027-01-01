@@ -10,6 +10,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::oneshot;
 use tokio::time::Instant;
 use voult_core::items::normalize_name;
+use voult_core::matching::rank;
 use voult_proto::app::{Browser, BrowserPrompt, VaultState};
 use voult_proto::browser::{Reply, Request, State, VaultName};
 use voult_proto::{Code, Error, Event, Text};
@@ -128,6 +129,10 @@ impl Hub {
                         return self.lock_all(LockReason::Manual, move |_| {
                             let _ = reply.send(Ok(Reply::Done));
                         });
+                    }
+                    // Says nothing about what is saved, so no vault is read.
+                    Request::SameSite { origin, page } => {
+                        Ok(Reply::SameSite(rank(&[origin], &page).is_some()))
                     }
                     request => return self.forward_browser(conn, request, reply),
                 },

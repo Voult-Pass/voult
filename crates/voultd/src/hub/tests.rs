@@ -645,6 +645,24 @@ fn one_approval_is_good_for_every_vault() {
         other => panic!("{other:?}"),
     };
     assert_eq!(logins(&t), 0);
+    let same = |conn, origin: &str, page: &str| {
+        let (origin, page) = (origin.into(), page.into());
+        t.browser_from(conn, b::Request::SameSite { origin, page })
+            .blocking_recv()
+            .unwrap()
+    };
+    let related = |page| same(CHROME, "https://accounts.example.com", page);
+    for (page, with) in [
+        ("https://accounts.example.com", true),
+        ("https://www.example.com", true),
+        ("http://www.example.com", false),
+        ("https://example.org", false),
+        ("null", false),
+    ] {
+        assert!(matches!(related(page), Ok(b::Reply::SameSite(is)) if is == with));
+    }
+    let asked = same(OTHER, "https://a.example", "https://a.example");
+    assert_eq!(asked.unwrap_err().code, Code::NeedsApproval);
 
     // An unapproved browser learns neither how many vaults there are nor names.
     assert_eq!(

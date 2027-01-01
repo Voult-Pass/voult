@@ -27,6 +27,7 @@ import json
 import os
 import secrets
 import socket
+import string
 import struct
 import threading
 import time
@@ -52,6 +53,24 @@ def destination(folder):
 def origin_of(address):
     parts = urlsplit(address)
     return "%s://%s" % (parts.scheme, parts.netloc)
+
+
+def generate(options, symbols):
+    """Like `voultd`: one of each chosen class, only the allowed symbols."""
+    allowed = "!@#$%^&*()-_=+[]{};:,.?|" if symbols is None else "".join(
+        sorted(set(symbols) & set(string.punctuation)))
+    classes = []
+    for name, chars in (("lowercase", string.ascii_lowercase), ("uppercase", string.ascii_uppercase),
+                        ("digits", string.digits), ("symbols", allowed)):
+        if options.get(name, True) and chars:
+            clear = [c for c in chars if not (options.get("avoid_ambiguous", True) and c in "O0l1I|")]
+            classes.append(clear or list(chars))
+    classes = classes or [list(string.ascii_lowercase)]
+    length = min(max(options.get("length", 20), 8), 128)
+    while True:
+        password = "".join(secrets.choice(sum(classes, [])) for _ in range(length))
+        if all(set(password) & set(c) for c in classes):
+            return password
 
 
 def rank(item, origin):
@@ -183,6 +202,9 @@ class Daemon:
                 do = "request_unlock"
             if self.state == "no_vault":
                 raise Refused("no_vault")
+            if do == "same_site":  # reads nothing, so also while locked
+                page = {"urls": [body["origin"]]}
+                return {"is": "same_site", "with": rank(page, body["page"]) is not None}
             if self.state == "removed":
                 raise Refused("not_member")
         if do == "request_unlock":
@@ -225,9 +247,14 @@ class Daemon:
         if do == "reveal":
             return reply("secret", self.get(b["item"])[b["field"]])
         if do == "check_login":
+            user = b["username"]
             same = [i for i in self.items
-                    if rank(i, origin) == "exact" and i["username"] == b["username"]]
-            if origin in self.never or (same and same[0]["password"] == b["password"]):
+                    if rank(i, origin) == "exact" and (not user or i["username"] == user)]
+            known = any(i["password"] == b["password"] for i in same)
+            if not user:  # only a single password says which login it is
+                same = [i for i in same if i["password"]]
+                same = same if len(same) == 1 else []
+            if origin in self.never or not b["password"] or known:
                 return reply("save_offer", {"offer": "nothing"})
             if same:
                 return reply("save_offer", {"offer": "update", "item": same[0]["item"],
@@ -263,7 +290,10 @@ class Daemon:
             rows = [{**f, "count": sum(i["folder"] == f["id"] for i in self.items)} for f in FOLDERS]
             return reply("folders", {"folders": rows, "default": FOLDERS[0]["id"]})
         if do == "generate":
-            return reply("secret", "Gen-%s-9!" % secrets.token_urlsafe(12))
+            symbols = b.get("symbols")
+            if symbols is not None and len(symbols) > 128:
+                raise Refused("invalid")
+            return reply("secret", generate(b["options"], symbols))
         if do == "copied":
             return done
         if do == "lock":

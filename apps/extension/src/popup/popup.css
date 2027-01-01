@@ -316,6 +316,27 @@ p {
   color: var(--danger);
 }
 
+/* --- Waiting to be saved --- */
+
+.pending {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--accent-line);
+  background: var(--panel);
+}
+
+.pending__text {
+  flex: 1;
+  min-width: 0;
+}
+
+.pending h2 {
+  font-size: 13px;
+  font-weight: 600;
+}
+
 /* --- Panes --- */
 
 .panes {

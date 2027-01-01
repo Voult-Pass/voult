@@ -1,17 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Lock, Menu, Search } from "lucide-react";
 import { copiedMessage, inFolder, UNFILED, vaultName } from "../lib/display.ts";
-import { CHANGED, type PopupList, type PopupMessage, type PopupStatus } from "../lib/messages.ts";
+import { CHANGED, type Card, type PopupList, type PopupMessage, type PopupStatus } from "../lib/messages.ts";
 import { call } from "./api.ts";
 import { FolderSelect } from "./components/FolderSelect.tsx";
 import { ItemDetails } from "./components/ItemDetails.tsx";
 import { ItemList } from "./components/ItemList.tsx";
+import { PendingSave } from "./components/PendingSave.tsx";
 import { StatusScreen } from "./components/StatusScreen.tsx";
 import { VaultMenu } from "./components/VaultMenu.tsx";
 
 export function Popup() {
   const [state, setState] = useState<PopupStatus | null>(null);
   const [list, setList] = useState<PopupList | null>(null);
+  const [pending, setPending] = useState<Card | null>(null);
   const [icons, setIcons] = useState<Record<string, string>>({});
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
@@ -58,6 +60,7 @@ export function Popup() {
   if (vault !== listed) {
     setListed(vault);
     setList(null);
+    setPending(null);
     setIcons({});
     setQuery("");
     setSelected(null);
@@ -86,6 +89,34 @@ export function Popup() {
       window.clearTimeout(timer);
     };
   }, [unlocked, vault, query, revision, fail]);
+
+  // What waits to be saved. A failure says nothing: the capture stays, and is
+  // asked for again the next time.
+  useEffect(() => {
+    if (!unlocked) {
+      setPending(null);
+      return;
+    }
+    let stale = false;
+    call<Card | null>({ popup: "pending" }).then(
+      (next) => !stale && setPending(next),
+      () => undefined,
+    );
+    return () => {
+      stale = true;
+    };
+  }, [unlocked, vault, revision]);
+
+  const answerPending = (message: PopupMessage) => {
+    setBusy(true);
+    setError(null);
+    call(message)
+      .then(() => {
+        setPending(null);
+        setRevision((r) => r + 1);
+      }, fail)
+      .finally(() => setBusy(false));
+  };
 
   // Asked for apart from the list, which is read again at every key typed.
   useEffect(() => {
@@ -205,6 +236,17 @@ export function Popup() {
         <p className="error error--strip" role="alert">
           {error}
         </p>
+      )}
+
+      {pending && (
+        <PendingSave
+          // A new capture starts with its own folder.
+          key={pending.id}
+          card={pending}
+          busy={busy}
+          onSave={(folder) => answerPending({ popup: "pending_save", id: pending.id, folder })}
+          onDismiss={() => answerPending({ popup: "pending_dismiss", id: pending.id })}
+        />
       )}
 
       <div className="panes">

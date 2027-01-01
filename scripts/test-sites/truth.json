@@ -1,0 +1,1469 @@
+{
+ "airtable-login": {
+  "fields": {
+   "input|email|email|emailLogin||Email address": "logins"
+  },
+  "page": "ok",
+  "providers": {
+   "apple": "button|button||||Continue with Apple ID||",
+   "google": "button|button||||Continue with Google||"
+  },
+  "really": "step"
+ },
+ "allegro-login": {
+  "page": "blocked"
+ },
+ "amazon-login": {
+  "fields": {
+   "input|text|email|ap_email_login|username webauthn|": "logins"
+  },
+  "page": "ok",
+  "providers": {},
+  "really": "step"
+ },
+ "archive-login": {
+  "fields": {
+   "input|text||text-input||Search": "nothing"
+  },
+  "note": "blank page under the header, no sign-in form",
+  "page": "gone",
+  "providers": {},
+  "really": "none"
+ },
+ "archive-search": {
+  "fields": {
+   "input|text|any_field|||": "nothing",
+   "input|text|collection_query|||": "nothing",
+   "input|text|creator_query|||": "nothing",
+   "input|text|description_query|||": "nothing",
+   "input|text|optional_field1|||Custom field": "nothing",
+   "input|text|title_query|||": "nothing"
+  },
+  "page": "ok",
+  "providers": {},
+  "really": "none"
+ },
+ "archive-signup": {
+  "fields": {
+   "input|email|username|username||": "nothing",
+   "input|password|password|password-input|current-password|": "generate",
+   "input|text|screenname|screenname||": "nothing",
+   "input|text||text-input||Search": "nothing"
+  },
+  "page": "ok",
+  "providers": {
+   "google": "iframe accounts.google.com/gsi/button"
+  },
+  "really": "signup",
+  "rules": {
+   "max": 100,
+   "min": 8
+  }
+ },
+ "arxiv-search": {
+  "fields": {
+   "input|text|date-from_date|date-from_date||YYYY[-MM[-DD]]": "nothing",
+   "input|text|date-to_date|date-to_date||YYYY[-MM[-DD]]": "nothing",
+   "input|text|date-year|date-year||YYYY": "nothing",
+   "input|text|terms-0-term|terms-0-term||Search term...": "nothing"
+  },
+  "page": "ok",
+  "providers": {},
+  "really": "none"
+ },
+ "asana-login": {
+  "fields": {
+   "input|email|e|#|username|": "logins"
+  },
+  "page": "ok",
+  "providers": {
+   "google": "button|div||SecondaryButton||Google||",
+   "microsoft": "button|div||SecondaryButton||Microsoft||"
+  },
+  "really": "step"
+ },
+ "bbc-login": {
+  "fields": {
+   "input|text|username|username|username|": "logins"
+  },
+  "page": "ok",
+  "providers": {
+   "google": "button|a||||Continue with Google||session.bbc.co.uk/session/social/consent"
+  },
+  "really": "step"
+ },
+ "behance-login": {
+  "fields": {
+   "input|email|username|EmailPage-EmailField|email webauthn|": "logins"
+  },
+  "page": "ok",
+  "providers": {},
+  "really": "step"
+ },
+ "bitbucket-login": {
+  "fields": {
+   "input|email|username|username|username|": "logins"
+  },
+  "page": "ok",
+  "providers": {
+   "apple": "button|button|apple-auth-button||Continue with Apple|Continue with Apple||",
+   "google": "button|button|google-auth-button||Continue with Google|Continue with Google||",
+   "microsoft": "button|button|microsoft-auth-button||Continue with Microsoft|Continue with Microsoft||",
+   "slack": "button|button|slack-auth-button||Continue with Slack|Continue with Slack||"
+  },
+  "really": "step"
+ },
+ "bitwarden-login": {
+  "fields": {
+   "input|email||email||": "logins"
+  },
+  "page": "ok",
+  "providers": {
+   "custom": "button|button||login-sso-button||Use single sign-on||"
+  },
+  "really": "step"
+ },
+ "canva-login": {
+  "fields": {},
+  "page": "ok",
+  "providers": {
+   "facebook": "button|button|||Continue with Facebook|Continue with Facebook||",
+   "google": "button|button|||Continue with Google|Continue with Google||"
+  },
+  "really": "oauth"
+ },
+ "chatgpt-login": {
+  "fields": {
+   "input|email|username||email|Email address": "logins"
+  },
+  "page": "ok",
+  "providers": {
+   "apple": "button|button||||Continue with Apple||",
+   "google": "button|button||||Continue with Google||"
+  },
+  "really": "step"
+ },
+ "claude-login": {
+  "fields": {
+   "input|email||email|email|Enter your email": "logins"
+  },
+  "page": "ok",
+  "providers": {
+   "apple": "button|button|apple|login-with-apple||Continue with Apple||",
+   "google": "button|button|google|login-with-google||Continue with Google||"
+  },
+  "really": "step"
+ },
+ "cloudflare-login": {
+  "fields": {
+   "input|email|email|email|email|": "logins",
+   "input|password|password|password|current-password|": "logins"
+  },
+  "page": "ok",
+  "providers": {
+   "apple": "button|button|||Continue with Apple|Apple||",
+   "custom": "button|button||||Continue with SSO||",
+   "github": "button|button|||Continue with GitHub|GitHub||",
+   "google": "button|button|||Continue with Google|Google||"
+  },
+  "really": "login"
+ },
+ "cloudflare-signup": {
+  "fields": {
+   "input|password|password|#-control|new-password|": "generate",
+   "input||email|#-control|email|": "nothing"
+  },
+  "page": "ok",
+  "providers": {
+   "apple": "button|button||||Continue with Apple||",
+   "github": "button|button||||Continue with GitHub||",
+   "google": "button|button||||Continue with Google||"
+  },
+  "really": "signup",
+  "rules": {
+   "digit": true,
+   "min": 8,
+   "symbol": true
+  }
+ },
+ "codeberg-login": {
+  "fields": {
+   "input|password|password|password|current-password|": "logins",
+   "input|text|user_name|user_name||": "logins"
+  },
+  "page": "ok",
+  "providers": {},
+  "really": "login"
+ },
+ "codeberg-signup": {
+  "fields": {
+   "input|email|confirm_email|confirm_email||": "nothing",
+   "input|email|email|email||": "nothing",
+   "input|password|password|password|new-password|": "generate",
+   "input|password|retype|retype|new-password|": "generate",
+   "input|text|user_name|user_name||": "nothing",
+   "input||img-captcha-response|captcha|off|": "nothing"
+  },
+  "page": "ok",
+  "providers": {},
+  "really": "signup"
+ },
+ "codepen-login": {
+  "fields": {
+   "input|password|password|login-password-field||": "logins",
+   "input|search|q||off|Search CodePen...": "nothing",
+   "input|text|email|login-email-field||": "logins"
+  },
+  "page": "ok",
+  "providers": {
+   "github": "button|button|login-with-github|||Log In with GitHub||",
+   "google": "button|button|login-with-google|||Log In with Google||"
+  },
+  "really": "login"
+ },
+ "css-tricks-newsletter": {
+  "fields": {
+   "input|email|email|bd-email||email@example.com": "nothing",
+   "input|email|email|bd-email||email@example.com#2": "nothing"
+  },
+  "page": "ok",
+  "providers": {},
+  "really": "none"
+ },
+ "ddg-search": {
+  "fields": {},
+  "page": "ok",
+  "providers": {},
+  "really": "none"
+ },
+ "debian-lists": {
+  "fields": {
+   "input|text|user_email|||": "nothing",
+   "input||P||on|": "nothing"
+  },
+  "page": "ok",
+  "providers": {},
+  "really": "none"
+ },
+ "devto-login": {
+  "fields": {
+   "input|email|user[email]|user_email|email|": "logins",
+   "input|password|user[password]|user_password|current-password|": "logins"
+  },
+  "note": "log-in form below the buttons",
+  "page": "ok",
+  "providers": {
+   "apple": "button|button||||Continue with Apple||",
+   "facebook": "button|button||||Continue with Facebook||",
+   "github": "button|button||||Continue with GitHub||",
+   "google": "button|button||||Continue with Google||",
+   "x": "button|button||||Continue with Twitter (X)||"
+  },
+  "really": "login"
+ },
+ "digitalocean-login": {
+  "fields": {
+   "input|email|email|email|none|Enter your email address": "logins",
+   "input|password|password|password|none|Enter your password": "logins"
+  },
+  "page": "ok",
+  "providers": {
+   "github": "button|button||||Sign In with GitHub||",
+   "google": "button|button||||Sign In with Google||"
+  },
+  "really": "login"
+ },
+ "digitalocean-signup": {
+  "fields": {},
+  "page": "ok",
+  "providers": {
+   "github": "button|button||||Sign Up with GitHub||",
+   "google": "button|button||||Sign Up with Google||"
+  },
+  "really": "signup"
+ },
+ "discourse-login": {
+  "fields": {
+   "input|password||login-account-password|current-password|": "logins",
+   "input|text||login-account-name|username webauthn|": "logins"
+  },
+  "page": "ok",
+  "providers": {
+   "google": "button|button|||Sign in with Google|Sign in with Google||"
+  },
+  "really": "login"
+ },
+ "discourse-signup": {
+  "fields": {
+   "input|email|email|#-#-#e-#b-#|username|": "nothing"
+  },
+  "page": "ok",
+  "providers": {
+   "google": "button|button|||Sign in with Google|Sign in with Google||"
+  },
+  "really": "signup"
+ },
+ "disqus-login": {
+  "fields": {
+   "input|email|username|username-input||e.g. johndoe@gmail.com": "logins",
+   "input|password|password|password-input||Enter your password": "logins"
+  },
+  "page": "ok",
+  "providers": {
+   "apple": "button|button|apple-signup|||Apple|apple|",
+   "facebook": "button|button||||Facebook|facebook|",
+   "google": "button|button||||Google|google|",
+   "microsoft": "button|button|microsoft-signup|||Microsoft|microsoft|",
+   "x": "button|button||||X (Twitter)|twitter|"
+  },
+  "really": "login"
+ },
+ "docker-login": {
+  "fields": {
+   "input|text|username|username|email|": "logins"
+  },
+  "page": "ok",
+  "providers": {
+   "custom": "button|a||||Continue with SSO||app.docker.com/sso/login",
+   "github": "button|button||||Continue with GitHub||",
+   "google": "button|button||||Continue with Google||"
+  },
+  "really": "step"
+ },
+ "dropbox-login": {
+  "fields": {
+   "input|email|susi_email|susi_email#|username webauthn|name@company.com": "logins"
+  },
+  "page": "ok",
+  "providers": {
+   "apple": "button|button||||Continue with Apple||",
+   "google": "iframe accounts.google.com/gsi/button",
+   "microsoft": "button|button||||Continue with Microsoft||"
+  },
+  "really": "step"
+ },
+ "dropbox-signup": {
+  "fields": {
+   "input|email|susi_email|susi_email#|username webauthn|name@company.com": "nothing"
+  },
+  "note": "same page as dropbox-login: combined sign in or sign up first step",
+  "page": "ok",
+  "providers": {
+   "apple": "button|button||||Continue with Apple||",
+   "google": "iframe accounts.google.com/gsi/button",
+   "microsoft": "button|button||||Continue with Microsoft||"
+  },
+  "really": "step"
+ },
+ "duolingo-login": {
+  "fields": {
+   "input|password||web-ui2|current-password|Password": "logins",
+   "input|text||web-ui1|email|Email or username": "logins"
+  },
+  "page": "ok",
+  "providers": {
+   "apple": "button|button||||SIGN IN WITH APPLE||",
+   "facebook": "button|button||||SIGN IN WITH FACEBOOK||",
+   "google": "button|button||||SIGN IN WITH GOOGLE||"
+  },
+  "really": "login"
+ },
+ "duolingo-signup": {
+  "fields": {},
+  "note": "course picker (I want to learn...), no account form",
+  "page": "gone",
+  "providers": {},
+  "really": "none"
+ },
+ "ebay-login": {
+  "page": "blocked"
+ },
+ "eff-contact": {
+  "fields": {},
+  "page": "ok",
+  "providers": {},
+  "really": "none"
+ },
+ "eff-donate": {
+  "fields": {
+   "input|email|paypal_donation[billing_email]|paypal_donation_billing_email|billing email|": "nothing",
+   "input|email|stripe_donation[billing_email]|stripe_donation_billing_email|billing email|": "nothing",
+   "input|number|donation[amount]|other-amount||": "nothing",
+   "input|text|stripe_donation[billing_city]|stripe_donation_billing_city|billing address-level2|": "nothing",
+   "input|text|stripe_donation[billing_first_name]|stripe_donation_billing_first_name|billing given-name|": "nothing",
+   "input|text|stripe_donation[billing_last_name]|stripe_donation_billing_last_name|billing family-name|": "nothing",
+   "input|text|stripe_donation[billing_postal_code]|stripe_donation_billing_postal_code|billing postal-code|": "nothing",
+   "input|text|stripe_donation[billing_street_address]|stripe_donation_billing_street_address|billing street-address|": "nothing"
+  },
+  "page": "ok",
+  "providers": {},
+  "really": "none"
+ },
+ "etsy-login": {
+  "page": "blocked"
+ },
+ "facebook-login": {
+  "fields": {
+   "input|password|pass|#|current-password|": "logins",
+   "input|text|email|#|username webauthn|": "logins"
+  },
+  "page": "ok",
+  "providers": {},
+  "really": "login"
+ },
+ "facebook-signup": {
+  "fields": {
+   "input|password||#|new-password|": "generate",
+   "input|text||#|family-name|": "nothing",
+   "input|text||#|given-name|": "nothing",
+   "input|text||#|email|": "nothing"
+  },
+  "page": "ok",
+  "providers": {},
+  "really": "signup"
+ },
+ "figma-login": {
+  "fields": {
+   "input|email|email|email|username|": "logins",
+   "input|password|password|current-password|current-password|": "logins"
+  },
+  "page": "ok",
+  "providers": {
+   "google": "button|button||||Continue with Google||"
+  },
+  "really": "login"
+ },
+ "flickr-login": {
+  "fields": {
+   "input|email|username|login-email|username|Email address": "logins"
+  },
+  "note": "step 1 shows only the email; the password input is not visible in the screenshot",
+  "page": "ok",
+  "providers": {},
+  "really": "step"
+ },
+ "fly-login": {
+  "fields": {
+   "input|email|user[email]|sign-in-email|username|you@example.com": "logins"
+  },
+  "page": "ok",
+  "providers": {
+   "github": "button|a|signin-github|||Sign in with GitHub||fly.io/app/auth/github",
+   "google": "button|a|signin-google|||Sign in with Google||fly.io/app/auth/google"
+  },
+  "really": "login"
+ },
+ "fly-signup": {
+  "fields": {},
+  "page": "ok",
+  "providers": {
+   "github": "button|a|signup-github|||Sign up with GitHub||fly.io/app/auth/github",
+   "google": "button|a|signup-google|||Sign up with Google||fly.io/app/auth/google"
+  },
+  "really": "signup"
+ },
+ "gitea-login": {
+  "fields": {
+   "input|password|password|password|current-password|": "logins",
+   "input|text|user_name|user_name||": "logins"
+  },
+  "page": "ok",
+  "providers": {
+   "github": "button|a||||Sign in with Github||gitea.com/user/oauth2/Github",
+   "gitlab": "button|a||||Sign in with GitLab||gitea.com/user/oauth2/GitLab",
+   "google": "button|a||||Sign in with Google||gitea.com/user/oauth2/Google"
+  },
+  "really": "login"
+ },
+ "gitea-signup": {
+  "fields": {
+   "input|email|email|email||": "nothing",
+   "input|password|password|password|new-password|": "generate",
+   "input|password|retype|retype|new-password|": "generate",
+   "input|text|user_name|user_name||": "nothing"
+  },
+  "page": "ok",
+  "providers": {
+   "github": "button|a||||Sign in with Github||gitea.com/user/oauth2/Github",
+   "gitlab": "button|a||||Sign in with GitLab||gitea.com/user/oauth2/GitLab",
+   "google": "button|a||||Sign in with Google||gitea.com/user/oauth2/Google"
+  },
+  "really": "signup"
+ },
+ "github-gist": {
+  "fields": {
+   "input|text|q|q||Search...": "nothing"
+  },
+  "page": "ok",
+  "providers": {},
+  "really": "none"
+ },
+ "github-login": {
+  "fields": {
+   "input|password|password|password|current-password|": "logins",
+   "input|text|login|login_field|username|": "logins"
+  },
+  "page": "ok",
+  "providers": {
+   "apple": "button|button||||Continue with Apple||",
+   "google": "button|button||||Continue with Google||"
+  },
+  "really": "login"
+ },
+ "github-repo": {
+  "fields": {
+   "input|text||||Go to file": "nothing"
+  },
+  "page": "ok",
+  "providers": {},
+  "really": "none"
+ },
+ "github-search": {
+  "fields": {
+   "input|text||search_date||>YYYY-MM-DD, YYYY-MM-DD": "nothing",
+   "input|text||search_forks||#..#, #, <5": "nothing",
+   "input|text||search_from||github, atom, electron, octokit": "nothing",
+   "input|text||search_repos||twbs/bootstrap, rails/rails": "nothing",
+   "input|text||search_stars||0..#, #, >#": "nothing",
+   "input|text||||": "nothing"
+  },
+  "note": "long search form: first 6 inputs labelled",
+  "page": "ok",
+  "providers": {},
+  "really": "none"
+ },
+ "github-signup": {
+  "page": "blocked"
+ },
+ "githubio-login": {
+  "fields": {},
+  "page": "ok",
+  "providers": {},
+  "really": "none"
+ },
+ "gitlab-login": {
+  "page": "blocked"
+ },
+ "gitlab-signup": {
+  "fields": {
+   "input|email|new_user[email]|new_user_email||": "nothing",
+   "input|password|new_user[password]|new_user_password|new-password|": "generate",
+   "input|text|new_user[first_name]|new_user_first_name||": "nothing",
+   "input|text|new_user[last_name]|new_user_last_name||": "nothing",
+   "input|text|new_user[username]|new_user_username||": "nothing"
+  },
+  "page": "ok",
+  "providers": {
+   "github": "button|button||||Continue with GitHub||",
+   "google": "button|button||||Continue with Google||"
+  },
+  "really": "signup"
+ },
+ "goodreads-login": {
+  "fields": {},
+  "note": "each provider also listed as a button with no href; took the anchors",
+  "page": "ok",
+  "providers": {
+   "amazon": "button|a||||Continue with Amazon||www.goodreads.com/ap/signin",
+   "apple": "button|a||||Continue with Apple||www.goodreads.com/ap/signin",
+   "google": "button|a||||Continue with Google||www.goodreads.com/ap/signin"
+  },
+  "really": "login"
+ },
+ "goodreads-signup": {
+  "fields": {},
+  "note": "took the anchors, as on goodreads-login",
+  "page": "ok",
+  "providers": {
+   "amazon": "button|a||||Continue with Amazon||www.goodreads.com/ap/signin",
+   "apple": "button|a||||Continue with Apple||www.goodreads.com/ap/signin"
+  },
+  "really": "signup"
+ },
+ "google-login": {
+  "fields": {
+   "input|text|identifier|identifierId|username webauthn|": "logins"
+  },
+  "page": "ok",
+  "providers": {},
+  "really": "step"
+ },
+ "google-search": {
+  "fields": {},
+  "page": "ok",
+  "providers": {},
+  "really": "none"
+ },
+ "gov-uk-contact": {
+  "fields": {
+   "input|email|contact[email]|email|email|": "nothing",
+   "input|text|contact[giraffe]|giraffe|off|": "nothing",
+   "input|text|contact[name]|name|name|": "nothing"
+  },
+  "page": "ok",
+  "providers": {},
+  "really": "none"
+ },
+ "hashnode-login": {
+  "fields": {
+   "input|||onboard-location||City, Country": "nothing",
+   "input|||onboard-name||Alex Johnson": "nothing",
+   "input|||onboard-username||alexj": "nothing"
+  },
+  "note": "list says oauth; it is the profile step ('Set up your account') after sign-up, no sign-in",
+  "page": "ok",
+  "providers": {},
+  "really": "signup"
+ },
+ "heroku-signup": {
+  "fields": {
+   "input|email|email|email||Email address": "nothing",
+   "input|text|company|company||Company name": "nothing",
+   "input|text|first_name|first_name||First name": "nothing",
+   "input|text|last_name|last_name||Last name": "nothing"
+  },
+  "page": "ok",
+  "providers": {},
+  "really": "signup"
+ },
+ "herokuapp-login": {
+  "fields": {
+   "input|password|password|password||": "logins",
+   "input|text|username|username||": "logins"
+  },
+  "page": "ok",
+  "providers": {},
+  "really": "login"
+ },
+ "hn-login": {
+  "fields": {
+   "input|password|pw||current-password|": "logins",
+   "input|password|pw||new-password|": "generate",
+   "input|text|acct||username|": "logins",
+   "input|text|acct||username|#2": "nothing"
+  },
+  "page": "ok",
+  "providers": {},
+  "really": "login"
+ },
+ "hn-signup": {
+  "fields": {
+   "input|password|pw||current-password|": "logins",
+   "input|password|pw||new-password|": "generate",
+   "input|text|acct||username|": "logins",
+   "input|text|acct||username|#2": "nothing"
+  },
+  "note": "URL says creating=t but the page is the same combined login and create-account form as hn-login",
+  "page": "ok",
+  "providers": {},
+  "really": "login"
+ },
+ "httpbin-form": {
+  "fields": {
+   "input|email|custemail|||": "nothing",
+   "input|tel|custtel|||": "nothing",
+   "input||custname|||": "nothing"
+  },
+  "page": "ok",
+  "providers": {},
+  "really": "none"
+ },
+ "hubspot-contact": {
+  "fields": {
+   "input|email|email|email-#-eb#-4da7-bb#-#|email|": "nothing",
+   "input|tel|phone|phone-#-eb#-4da7-bb#-#|tel|": "nothing",
+   "input|text|firstname|firstname-#-eb#-4da7-bb#-#|given-name|": "nothing",
+   "input|text|lastname|lastname-#-eb#-4da7-bb#-#|family-name|": "nothing",
+   "input|text|website|website-#-eb#-4da7-bb#-#||": "nothing"
+  },
+  "page": "ok",
+  "providers": {},
+  "really": "none"
+ },
+ "huggingface-login": {
+  "fields": {
+   "input|password|password||current-password|Password": "logins",
+   "input|text|username||username webauthn|Username or Email address": "logins"
+  },
+  "page": "ok",
+  "providers": {},
+  "really": "login"
+ },
+ "huggingface-signup": {
+  "page": "blocked"
+ },
+ "imgur-login": {
+  "fields": {
+   "input|password|password|password||Password": "logins",
+   "input|text|username|username||Username or Email": "logins"
+  },
+  "page": "ok",
+  "providers": {
+   "apple": "button|a|Apple|||Continue with Apple||appleid.apple.com/auth/authorize",
+   "google": "button|a|Google|||Continue with Google||imgur.com/signin"
+  },
+  "really": "login"
+ },
+ "imgur-signup": {
+  "fields": {},
+  "page": "ok",
+  "providers": {
+   "apple": "button|a|Apple|||Continue with Apple||appleid.apple.com/auth/authorize",
+   "google": "button|a|Google|||Continue with Google||imgur.com/register"
+  },
+  "really": "signup"
+ },
+ "instagram-login": {
+  "fields": {
+   "input|password|pass|#|current-password|": "logins",
+   "input|text|email|#|username webauthn|": "logins"
+  },
+  "page": "ok",
+  "providers": {
+   "facebook": "button|div||||Log in with Facebook||"
+  },
+  "really": "login"
+ },
+ "instagram-signup": {
+  "fields": {
+   "input|password||#|off|": "generate",
+   "input|search||#|off|": "nothing",
+   "input|text||#|off|": "nothing",
+   "input|text||#|off|#2": "nothing"
+  },
+  "page": "ok",
+  "providers": {},
+  "really": "signup"
+ },
+ "jsweekly-newsletter": {
+  "fields": {
+   "input|email|email|||you@example.com": "nothing"
+  },
+  "page": "ok",
+  "providers": {},
+  "really": "none"
+ },
+ "kaggle-login": {
+  "fields": {
+   "input|password|password|#|current-password|Enter password": "logins",
+   "input|text|email|#|on|Enter your email address or username": "logins"
+  },
+  "page": "ok",
+  "providers": {},
+  "really": "login"
+ },
+ "lemonde-login": {
+  "fields": {
+   "input|email|email|email|email username|": "logins",
+   "input|password|password|password|current-password|": "logins"
+  },
+  "page": "ok",
+  "providers": {
+   "apple": "button|a||||Sign in with Apple||appleid.apple.com/auth/authorize",
+   "google": "button|a||||Sign in with Google||accounts.google.com/o/oauth2/v2/auth"
+  },
+  "really": "login"
+ },
+ "linear-login": {
+  "fields": {},
+  "note": "list says oauth; it is the login chooser, no password field",
+  "page": "ok",
+  "providers": {
+   "custom": "button|button||||Continue with SAML SSO||",
+   "google": "button|button||||Continue with Google||"
+  },
+  "really": "login"
+ },
+ "linkedin-login": {
+  "fields": {
+   "input|email||#|username webauthn|": "logins",
+   "input|password||#|current-password|#2": "logins"
+  },
+  "note": "Google is only an iframe here",
+  "page": "ok",
+  "providers": {
+   "apple": "button|button||||Sign in with Apple||#2",
+   "google": "iframe accounts.google.com/gsi/button"
+  },
+  "really": "login"
+ },
+ "linkedin-signup": {
+  "fields": {
+   "input|email|email-address|email-address||Email": "nothing",
+   "input|password|password|password|new-password|": "generate"
+  },
+  "page": "ok",
+  "providers": {
+   "google": "button|div|||Continue with google|Continue with google||"
+  },
+  "really": "signup"
+ },
+ "lobsters-login": {
+  "fields": {
+   "input|password|password|password||": "logins",
+   "input|text|email|email||": "logins"
+  },
+  "page": "ok",
+  "providers": {},
+  "really": "login"
+ },
+ "mastodon-login": {
+  "fields": {
+   "input|email|user[email]|user_email||": "logins",
+   "input|password|user[password]|user_password|current-password|": "logins"
+  },
+  "page": "ok",
+  "providers": {},
+  "really": "login"
+ },
+ "mastodon-signup": {
+  "fields": {},
+  "note": "sign-up flow, first step 'Accept rules'; no inputs in the list",
+  "page": "ok",
+  "providers": {},
+  "really": "signup"
+ },
+ "mdn-search": {
+  "fields": {},
+  "page": "ok",
+  "providers": {},
+  "really": "none"
+ },
+ "medium-login": {
+  "fields": {},
+  "note": "form or buttons in a frame of another origin or behind a button",
+  "page": "ok",
+  "providers": {},
+  "really": "login"
+ },
+ "mercadolibre-home": {
+  "fields": {},
+  "note": "redirected to an account-verification gate ('Soy nuevo' / 'Ya tengo cuenta'), not the home page",
+  "page": "gone",
+  "providers": {},
+  "really": "none"
+ },
+ "microsoft-login": {
+  "fields": {
+   "input|email||usernameEntry|username webauthn|": "logins"
+  },
+  "page": "ok",
+  "providers": {},
+  "really": "step"
+ },
+ "mozilla-newsletter": {
+  "fields": {
+   "input|email|email|id_email||yourname@example.com": "nothing"
+  },
+  "page": "ok",
+  "providers": {},
+  "really": "none"
+ },
+ "netflix-login": {
+  "fields": {
+   "input|text|userLoginId|#|email|": "logins"
+  },
+  "note": "step 1 shows only the email box; the password input is in the DOM and labelled",
+  "page": "ok",
+  "providers": {},
+  "really": "login"
+ },
+ "netlify-login": {
+  "fields": {},
+  "page": "ok",
+  "providers": {
+   "bitbucket": "button|button|||Log in with Bitbucket|Bitbucket||",
+   "custom": "button|a||||Log in with SSO||app.netlify.com/sso",
+   "github": "button|button||||Continue with GitHub||",
+   "gitlab": "button|button|||Log in with GitLab|GitLab||",
+   "google": "button|button||||Continue with Google||"
+  },
+  "really": "login"
+ },
+ "nodeweekly-newsletter": {
+  "fields": {
+   "input|email|email|||you@example.com": "nothing"
+  },
+  "page": "ok",
+  "providers": {},
+  "really": "none"
+ },
+ "notion-login": {
+  "fields": {
+   "input|email||#|username|Enter your email address...": "logins"
+  },
+  "page": "ok",
+  "providers": {
+   "apple": "button|div||||Apple||",
+   "custom": "button|div||||SSO||",
+   "google": "button|div||||Google||",
+   "microsoft": "button|div||||Microsoft||"
+  },
+  "really": "step"
+ },
+ "npm-login": {
+  "fields": {
+   "input|password|password|login_password||": "logins",
+   "input|text|username|login_username||": "logins"
+  },
+  "page": "ok",
+  "providers": {},
+  "really": "login"
+ },
+ "npm-signup": {
+  "page": "blocked"
+ },
+ "nytimes-login": {
+  "page": "blocked"
+ },
+ "openstreetmap-home": {
+  "page": "blocked"
+ },
+ "openstreetmap-login": {
+  "page": "blocked"
+ },
+ "openstreetmap-signup": {
+  "page": "blocked"
+ },
+ "patreon-login": {
+  "fields": {
+   "input|email|email|#|email|Email": "logins"
+  },
+  "page": "ok",
+  "providers": {
+   "apple": "button|button||||Continue with Apple||",
+   "facebook": "button|button||||Continue with Facebook||",
+   "google": "iframe accounts.google.com/gsi/button"
+  },
+  "really": "step"
+ },
+ "paypal-login": {
+  "page": "blocked"
+ },
+ "pinterest-login": {
+  "fields": {
+   "input|email||email|email|Email": "logins",
+   "input|password||password|current-password|Password": "logins"
+  },
+  "note": "a Google iframe is also listed; took the visible button",
+  "page": "ok",
+  "providers": {
+   "google": "button|button||||Continue with Google||"
+  },
+  "really": "login"
+ },
+ "producthunt-login": {
+  "fields": {
+   "input||q||off|Search ( ctrl + k )": "nothing"
+  },
+  "note": "page is 'Sign up on Product Hunt'; list says login",
+  "page": "ok",
+  "providers": {
+   "github": "button|button||||Sign in with Github||",
+   "linkedin": "button|button||||Sign in with Linkedin||",
+   "x": "button|button||||Sign in with X||"
+  },
+  "really": "signup",
+  "also": [
+   "apple",
+   "facebook",
+   "google"
+  ]
+ },
+ "proton-login": {
+  "fields": {
+   "input|||username|username|": "logins"
+  },
+  "page": "ok",
+  "providers": {},
+  "really": "login"
+ },
+ "proton-signup": {
+  "fields": {
+   "input|password||password|new-password|": "nothing"
+  },
+  "note": "Redirected to the Proton plan-picker page; no sign-up form is on screen. Password input sits below the viewport and is not visible, labelled nothing.",
+  "page": "gone",
+  "providers": {},
+  "really": "none"
+ },
+ "pypi-login": {
+  "fields": {
+   "input|password|password|password|current-password|Your password": "logins",
+   "input|text|q|search|off|Type '/' to search projects": "nothing",
+   "input|text|username|username|username|Your username": "logins"
+  },
+  "page": "ok",
+  "providers": {},
+  "really": "login"
+ },
+ "pypi-signup": {
+  "fields": {
+   "input|email|email|email|email|Your email address": "nothing",
+   "input|password|new_password|new_password|new-password|Select a password": "generate",
+   "input|password|password_confirm|password_confirm|new-password|Confirm password": "generate",
+   "input|text|full_name|full_name|name|Your name": "nothing",
+   "input|text|q|search|off|Type '/' to search projects": "nothing",
+   "input|text|username|username|username|Select a username": "nothing"
+  },
+  "note": "Rules come from the advice text 'contains letters (uppercase and lowercase), numbers and special characters'; no minimum length is stated.",
+  "page": "ok",
+  "providers": {},
+  "really": "signup",
+  "rules": {
+   "digit": true,
+   "lower": true,
+   "symbol": true,
+   "upper": true
+  }
+ },
+ "python-home": {
+  "fields": {
+   "input|search|q|id-search-field||Search": "nothing"
+  },
+  "page": "ok",
+  "providers": {},
+  "really": "none"
+ },
+ "quora-login": {
+  "page": "blocked"
+ },
+ "reddit-login": {
+  "page": "blocked"
+ },
+ "render-login": {
+  "fields": {
+   "input|email|email|auth-email|email|you@example.com": "logins",
+   "input|password|password|#|current-password|": "logins"
+  },
+  "page": "ok",
+  "providers": {
+   "custom": "button|button||||SSO||",
+   "github": "button|button||||GitHub||",
+   "google": "button|button||||Google||"
+  },
+  "really": "login"
+ },
+ "replit-login": {
+  "fields": {
+   "input|text|username|react-#-#|email|": "logins"
+  },
+  "page": "ok",
+  "providers": {
+   "google": "button|button|react-#-#|||Continue with Google||"
+  },
+  "really": "login"
+ },
+ "rust-lang-home": {
+  "fields": {},
+  "page": "ok",
+  "providers": {},
+  "really": "none"
+ },
+ "saucedemo-login": {
+  "fields": {
+   "input|password|password|password||Password": "logins",
+   "input|text|user-name|user-name||Username": "logins"
+  },
+  "page": "ok",
+  "providers": {},
+  "really": "login"
+ },
+ "sentry-login": {
+  "fields": {
+   "input|email|email||email|Email": "logins",
+   "input|password|password||current-password|Password": "logins"
+  },
+  "page": "ok",
+  "providers": {
+   "custom": "button|button|||Organization SSO|Organization SSO||",
+   "github": "button|a|||GitHub|GitHub||sentry.io/identity/login/github/",
+   "google": "button|a|||Google|Google||sentry.io/identity/login/google/"
+  },
+  "really": "login",
+  "also": [
+   "microsoft"
+  ]
+ },
+ "sentry-signup": {
+  "fields": {
+   "input|email|email|signup-email|email|you@company.com": "nothing",
+   "input|password|password|signup-password|new-password|hunter2": "generate",
+   "input|text|name|signup-name|name|Your Name": "nothing",
+   "input|text|organizationName|signup-organizationName|organization|Your Organization": "nothing"
+  },
+  "page": "ok",
+  "providers": {
+   "github": "button|a||||GITHUB||sentry.io/identity/login/github/",
+   "google": "button|a||||GOOGLE||sentry.io/identity/login/google/"
+  },
+  "really": "signup"
+ },
+ "shopify-login": {
+  "fields": {
+   "input|email|account[email]|account_email|username|": "logins"
+  },
+  "note": "Password input is off-screen and tabindex -1; labelled logins as the password of the sign-in.",
+  "page": "ok",
+  "providers": {
+   "apple": "button|a||||Continue with Apple||accounts.shopify.com/login/external/apple/login",
+   "facebook": "button|a||||Continue with Facebook||accounts.shopify.com/login/external/facebook/login",
+   "google": "button|a||||Continue with Google||accounts.shopify.com/login/external/google/login"
+  },
+  "really": "step"
+ },
+ "slack-login": {
+  "fields": {
+   "input|email|email|signup_email|username webauthn|name@work-email.com": "logins"
+  },
+  "page": "ok",
+  "providers": {
+   "apple": "button|a|apple_login_button||Apple|Apple||slack.com/signin/oauth/apple/start",
+   "google": "button|button|google_login_button||Google|Google||"
+  },
+  "really": "step"
+ },
+ "smashing-newsletter": {
+  "fields": {
+   "input|email|EMAIL|mce-EMAIL-hp||Your email": "nothing",
+   "input|search|q|js-search-input|off|Search articles...": "nothing"
+  },
+  "note": "Newsletter email input is below the viewport; labelled nothing.",
+  "page": "ok",
+  "providers": {},
+  "really": "none"
+ },
+ "smitten-newsletter": {
+  "page": "blocked"
+ },
+ "soundcloud-login": {
+  "fields": {
+   "input|search|q||off|Search for artists, bands, tracks, podcasts": "nothing"
+  },
+  "note": "form or buttons in a frame of another origin or behind a button",
+  "page": "ok",
+  "providers": {},
+  "really": "step"
+ },
+ "spotify-login": {
+  "fields": {
+   "input|text||username|username|": "logins"
+  },
+  "page": "ok",
+  "providers": {
+   "apple": "button|a||||Continue with Apple||accounts.spotify.com/en/login/apple",
+   "facebook": "button|a||||Continue with Facebook||accounts.spotify.com/en/login/facebook",
+   "google": "button|a||||Continue with Google||accounts.spotify.com/en/login/google"
+  },
+  "really": "step"
+ },
+ "stackoverflow-login": {
+  "fields": {
+   "input|email|email|email||": "logins",
+   "input|password|password|password|current-password|": "logins",
+   "input|text|q||off|Search…": "nothing"
+  },
+  "page": "ok",
+  "providers": {
+   "facebook": "button|button||||Log in with Facebook||",
+   "github": "button|button||||Log in with GitHub||",
+   "google": "button|button||||Log in with Google||"
+  },
+  "really": "login"
+ },
+ "stackoverflow-signup": {
+  "page": "blocked"
+ },
+ "steam-login": {
+  "fields": {
+   "input|password||#||": "logins",
+   "input|text|term||off|Search the store": "nothing",
+   "input|text||#||": "logins"
+  },
+  "page": "ok",
+  "providers": {},
+  "really": "login"
+ },
+ "steam-signup": {
+  "fields": {
+   "input|text|email|email||": "nothing",
+   "input|text|reenter_email|reenter_email||": "nothing",
+   "input|text|term||off|Search the store": "nothing"
+  },
+  "note": "hCaptcha 'I am human' box is inside the form, not a full bot-check page, so page ok.",
+  "page": "ok",
+  "providers": {},
+  "really": "signup"
+ },
+ "strava-login": {
+  "fields": {
+   "input|email|email|desktop-email|username|Your Email": "logins"
+  },
+  "note": "Cookie banner covers part of the form; email field is in the block but below the banner.",
+  "page": "ok",
+  "providers": {
+   "apple": "button|button||apple_auth_btn||Sign In With Apple||#2",
+   "google": "button|button||google_auth_btn||Sign In With Google||#2"
+  },
+  "really": "login"
+ },
+ "strava-signup": {
+  "fields": {
+   "input|email|email|desktop-email|username|Enter Email": "nothing"
+  },
+  "page": "ok",
+  "providers": {
+   "apple": "button|button||apple_auth_btn||Sign Up With Apple||#2",
+   "google": "button|button||google_auth_btn||Sign Up With Google||#2"
+  },
+  "really": "signup"
+ },
+ "stripe-login": {
+  "fields": {
+   "input|email|email|email|username email|": "logins",
+   "input|password|password|old-password|current-password|": "logins"
+  },
+  "page": "ok",
+  "providers": {
+   "custom": "button|a|toggle_sso_mode|||SSO||",
+   "google": "button|a|continue_with_google|||Google||"
+  },
+  "really": "login"
+ },
+ "stripe-signup": {
+  "fields": {
+   "input|email|email|register-email-input|email|": "nothing",
+   "input|password|password|register-password-input-with-description|new-password|": "generate",
+   "input|text|name|register-name-input|name|": "nothing"
+  },
+  "page": "ok",
+  "providers": {
+   "google": "button|a|continue_with_google|||Google||"
+  },
+  "really": "signup"
+ },
+ "substack-home": {
+  "fields": {
+   "input|email|email|||Type your email...": "nothing"
+  },
+  "note": "Subscribe pop-up over the newsletter page; labelled nothing.",
+  "page": "ok",
+  "providers": {},
+  "really": "none"
+ },
+ "supabase-login": {
+  "fields": {
+   "input|email|email|#-form-item|email|you@example.com": "logins",
+   "input|password|password|#-form-item|current-password|••••••••": "logins"
+  },
+  "page": "ok",
+  "providers": {
+   "custom": "button|a||||Continue with SSO||supabase.com/dashboard/sign-in-sso",
+   "github": "button|button||||Continue with GitHub||"
+  },
+  "really": "login"
+ },
+ "supabase-signup": {
+  "fields": {
+   "input|password|password|#-form-item|new-password|••••••••": "generate",
+   "input||email|#-form-item|email|you@example.com": "nothing"
+  },
+  "page": "ok",
+  "providers": {
+   "custom": "button|a||||Continue with SSO||supabase.com/dashboard/sign-in-sso",
+   "github": "button|button||||Continue with GitHub||"
+  },
+  "really": "signup"
+ },
+ "trello-login": {
+  "fields": {
+   "input|email|username|username|username|": "logins"
+  },
+  "page": "ok",
+  "providers": {
+   "apple": "button|button|apple-auth-button||Continue with Apple|Continue with Apple||",
+   "google": "button|button|google-auth-button||Continue with Google|Continue with Google||",
+   "microsoft": "button|button|microsoft-auth-button||Continue with Microsoft|Continue with Microsoft||",
+   "slack": "button|button|slack-auth-button||Continue with Slack|Continue with Slack||"
+  },
+  "really": "step"
+ },
+ "tumblr-login": {
+  "page": "blocked"
+ },
+ "twitch-login": {
+  "fields": {
+   "input|text||login-username|username webauthn|": "logins"
+  },
+  "note": "Only the identifier step is shown (Continue, then password), so really step rather than login.",
+  "page": "ok",
+  "providers": {
+   "amazon": "button|button||||Continue with Amazon||",
+   "apple": "button|button||||Continue with Apple||",
+   "google": "button|button||||Continue with Google||"
+  },
+  "really": "step"
+ },
+ "twitch-signup": {
+  "fields": {
+   "input|email||email-input||": "nothing"
+  },
+  "page": "ok",
+  "providers": {
+   "amazon": "button|button||||Sign up with Amazon||",
+   "apple": "button|button||||Sign up with Apple||",
+   "google": "button|button||||Sign up with Google||"
+  },
+  "really": "signup"
+ },
+ "udemy-login": {
+  "fields": {
+   "input|text|q|u#-search-form-autocomplete--4|off|Search for anything": "nothing"
+  },
+  "note": "form or buttons in a frame of another origin or behind a button",
+  "page": "ok",
+  "providers": {
+   "apple": "button|button|||Continue with Apple ID|Continue with Apple ID||",
+   "facebook": "button|button|||Continue with Facebook ID|Continue with Facebook ID||",
+   "google": "button|button|||Continue with Google ID|Continue with Google ID||"
+  },
+  "really": "step"
+ },
+ "vercel-login": {
+  "fields": {
+   "input|email|email|input-#|email|Email Address": "logins"
+  },
+  "page": "ok",
+  "providers": {
+   "custom": "button|button||||Continue with SAML SSO||",
+   "github": "button|button||login/github-button|Continue with GitHub|Continue with GitHub||",
+   "google": "button|button||login/google-button|Continue with Google|Continue with Google||"
+  },
+  "really": "step"
+ },
+ "vimeo-login": {
+  "fields": {
+   "input|||unified_auth_email|username|": "logins"
+  },
+  "note": "Combined 'sign up or log in' first step, so the email is labelled logins.",
+  "page": "ok",
+  "providers": {
+   "apple": "button|button||||Continue with Apple||",
+   "facebook": "button|button||||Continue with Facebook||",
+   "google": "button|button||||Continue with Google||"
+  },
+  "really": "step"
+ },
+ "w3-contact": {
+  "fields": {},
+  "note": "Page is the W3C Help page, not a contact form; the block has only GitHub links, which are not providers.",
+  "page": "ok",
+  "providers": {},
+  "really": "none"
+ },
+ "wikimedia-donate": {
+  "fields": {
+   "input|text||input_amount_other_box|off|": "nothing"
+  },
+  "page": "ok",
+  "providers": {},
+  "really": "none"
+ },
+ "wikipedia-login": {
+  "fields": {
+   "input|password|wpPassword|#|current-password|Enter your password": "logins",
+   "input||wpName|wpName1|username webauthn|Enter your username": "logins"
+  },
+  "page": "ok",
+  "providers": {},
+  "really": "login"
+ },
+ "wikipedia-main": {
+  "fields": {
+   "input|search|search|searchInput|off|Search Wikipedia": "nothing"
+  },
+  "page": "ok",
+  "providers": {},
+  "really": "none"
+ },
+ "wikipedia-signup": {
+  "fields": {
+   "input|email|email|wpEmail|email|Enter your email address": "nothing",
+   "input|password|retype|wpRetype|new-password|Enter password again": "generate",
+   "input|password|wpPassword|#|new-password|Enter a password": "generate",
+   "input||wpName|wpName2|username|Enter your username": "nothing"
+  },
+  "page": "ok",
+  "providers": {},
+  "really": "signup"
+ },
+ "wordpress-com-login": {
+  "page": "blocked"
+ },
+ "wordpress-org-login": {
+  "fields": {
+   "input|password|pwd|user_pass|current-password webauthn|": "logins",
+   "input|text|log|user_login|username webauthn|": "logins"
+  },
+  "page": "ok",
+  "providers": {},
+  "really": "login"
+ },
+ "wordpress-org-signup": {
+  "fields": {
+   "input|email|user_email|user_email||": "nothing",
+   "input|text|user_login|user_login||": "nothing"
+  },
+  "page": "ok",
+  "providers": {},
+  "really": "signup"
+ },
+ "x-login": {
+  "fields": {
+   "input|text|username_or_email|jf-input-username_or_email|username webauthn|": "logins"
+  },
+  "note": "Screenshot shows a visible 'Continue with Google' button, but the only Google key in the block is an iframe flagged visible False, so no Google provider is given.",
+  "page": "ok",
+  "providers": {
+   "apple": "button|button||||Continue with Apple||"
+  },
+  "really": "step",
+  "also": [
+   "google"
+  ]
+ },
+ "yahoo-login": {
+  "fields": {
+   "input|text|username|username||": "logins"
+  },
+  "page": "ok",
+  "providers": {
+   "google": "button|button||||Sign in with Google||"
+  },
+  "really": "step"
+ },
+ "zeit-login": {
+  "fields": {
+   "input|email|username|username|email|Ihre E-Mail-Adresse": "logins",
+   "input|password|password|password|current-password|Ihr Passwort": "logins"
+  },
+  "note": "Friendly Captcha widget is still verifying inside the form; the form itself is shown, so page ok.",
+  "page": "ok",
+  "providers": {},
+  "really": "login"
+ },
+ "zoom-login": {
+  "fields": {
+   "input|text|account|email|off|": "logins"
+  },
+  "page": "ok",
+  "providers": {
+   "apple": "button|button|||Sign in with Apple|Apple||",
+   "custom": "button|button|||Sign in with SSO|SSO||",
+   "facebook": "button|button|||Sign in with Facebook|Facebook||",
+   "google": "button|button|||Sign in with Google|Google||",
+   "microsoft": "button|button|||Sign in with Microsoft|Microsoft||"
+  },
+  "really": "step"
+ }
+}

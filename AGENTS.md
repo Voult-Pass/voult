@@ -60,6 +60,8 @@ Each script's docstring has its exact build line and options.
 | `test-desktop/test_daemon.py` | debug `voultd` | The same |
 | `test-desktop/test_tray.py` | debug `voultd`, `voult-tray` | Python GI, `dbus-daemon` |
 | `test-desktop/test_host.py` | debug `voult-browser-host`, `voultd` | Nothing else |
+| `test-desktop/test_patterns.py` | the same as `test_extension.py` | The same |
+| `scripts/test-sites/real_sites.py` | the same | The same, and the network. By hand only, never in CI |
 | `test-desktop/test_extension.py`, `test_walkthrough.py` | those binaries, `voult-app`, extension `dist/` (walkthrough also `voult-tray`) | GNOME as above, Google Chrome, `openssl`; Orca for the `orca` walkthrough |
 
 Package: `cargo build --release -p voultd -p voult-app -p voult-tray -p voult-browser-host`, then `packaging/linux/build-deb.sh`, then `check-deb.sh FILE.deb` (lintian and shellcheck if installed). `packaging/linux/test-vm.py OLD.deb NEW.deb path/to/voult-cli` needs QEMU with KVM. A `v<version>` tag builds, signs and drafts a release (`release-linux.yml`; its header lists the variables and secrets).

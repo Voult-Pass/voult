@@ -267,6 +267,7 @@ def test_edit(d, run):
     d.move(400, 500)  # a pointer over the menu would choose in it
     d.key("Return")
     time.sleep(0.5)
+    d.screenshot(OUT + "/editor-providers.png")
     d.key("Down")
     d.key("Down")
     d.key("Return")
