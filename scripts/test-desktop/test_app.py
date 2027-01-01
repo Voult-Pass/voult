@@ -352,9 +352,8 @@ def nodes(d):
 
 
 # The pages of Settings: the word in the list, and the title.
-PAGES = {"Locking": "Locking", "Screen": "Screen", "Startup": "Startup", "Password": "Password and recovery",
-         "Sync": "Sync and backup", "Devices": "Devices", "Browsers": "Browsers",
-         "Vault": "Vault"}
+PAGES = {"General": "General", "Security": "Security", "Sync": "Sync and backup", "Devices": "Devices",
+         "Browsers": "Browsers", "Vault": "Vault"}
 
 
 def find(d, name, role=None):
@@ -462,6 +461,41 @@ def test_secret_field(d, run):
     field = find(d, "Master password")
     assert field.get_role_name() == "password text", field.get_role_name()
     assert field.get_text_iface() is None or field.get_text_iface().get_character_count() == 0
+    d.key("Return")
+    d.wait(lambda: daemon.state() == "unlocked")
+
+
+def test_secret_mouse(d, run):
+    """A click places the caret, a drag and a double click select."""
+    daemon = run("locked")
+    daemon.app()
+    node = wait_node(d, "Master password", "password text")
+    d.type("nonsense")
+    click(d, "Master password", "password text")
+    x, y = d.eval("global.get_pointer().slice(0, 2)")
+    width = node.get_component_iface().get_extents(atspi(d).CoordType.WINDOW).width
+    left = x - width // 2
+
+    def press(down):
+        d._input("NotifyPointerButton", "(ib)", 0x110, down)
+        time.sleep(0.03)
+
+    time.sleep(0.6)  # not one more click of the same series
+    for down in (True, False, True, False):
+        press(down)
+    d.type("other nonsense")  # replaces everything
+    time.sleep(0.6)
+    # From behind the text to the left of the field: everything again.
+    press(True)
+    for _ in range(8):
+        d._input("NotifyPointerMotionRelative", "(dd)", -(width / 2 + 20) / 8, 0.0)
+        time.sleep(0.03)
+    press(False)
+    d.type(PASSWORD[1:])
+    time.sleep(0.6)
+    d.click(left + 4, y)  # before the first character
+    time.sleep(0.2)
+    d.type(PASSWORD[0])
     d.key("Return")
     d.wait(lambda: daemon.state() == "unlocked")
 

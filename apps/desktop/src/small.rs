@@ -163,6 +163,8 @@ impl Render for SmallWindow {
             .mb(theme::GAP)
             .rounded(theme::PANE_RADIUS)
             .bg(color(theme::PANE))
+            .border_1()
+            .border_color(color(theme::RIM))
             .children(body);
         frame.child(bar.child(div().flex_1())).child(room)
     }

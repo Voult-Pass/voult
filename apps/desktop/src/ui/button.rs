@@ -38,6 +38,9 @@ enum Kind {
     Link,
     /// No fill: icons and quiet actions.
     Ghost,
+    /// An icon standing on the ground among flat rows, as in the sidebar: it
+    /// lights up as they do.
+    Quiet,
 }
 
 #[derive(IntoElement)]
@@ -121,9 +124,9 @@ impl Button {
         self.kind = Kind::Ghost;
         self
     }
-    /// Gives an icon button the fill of a normal one.
-    pub fn filled(mut self) -> Self {
-        self.kind = Kind::Normal;
+    /// Muted and flat until the pointer is on it: for the sidebar.
+    pub fn quiet(mut self) -> Self {
+        self.kind = Kind::Quiet;
         self
     }
     pub fn icon(mut self, name: &'static str) -> Self {
@@ -197,6 +200,7 @@ impl RenderOnce for Button {
             ),
             Kind::Link => (None, theme::LIFT, theme::CONTROL_DOWN, theme::RING),
             Kind::Ghost => (None, theme::CONTROL, theme::CONTROL_DOWN, theme::TEXT),
+            Kind::Quiet => (None, theme::GLOW, theme::LIFT, theme::MUTED),
         };
         let off = self.disabled || self.busy;
         // Off is a state to read, not a faded button.

@@ -13,7 +13,9 @@ use voult_core::{ItemId, PrincipalId};
 use voult_proto::Event;
 use voult_proto::app::{Device, Reply, Request};
 
-use super::common::{Follow, Opened, actions, entry, muted, page, page_title, row, ruled, warning};
+use super::common::{
+    Follow, INSET, Opened, actions, card, entry, muted, page, page_title, row, section, warning,
+};
 use crate::daemon;
 use crate::settings::Section;
 use crate::theme::{self, color};
@@ -392,7 +394,7 @@ impl DevicesScreen {
                     .on_click(allow(true)),
                 window,
             ),
-            Some(left) => ruled().py_5().child(
+            Some(left) => div().p(INSET).child(
                 div()
                     .flex()
                     .flex_col()
@@ -500,12 +502,13 @@ impl Render for DevicesScreen {
         }
         let mut parts = vec![page_title(Section::Devices)];
         match (&self.devices, &self.error) {
-            (None, None) => parts.push(div().child(muted("Loading…"))),
+            (None, None) => parts.push(div().pt_4().child(muted("Loading…"))),
             (None, Some(why)) => parts.push(
                 div()
                     .flex()
                     .flex_col()
                     .gap_4()
+                    .pt_4()
                     .child(ui::error_line(why.clone()))
                     .child(
                         actions().child(
@@ -516,21 +519,26 @@ impl Render for DevicesScreen {
             ),
             (Some(devices), error) => {
                 let devices = devices.clone();
-                parts.extend(error.clone().map(|e| div().pb_4().child(ui::error_line(e))));
-                for (i, d) in devices.iter().enumerate() {
-                    parts.push(self.computer(i, d, cx));
-                }
+                parts.extend(error.clone().map(|e| div().pt_4().child(ui::error_line(e))));
+                parts.push(section("Your computers"));
+                let mut listed: Vec<Div> = devices
+                    .iter()
+                    .enumerate()
+                    .map(|(i, d)| self.computer(i, d, cx))
+                    .collect();
+                // The last row of the card: one more.
+                listed.push(self.add_computer(window, cx));
+                parts.extend(card(listed));
                 if devices.len() > 1 {
                     parts.push(
-                        ruled().pt_3().pb_4().child(
+                        div().pt_3().px(theme::at(2.)).child(
                             muted("If you do not know one of these computers, remove it.")
                                 .text_size(theme::SMALL),
                         ),
                     );
                 }
-                parts.push(self.add_computer(window, cx));
                 parts.extend(self.outcome.clone().map(|outcome| {
-                    div().child(
+                    div().pt_3().child(
                         div()
                             .id("outcome")
                             .role(Role::Status)

@@ -231,7 +231,7 @@ def trash(d):
 
 
 def take_back(d):
-    page("Password")(d)
+    page("Security")(d)
     press(d, "Take back control\u2026")
     wait_node(d, "Choose file\u2026", "button")
 
@@ -263,8 +263,8 @@ SCREENS = {
     "remove-device": ("unlocked", [], device_dialog("Remove Desktop in the study")),
     **{"settings-" + name.lower(): ("unlocked", ["--sync", "synced"], page(name))
        for name in app.PAGES if name != "Devices"},
-    "change-password": ("unlocked", [], in_page("Password", "Change master password\u2026", "Cancel")),
-    "replace-recovery": ("unlocked", [], in_page("Password", "Replace recovery file\u2026", "I have it")),
+    "change-password": ("unlocked", [], in_page("Security", "Change master password\u2026", "Cancel")),
+    "replace-recovery": ("unlocked", [], in_page("Security", "Replace recovery file\u2026", "I have it")),
     "take-back": ("unlocked", [], take_back),
     "export": ("unlocked", [], in_page("Vault", "Export\u2026", "Cancel")),
     "import": ("unlocked", [], in_page("Vault", "Import\u2026", "Cancel")),

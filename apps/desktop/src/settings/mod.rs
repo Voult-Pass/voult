@@ -93,7 +93,7 @@ impl SettingsScreen {
             cx.observe(&mailbox, |_, _, cx| cx.notify()),
         ];
         let mut this = Self {
-            section: Section::Locking,
+            section: Section::General,
             name,
             name_shown,
             settings: None,
@@ -122,6 +122,11 @@ impl SettingsScreen {
             self.section = section;
             self.error = None;
             self.follow = Follow::default();
+            // What did not load is asked for again: leaving the page took its
+            // error and "Try again" with it.
+            if self.settings.is_none() || self.browsers.is_none() {
+                self.reload(cx);
+            }
             cx.notify();
         }
     }
@@ -352,11 +357,11 @@ impl Render for SettingsScreen {
         parts.extend(
             self.error
                 .clone()
-                .map(|e| div().pb_4().child(ui::error_line(e))),
+                .map(|e| div().pt_4().child(ui::error_line(e))),
         );
         if missing && self.error.is_some() {
             parts.push(
-                actions().pb_4().child(
+                actions().pt_4().child(
                     ui::button("reload", "Try again")
                         .on_click(cx.listener(|this, _, _, cx| this.reload(cx))),
                 ),

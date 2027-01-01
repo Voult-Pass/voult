@@ -212,7 +212,10 @@ impl Shell {
             .gap_1()
             .child(crate::scene::mark(theme::LOGO))
             .child(div().flex_1())
-            .child(ui::icon_button("lock", "lock", "Lock").on_click(|_, _, cx| daemon::lock(cx)))
+            .child(
+                ui::icon_button("lock", "window-lock", "Lock")
+                    .on_click(|_, _, cx| daemon::lock(cx)),
+            )
             .when(ui::dialog_open(), |bar| {
                 // Over the title bar's own padding too.
                 bar.child(
@@ -239,7 +242,7 @@ impl Shell {
                 ui::button("new-recovery", "Make a new one").on_click(cx.listener(
                     |this, _, window, cx| {
                         this.nav
-                            .update(cx, |nav, cx| nav.go(Place::Settings(Section::Password), cx));
+                            .update(cx, |nav, cx| nav.go(Place::Settings(Section::Security), cx));
                         this.settings
                             .update(cx, |settings, cx| settings.replace_recovery(window, cx));
                     },
@@ -292,6 +295,7 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let settings = self.nav.read(cx).in_settings();
         let screen: AnyElement = match self.nav.read(cx).place {
             Place::Settings(Section::Devices) => self.devices.clone().into_any_element(),
             Place::Settings(_) => self.settings.clone().into_any_element(),
@@ -354,7 +358,13 @@ impl Render for Shell {
                                 .mb(theme::GAP)
                                 .rounded(theme::PANE_RADIUS)
                                 .overflow_hidden()
-                                .bg(color(theme::PANE))
+                                // Settings stands on the ground: its groups are
+                                // cards of their own.
+                                .when(!settings, |d| {
+                                    d.bg(color(theme::PANE))
+                                        .border_1()
+                                        .border_color(color(theme::RIM))
+                                })
                                 .child(screen),
                         ),
                 ),

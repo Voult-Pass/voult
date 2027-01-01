@@ -386,7 +386,7 @@ def test_sign_in(d, run):
 
 def test_settings(d, run):
     """Locking, clipboard, nearby sync, vault name and browsers."""
-    daemon = settings(d, run, "Locking")
+    daemon = settings(d, run, "Security")
     shot(d, "settings-top")
     said(d, "Clipboard history tools may keep their own copy")
     app.wait_node(d, "Locks after 15 minutes away.")
@@ -425,7 +425,7 @@ def test_settings(d, run):
 def test_startup(d, run):
     """What Voult does when it is opened and at login is kept in files, which are
     read before there is a daemon to ask."""
-    settings(d, run, "Startup")
+    settings(d, run, "General")
     kept = os.path.join(d.env["XDG_CONFIG_HOME"], "voult")
     for name, file in (("Open the window when I open Voult", "no-window"),
                        ("Start Voult when I log in", "no-autostart")):
@@ -441,7 +441,7 @@ def test_startup(d, run):
 def test_screen(d, run):
     """GNOME lets no app hide its windows: the page says so, and has no switch
     that would do nothing."""
-    settings(d, run, "Screen")
+    settings(d, run, "General")
     app.wait_node(d, "Screen captures can show Voult")
     assert not app.find(d, "Hide Voult from screen captures")
     shot(d, "settings-screen")
@@ -487,7 +487,7 @@ def test_mailbox(d, run):
 
 def test_password(d, run):
     """The current password is checked, the new one typed twice."""
-    daemon = settings(d, run, "Password")
+    daemon = settings(d, run, "Security")
     click(d, "Change master password…", "button")
     app.wait_node(d, "Current master password")
     d.type("wrong")
@@ -510,7 +510,7 @@ def test_password(d, run):
 
 def test_replace_recovery(d, run):
     """With and without the old file; in use only after it was saved."""
-    daemon = settings(d, run, "Password")
+    daemon = settings(d, run, "Security")
     bad = recovery_file(d, "other.pdf", "%PDF nothing")
     click(d, "Replace recovery file…", "button")
     app.wait_node(d, "I have it", "button")
@@ -543,7 +543,7 @@ def test_replace_recovery(d, run):
 
 def test_replace_cancel(d, run):
     """Closing before saving throws the new file away."""
-    daemon = settings(d, run, "Password")
+    daemon = settings(d, run, "Security")
     click(d, "Replace recovery file…", "button")
     click(d, "I don't have it", "button")
     app.wait_node(d, "Save recovery file…", "button")
@@ -574,7 +574,7 @@ def test_take_back(d, run):
     desk = add_and_remove(daemon)
     daemon.app()
     app.wait_node(d, "Lock", "button")
-    app.turn_to(d, "Password")
+    app.turn_to(d, "Security")
     click(d, "Take back control…", "button")
     choose_recovery_file(d, recovery_file(d))
     app.wait_node(d, "Keep MacBook", "check box")
@@ -599,7 +599,7 @@ def test_take_back(d, run):
 def test_take_back_alone(d, run):
     """One computer, also against the real daemon: the master password it has
     is the one asked for."""
-    daemon = settings(d, run, "Password")
+    daemon = settings(d, run, "Security")
     if daemon.kind == "real":
         with app.Connection(daemon.direct) as c:  # the one that asked commits it
             made = c.request({"do": "prepare_recovery_file", "old": None})
@@ -884,7 +884,7 @@ def test_chooser_unanswered(d, run):
 
 def test_lock_dialog(d, run):
     """Ctrl+L with a dialog open leaves nothing of it behind."""
-    daemon = settings(d, run, "Password")
+    daemon = settings(d, run, "Security")
     click(d, "Change master password…", "button")
     app.wait_node(d, "Current master password")
     d.type("half")
@@ -1065,7 +1065,7 @@ def test_sign_in_escape(d, run):
 
 def test_replace_warning(d, run):
     """Without the old file: a new one is no help against whoever holds it."""
-    settings(d, run, "Password")
+    settings(d, run, "Security")
     click(d, "Replace recovery file…", "button")
     app.wait_node(d, "I have it", "button")
     said(d, "If you have it, the old file can no longer read new data or take back control, but "
@@ -1078,7 +1078,7 @@ def test_replace_warning(d, run):
 
 def test_dialog_retry_keys(d, run):
     """A button that goes with its own press leaves the keyboard in the dialog."""
-    daemon = settings(d, run, "Password")
+    daemon = settings(d, run, "Security")
     daemon.control("fail", do="take_back_choices", code="storage", message="The list did not load.")
     click(d, "Take back control…", "button")
     app.wait_node(d, "Choose file…", "button")
@@ -1166,9 +1166,9 @@ def test_restore_keys(d, run):
 
 def test_keyboard_scroll(d, run):
     """640 x 480: what Tab reaches is scrolled into view."""
-    daemon = settings(d, run, "Password")
+    daemon = settings(d, run, "Security")
     small(d)
-    for page, name in (("Password", "Take back control…"), ("Browsers", "Remove Chrome"),
+    for page, name in (("Security", "Take back control…"), ("Browsers", "Remove Chrome"),
                        ("Vault", "Remove from this computer…")):
         app.turn_to(d, page)
         tab_to(d, name)
@@ -1179,7 +1179,7 @@ def test_keyboard_scroll(d, run):
 
 def test_prompt_over_dialog(d, run):
     """A join request arriving over a dialog is on top and can be answered."""
-    daemon = settings(d, run, "Password")
+    daemon = settings(d, run, "Security")
     click(d, "Change master password…", "button")
     app.wait_node(d, "Current master password")
     daemon.control("join")
@@ -1194,7 +1194,7 @@ def test_prompt_over_dialog(d, run):
 
 def test_busy_keyboard(d, run):
     """While a dialog waits for a slow daemon the keyboard stays in it."""
-    daemon = settings(d, run, "Password")
+    daemon = settings(d, run, "Security")
     daemon.control("delay", do="change_password", seconds=4)
     click(d, "Change master password…", "button")
     app.wait_node(d, "Current master password")
@@ -1218,7 +1218,7 @@ def test_busy_keyboard(d, run):
 
 def test_lock_during_chooser(d, run):
     """Locked while choosing where to save: no file that was never taken into use."""
-    daemon = settings(d, run, "Password")
+    daemon = settings(d, run, "Security")
     click(d, "Replace recovery file…", "button")
     click(d, "I don't have it", "button")
     app.wait_node(d, "Save recovery file…", "button")
@@ -1234,7 +1234,7 @@ def test_lock_during_chooser(d, run):
 
 def test_take_back_unknown(d, run):
     """The computers must be listed before any can be removed; wrong file goes back."""
-    daemon = settings(d, run, "Password")
+    daemon = settings(d, run, "Security")
     daemon.control("fail", do="take_back_choices", code="storage", message="The list did not load.")
     click(d, "Take back control…", "button")
     app.wait_node(d, "Choose file…", "button")
@@ -1327,8 +1327,9 @@ def test_settings_retry(d, run):
     said(d, "Settings did not load.")
     daemon.control("fail", do="settings")
     click(d, "Try again", "button")
+    app.gone(d, "Settings did not load.")
+    app.turn_to(d, "Security")
     app.wait_node(d, "Lock after", "slider")
-    assert not app.find(d, "Settings did not load.")
 
 
 def test_export_replace(d, run):
@@ -1376,7 +1377,7 @@ def test_recovery_lost(d, run):
     click(d, "Done", "button")
     app.gone(d, text)
     app.wait_node(d, "Add a computer", "button")
-    app.turn_to(d, "Password")
+    app.turn_to(d, "Security")
     app.wait_node(d, "Replace recovery file…", "button")
     # This file was made while the other computer was a member.
     app.turn_to(d, "Devices")
@@ -1536,7 +1537,7 @@ def test_drop(d, run):
     daemon.stop()
     d.wait(lambda: not d.window("^Voult$"), 10)
 
-    daemon = settings(d, run, "Password")
+    daemon = settings(d, run, "Security")
     small(d)
     click(d, "Replace recovery file…", "button")
     click(d, "I have it", "button")
@@ -1554,11 +1555,11 @@ def press(d, name):
 
 def test_keyboard_actions(d, run):
     """Every action of Settings and Devices, without a pointer."""
-    daemon = settings(d, run, "Locking", "--sync", "synced")
+    daemon = settings(d, run, "Security", "--sync", "synced")
     for page, name, key, command in (
-            ("Locking", "Lock after", "Left", "set_settings"),
-            ("Locking", "Clear the clipboard after", "Right", "set_settings"),
-            ("Locking", "Lock when I am away", "space", "set_settings"),
+            ("Security", "Lock after", "Left", "set_settings"),
+            ("Security", "Clear the clipboard after", "Right", "set_settings"),
+            ("Security", "Lock when I am away", "space", "set_settings"),
             ("Sync", "Sync with my computers on the same network", "space", "set_settings"),
             ("Sync", "Sync now", "Return", "sync_now")):
         app.turn_to(d, page)
@@ -1575,9 +1576,9 @@ def test_keyboard_actions(d, run):
     d.type("Keys")
     press(d, "Rename")
     d.wait(lambda: daemon.seen("rename_vault"), 5)
-    for page, name, title in (("Password", "Change master password…", "Current master password"),
-                              ("Password", "Replace recovery file…", "I have it"),
-                              ("Password", "Take back control…", "Choose file…"),
+    for page, name, title in (("Security", "Change master password…", "Current master password"),
+                              ("Security", "Replace recovery file…", "I have it"),
+                              ("Security", "Take back control…", "Choose file…"),
                               ("Vault", "Import…", "Choose file…"),
                               ("Vault", "Export…", "Encrypted file")):
         app.turn_to(d, page)
@@ -1695,7 +1696,7 @@ def test_field_heights(d, run):
 
 def test_busy_focus(d, run):
     """A button that becomes busy keeps the keyboard focus."""
-    daemon = settings(d, run, "Password")
+    daemon = settings(d, run, "Security")
     daemon.control("delay", do="change_password", seconds=3)
     click(d, "Change master password…", "button")
     app.wait_node(d, "Current master password")

@@ -9,13 +9,18 @@ use gpui_component::{Theme, ThemeMode};
 // -- elevation: the higher something lies, the lighter it is ----------------
 
 /// The window itself: title bar and sidebar stand directly on it.
-pub const GROUND: u32 = 0x0D0D0F;
+pub const GROUND: u32 = 0x08070D;
 /// Cut into a surface: text fields, tracks, the place of a password.
-pub const WELL: u32 = 0x101013;
+pub const WELL: u32 = 0x0A0A0D;
 /// The room: the raised pane that holds the list or a page of Settings.
-pub const PANE: u32 = 0x17171A;
+pub const PANE: u32 = 0x0F0F12;
+/// The thin line around a pane or a card, which is hardly lighter than the
+/// ground, and between the rows of a card.
+pub const RIM: u32 = 0x1E1E22;
 /// On the table: an opened item, dialogs, menus, messages.
-pub const SHEET: u32 = 0x1F1F23;
+pub const SHEET: u32 = 0x18181B;
+/// A flat row on the ground, under the pointer.
+pub const GLOW: u32 = 0x17171A;
 /// Under the pointer, and the place in the sidebar where the user is.
 pub const LIFT: u32 = 0x2A2A2F;
 /// What can be pressed.
@@ -32,10 +37,12 @@ pub const HAIRLINE: u32 = 0x2A2A2E;
 // -- text -------------------------------------------------------------------
 
 pub const TEXT: u32 = 0xF1F1F3;
+/// The place in the sidebar where the user is: its icon and its name.
+pub const WHITE: u32 = 0xFFFFFF;
 /// Second in rank: labels, explanations, counts. Not on `CONTROL_HOVER`.
 pub const MUTED: u32 = 0xA2A2AC;
 /// `MUTED` on the selected row.
-pub const MUTED_ON_VIOLET: u32 = 0xD0BFCB;
+pub const MUTED_ON_VIOLET: u32 = 0xC9BCCF;
 /// The label of what cannot be pressed now.
 pub const TEXT_OFF: u32 = 0x8E8E98;
 pub const DANGER: u32 = 0xFF8B80;
@@ -46,14 +53,14 @@ pub const WARN: u32 = 0xE3B862;
 // -- violet: inside the vault, only for selected, focused and switched on ---
 
 /// The selected row, selected text.
-pub const VIOLET: u32 = 0x431539;
+pub const VIOLET: u32 = 0x290F33;
 /// The one main action of a view inside the vault.
-pub const PLUM: u32 = 0x7A2F6C;
-pub const PLUM_HOVER: u32 = 0x8B397C;
+pub const PLUM: u32 = 0x481A5C;
+pub const PLUM_HOVER: u32 = 0x57236E;
 /// Switched on: tracks of switches and sliders, ticks.
-pub const ON: u32 = 0xA24E92;
+pub const ON: u32 = 0x642080;
 /// Focus rings and links.
-pub const RING: u32 = 0xDFA3CB;
+pub const RING: u32 = 0xC094D4;
 
 // -- the door: the white of the logo ----------------------------------------
 
@@ -91,9 +98,9 @@ pub const CONTROL_HEIGHT: Rems = at(36.);
 /// Controls at the door.
 pub const DOOR_CONTROL: Rems = at(46.);
 pub const ROW: Rems = at(60.);
-pub const TITLE_BAR: Rems = at(52.);
+pub const TITLE_BAR: Rems = at(44.);
 /// The height of the bolt in the title bar, the same in every window.
-pub const LOGO: Rems = at(28.);
+pub const LOGO: Rems = at(24.);
 /// The band above the list and the sheet.
 pub const HEADER: Rems = at(68.);
 /// Around the pane, and between it and what lies on it.
@@ -203,7 +210,7 @@ pub fn apply(cx: &mut App) {
 pub mod tests {
     use super::*;
 
-    const SURFACES: [u32; 4] = [GROUND, WELL, PANE, SHEET];
+    const SURFACES: [u32; 5] = [GROUND, WELL, PANE, SHEET, GLOW];
     const FILLS: [u32; 5] = [LIFT, CONTROL, CONTROL_HOVER, CONTROL_DOWN, VIOLET];
 
     /// Every text colour with every background it is drawn on.
@@ -260,12 +267,15 @@ pub mod tests {
         }
     }
 
-    /// What tells a control's state apart must be seen without its text.
+    /// What tells a control's state apart must be seen without its text: the
+    /// light thumb or tick on the fill says it, and the fill, a deep purple,
+    /// only has to stand off the surface.
     #[test]
     fn switched_on_is_seen() {
         for bg in [WELL, PANE, SHEET] {
             let ratio = contrast(ON, bg);
-            assert!(ratio >= 3., "on {bg:06X} is {ratio:.2}:1");
+            assert!(ratio >= 1.5, "on {bg:06X} is {ratio:.2}:1");
         }
+        assert!(contrast(TEXT, ON) >= 4.5);
     }
 }

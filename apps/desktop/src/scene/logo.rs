@@ -103,4 +103,8 @@ pub fn mark(height: Rems) -> impl IntoElement {
     .h(height)
     .w(rems(height.0 * wide / high))
     .flex_none()
+    // Below the middle of the title bar: as far from the window's top edge as
+    // from its side, not pushed into the corner.
+    .relative()
+    .top(crate::theme::at(4.))
 }

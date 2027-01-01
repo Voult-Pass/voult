@@ -4,7 +4,9 @@ use gpui::prelude::FluentBuilder as _;
 use gpui::*;
 use voult_proto::app::{Request, Settings, SyncState, SyncStatus};
 
-use super::common::{actions, entry, muted, provider_name, row, row_with, ruled, section, warning};
+use super::common::{
+    INSET, actions, card, entry, muted, provider_name, row, row_with, ruled, section, warning,
+};
 use super::{Section, SettingsScreen, export, import, password, recovery, remove};
 use crate::capture;
 use crate::daemon;
@@ -74,8 +76,9 @@ fn marks(
     window: &Window,
 ) -> Vec<Stop> {
     let rem = window.rem_size();
-    // The window less the sidebar, the edges of the pane and the page's padding.
-    let padding = if theme::tight(window) { 56. } else { 96. };
+    // The window less the sidebar, the edges of the pane, the page's padding
+    // and the card's.
+    let padding = if theme::tight(window) { 96. } else { 136. };
     let room = window.viewport_size().width
         - theme::sidebar_width(window).to_pixels(rem)
         - theme::at(padding).to_pixels(rem);
@@ -100,7 +103,9 @@ fn time(sentence: Div, about: &'static str, slider: impl IntoElement) -> Div {
         .flex()
         .flex_col()
         .gap(theme::at(16.))
-        .pb(theme::at(24.))
+        .px(INSET)
+        .pt(theme::at(16.))
+        .pb(theme::at(20.))
         .child(
             div()
                 .flex()
@@ -144,11 +149,12 @@ fn toggle_row(
     about: impl Into<SharedString>,
     switch: impl IntoElement,
 ) -> Div {
-    ruled()
+    div()
         .flex()
         .items_center()
         .gap_5()
-        .py(theme::at(20.))
+        .px(INSET)
+        .py(theme::at(16.))
         .child(
             div()
                 .flex()
@@ -163,16 +169,11 @@ fn toggle_row(
 }
 
 impl SettingsScreen {
-    /// The rows of the page that is open.
+    /// The cards of the page that is open, each under its title.
     pub(super) fn rows(&self, window: &Window, cx: &mut Context<Self>) -> Vec<Div> {
         match self.section {
-            Section::Locking => match self.settings {
-                Some(settings) => self.locking(settings, window, cx),
-                None => Vec::new(),
-            },
-            Section::Screen => vec![self.capture_row(cx)],
-            Section::Startup => self.startup_page(cx),
-            Section::Password => self.password_page(window, cx),
+            Section::General => self.general_page(cx),
+            Section::Security => self.security_page(window, cx),
             Section::Sync => self.sync_page(cx),
             Section::Browsers => {
                 let mut rows = self.browser_list(cx);
@@ -185,7 +186,30 @@ impl SettingsScreen {
         }
     }
 
-    fn locking(&self, settings: Settings, window: &Window, cx: &mut Context<Self>) -> Vec<Div> {
+    fn general_page(&self, cx: &mut Context<Self>) -> Vec<Div> {
+        let mut rows = vec![section("Startup")];
+        rows.extend(card(self.startup_rows(cx)));
+        rows.push(section("Privacy"));
+        rows.extend(card(vec![self.capture_row(cx)]));
+        rows
+    }
+
+    fn security_page(&self, window: &Window, cx: &mut Context<Self>) -> Vec<Div> {
+        let mut rows = Vec::new();
+        // Nothing to set until the daemon has said how things are.
+        if let Some(settings) = self.settings {
+            rows.push(section("Locking"));
+            rows.extend(card(vec![self.locking(settings, window, cx)]));
+            rows.push(section("Clipboard"));
+            rows.extend(card(vec![self.clipboard(settings, window, cx)]));
+        }
+        rows.push(section("Password and recovery"));
+        rows.extend(card(self.password_rows(window, cx)));
+        rows
+    }
+
+    /// The switch and, under it, how long.
+    fn locking(&self, settings: Settings, window: &Window, cx: &mut Context<Self>) -> Div {
         let away = settings.idle_minutes;
         let toggle = toggle_row(
             "Lock when I am away",
@@ -242,6 +266,14 @@ impl SettingsScreen {
                 idle,
             ),
         };
+        div()
+            .flex()
+            .flex_col()
+            .child(toggle)
+            .child(ruled().child(idle))
+    }
+
+    fn clipboard(&self, settings: Settings, window: &Window, cx: &mut Context<Self>) -> Div {
         let before = self.loaded.map(|s| s.clear_clipboard_seconds);
         let (seconds, at) = stops(&CLIPBOARD, settings.clear_clipboard_seconds, before);
         let clear = ui::slider(
@@ -259,7 +291,7 @@ impl SettingsScreen {
                 }
             },
         );
-        let clear = time(
+        time(
             sentence(
                 "clear-now",
                 "A copied password is cleared after",
@@ -268,8 +300,7 @@ impl SettingsScreen {
             ),
             "Clipboard history tools may keep their own copy of what you copy.",
             clear,
-        );
-        vec![toggle, idle, ruled().pt(theme::at(24.)).child(clear)]
+        )
     }
 
     /// Without a switch where it would do nothing: the user must not believe
@@ -290,11 +321,12 @@ impl SettingsScreen {
                  this system can still see them, so lock Voult before you share your screen."
             }
             Support::None => {
-                return ruled()
+                return div()
                     .flex()
                     .flex_col()
                     .gap(theme::at(2.))
-                    .py(theme::at(20.))
+                    .px(INSET)
+                    .py(theme::at(16.))
                     .child(
                         ui::text("Screen captures can show Voult").font_weight(FontWeight::MEDIUM),
                     )
@@ -323,7 +355,7 @@ impl SettingsScreen {
         )
     }
 
-    fn startup_page(&self, cx: &mut Context<Self>) -> Vec<Div> {
+    fn startup_rows(&self, cx: &mut Context<Self>) -> Vec<Div> {
         let (window, login) = (self.opens_window, self.starts_at_login);
         let open = "Open the window when I open Voult";
         let start = "Start Voult when I log in";
@@ -352,7 +384,7 @@ impl SettingsScreen {
         ]
     }
 
-    fn password_page(&self, window: &Window, cx: &mut Context<Self>) -> Vec<Div> {
+    fn password_rows(&self, window: &Window, cx: &mut Context<Self>) -> Vec<Div> {
         let session = daemon::session(cx);
         let status = session.read(cx).status.as_ref();
         let lost = status.is_some_and(|s| s.recovery_file_lost);
@@ -408,54 +440,59 @@ impl SettingsScreen {
 
     fn vault_page(&self, window: &Window, cx: &mut Context<Self>) -> Vec<Div> {
         let typed = self.name.read(cx).value().trim().to_string();
-        vec![
-            row(
-                "Name",
-                format!("Shown on all your computers. {}", vaults::NAME_IS_SEEN),
-                div()
-                    .flex()
-                    .gap_2()
-                    .max_w_full()
-                    .child(
-                        div()
-                            .w(theme::at(220.))
-                            .min_w_0()
-                            .child(ui::input(&self.name).aria_label("Name")),
-                    )
-                    .child(
-                        ui::button("rename", "Rename")
-                            .disabled(typed.is_empty() || typed == self.name_shown)
-                            .on_click(cx.listener(|this, _, _, cx| this.rename(cx))),
-                    ),
-                window,
+        let name = row(
+            "Name",
+            format!("Shown on all your computers. {}", vaults::NAME_IS_SEEN),
+            div()
+                .flex()
+                .gap_2()
+                .max_w_full()
+                .child(
+                    div()
+                        .w(theme::at(220.))
+                        .min_w_0()
+                        .child(ui::input(&self.name).aria_label("Name")),
+                )
+                .child(
+                    ui::button("rename", "Rename")
+                        .disabled(typed.is_empty() || typed == self.name_shown)
+                        .on_click(cx.listener(|this, _, _, cx| this.rename(cx))),
+                ),
+            window,
+        );
+        let import = row(
+            "Import",
+            "Bring logins from a browser, another password manager or a Voult export.",
+            ui::button("import", "Import…").on_click(
+                cx.listener(|this, _, window, cx| this.open(window, cx, import::ImportDialog::new)),
             ),
-            row(
-                "Import",
-                "Bring logins from a browser, another password manager or a Voult export.",
-                ui::button("import", "Import…").on_click(cx.listener(|this, _, window, cx| {
-                    this.open(window, cx, import::ImportDialog::new)
+            window,
+        );
+        let export = row(
+            "Export",
+            "Save a copy of everything in the vault to a file.",
+            ui::button("export", "Export…").on_click(
+                cx.listener(|this, _, window, cx| this.open(window, cx, export::ExportDialog::new)),
+            ),
+            window,
+        );
+        let remove = row(
+            "Remove from this computer",
+            "Delete the vault from this computer, for example before giving it away.",
+            ui::button("remove-vault", "Remove from this computer\u{2026}")
+                .careful()
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.open(window, cx, remove::RemoveHere::new)
                 })),
-                window,
-            ),
-            row(
-                "Export",
-                "Save a copy of everything in the vault to a file.",
-                ui::button("export", "Export…").on_click(cx.listener(|this, _, window, cx| {
-                    this.open(window, cx, export::ExportDialog::new)
-                })),
-                window,
-            ),
-            row(
-                "Remove from this computer",
-                "Delete the vault from this computer, for example before giving it away.",
-                ui::button("remove-vault", "Remove from this computer\u{2026}")
-                    .careful()
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.open(window, cx, remove::RemoveHere::new)
-                    })),
-                window,
-            ),
-        ]
+            window,
+        );
+        let mut rows = vec![section("This vault")];
+        rows.extend(card(vec![name]));
+        rows.push(section("Your data"));
+        rows.extend(card(vec![import, export]));
+        rows.push(section("Removal"));
+        rows.extend(card(vec![remove]));
+        rows
     }
 
     /// The local network first, then the mailbox in Drive or Dropbox.
@@ -474,7 +511,7 @@ impl SettingsScreen {
                     n => format!(" {n} are connected now."),
                 });
             }
-            rows.push(toggle_row(
+            let nearby = toggle_row(
                 "Sync with my computers on the same network",
                 about,
                 ui::switch(
@@ -485,37 +522,40 @@ impl SettingsScreen {
                         this.change(|s| s.sync_nearby = !s.sync_nearby, cx)
                     }),
                 ),
-            ));
+            );
+            rows.push(section("Your network"));
+            rows.extend(card(vec![nearby]));
         }
-        match sync.mailbox {
-            Some(_) => {
-                rows.push(self.connected(&sync, cx));
-                // Signing in again: how far the browser is.
-                if self.mailbox.read(cx).waiting(cx) {
-                    rows.push(div().child(self.mailbox.clone()));
+        let head = section("Drive or Dropbox");
+        let mailbox =
+            match sync.mailbox {
+                Some(_) => {
+                    rows.push(head);
+                    let mut parts = vec![self.connected(&sync, cx)];
+                    // Signing in again: how far the browser is.
+                    if self.mailbox.read(cx).waiting(cx) {
+                        parts.push(div().child(self.mailbox.clone()));
+                    }
+                    parts.push(div().px(INSET).py_3().child(
+                        muted("It only ever holds encrypted data.").text_size(theme::SMALL),
+                    ));
+                    parts
                 }
-                rows.push(
-                    ruled()
-                        .pt_3()
-                        .child(muted("It only ever holds encrypted data.").text_size(theme::SMALL)),
-                );
-            }
-            None => {
-                rows.push(
-                    ruled().child(
-                        section("Drive or Dropbox").child(
+                None => {
+                    rows.push(
+                        head.child(
                             muted(
                                 "Connect your own Drive or Dropbox to back up your vault and sync \
-                                 computers that are not on together. It only ever holds encrypted \
-                                 data.",
+                             computers that are not on together. It only ever holds encrypted \
+                             data.",
                             )
                             .max_w(theme::at(560.)),
                         ),
-                    ),
-                );
-                rows.push(div().child(self.mailbox.clone()));
-            }
-        }
+                    );
+                    vec![div().child(self.mailbox.clone())]
+                }
+            };
+        rows.extend(card(mailbox));
         rows
     }
 
@@ -586,15 +626,15 @@ impl SettingsScreen {
         if self.never.is_empty() {
             return Vec::new();
         }
-        let head = section("Never for this site")
-            .child(muted("Voult does not offer to save logins on these sites."));
+        let head = section("Never for this site");
         let sites = self.never.iter().enumerate().map(|(i, origin)| {
             let shown = ui::shown(origin.clone());
             let origin = origin.clone();
-            ruled()
+            div()
                 .flex()
                 .items_center()
                 .gap_3()
+                .px(INSET)
                 .py_2()
                 .child(ui::text(shown.clone()).flex_1().min_w_0().truncate())
                 .child(
@@ -608,28 +648,27 @@ impl SettingsScreen {
                         })),
                 )
         });
-        // Not one part: each row is a part the keyboard can scroll to.
-        std::iter::once(head).chain(sites).collect()
+        std::iter::once(head).chain(card(sites.collect())).collect()
     }
 
     fn browser_list(&self, cx: &mut Context<Self>) -> Vec<Div> {
-        let mut rows: Vec<Div> = crate::sandboxed::warning()
-            .map(|text| warning(text).pb_4())
-            .into_iter()
-            .collect();
+        let mut rows = vec![section("Allowed browsers")];
+        rows.extend(crate::sandboxed::warning().map(|text| warning(text).pb_4()));
         let Some(browsers) = &self.browsers else {
-            rows.push(div().child(muted("Loading…")));
+            rows.extend(card(vec![div().px(INSET).py_4().child(muted("Loading…"))]));
             return rows;
         };
         if browsers.is_empty() {
-            rows.push(ruled().flex().py(theme::at(40.)).child(ui::empty_with(
-                "globe",
-                "No browser can use Voult yet",
-                "Add the Voult extension; it asks here the first time.",
-            )));
+            rows.extend(card(vec![div().flex().py(theme::at(40.)).child(
+                ui::empty_with(
+                    "globe",
+                    "No browser can use Voult yet",
+                    "Add the Voult extension; it asks here the first time.",
+                ),
+            )]));
             return rows;
         }
-        rows.extend(browsers.iter().enumerate().map(|(i, b)| {
+        let listed = browsers.iter().enumerate().map(|(i, b)| {
             let name = ui::short_name(&b.name);
             let (id, title) = (b.id.clone(), format!("Remove {name}?"));
             let remove = ui::button(("remove-browser", i), "Remove…")
@@ -655,7 +694,8 @@ impl SettingsScreen {
                 muted(format!("Allowed {}", ui::date(b.approved_ms))).text_size(theme::SMALL),
                 div().child(remove),
             )
-        }));
+        });
+        rows.extend(card(listed.collect()));
         rows
     }
 }

@@ -82,6 +82,15 @@ pub enum SecretEvent {
     Submit,
 }
 
+struct Painted {
+    /// The text as shown: bullets, unless it is revealed.
+    line: ShapedLine,
+    /// Where its first character begins, in the window.
+    left: Pixels,
+}
+
+const BULLET: &str = "\u{2022}";
+
 pub struct SecretField {
     label: SharedString,
     focus: FocusHandle,
@@ -95,6 +104,12 @@ pub struct SecretField {
     /// field shakes its head once.
     wrong: bool,
     refusals: usize,
+    /// How the text was last laid out, to find what is under the pointer.
+    painted: Option<Painted>,
+    /// How far a long secret is moved to the left, so that the caret shows.
+    scroll: Pixels,
+    /// A press in the text is being pulled out into a selection.
+    dragging: bool,
     _hide: Option<Task<()>>,
 }
 
@@ -119,6 +134,9 @@ impl SecretField {
             tall: false,
             wrong: false,
             refusals: 0,
+            painted: None,
+            scroll: px(0.),
+            dragging: false,
             _hide: None,
         }
     }
@@ -224,22 +242,142 @@ impl SecretField {
         }
     }
 
-    /// What is shown, as (before the selection, selected, after).
-    fn pieces(&self) -> [SharedString; 3] {
+    /// What is shown: the secret, or a bullet for each of its characters.
+    fn shown(&self) -> SharedString {
+        match self.revealed {
+            true => self.buf.as_str().to_owned().into(),
+            false => BULLET.repeat(self.chars()).into(),
+        }
+    }
+
+    /// An offset in the secret, as one in what is shown.
+    fn to_shown(&self, at: usize) -> usize {
+        match self.revealed {
+            true => at,
+            false => self.buf.as_str()[..at].chars().count() * BULLET.len(),
+        }
+    }
+
+    /// The other way round.
+    fn to_secret(&self, at: usize) -> usize {
+        if self.revealed {
+            return at;
+        }
         let text = self.buf.as_str();
-        let selection = self.buf.selection();
-        let shown = |part: &str| {
-            if self.revealed {
-                SharedString::from(part.to_owned())
-            } else {
-                "\u{2022}".repeat(part.chars().count()).into()
-            }
+        let nth = text.char_indices().nth(at / BULLET.len());
+        nth.map_or(text.len(), |(i, _)| i)
+    }
+
+    /// The character boundary nearest to `x`, or with `under` the start of the
+    /// character that `x` is on.
+    fn offset_at(&self, x: Pixels, under: bool) -> Option<usize> {
+        let painted = self.painted.as_ref()?;
+        let x = x - painted.left;
+        let at = match under {
+            true => painted.line.index_for_x(x.max(px(0.))),
+            false => Some(painted.line.closest_index_for_x(x)),
         };
-        [
-            shown(&text[..selection.start]),
-            shown(&text[selection.clone()]),
-            shown(&text[selection.end..]),
-        ]
+        // Past the end there is no character.
+        Some(at.map_or(self.buf.as_str().len(), |at| self.to_secret(at)))
+    }
+
+    /// One click places the caret (with Shift, selects up to it) and can be
+    /// dragged, two select a word, three everything.
+    fn press(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) {
+        let twice = event.click_count == 2;
+        let Some(at) = self.offset_at(event.position.x, twice) else {
+            return;
+        };
+        match event.click_count {
+            1 => {
+                self.buf.place(at, event.modifiers.shift);
+                self.dragging = true;
+            }
+            2 => self.buf.select_word(at, self.revealed),
+            _ => self.buf.select_all(),
+        }
+        cx.notify();
+    }
+
+    fn drag(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        if !self.dragging {
+            return;
+        }
+        // The button can come up where nobody tells us.
+        if event.pressed_button != Some(MouseButton::Left) {
+            self.dragging = false;
+        } else if let Some(at) = self.offset_at(event.position.x, false) {
+            self.buf.place(at, true);
+            cx.notify();
+        }
+    }
+
+    /// Shapes the text for `area` and says where to paint it.
+    fn lay_out(&mut self, area: Bounds<Pixels>, window: &mut Window) -> (ShapedLine, Pixels) {
+        let shown = self.shown();
+        let style = window.text_style();
+        let size = style.font_size.to_pixels(window.rem_size());
+        let run = style.to_run(shown.len());
+        let line = window.text_system().shape_line(shown, size, &[run], None);
+        // Moved only as far as it takes to keep the caret, one pixel wide, in.
+        let room = area.size.width - px(1.);
+        let caret = line.x_for_index(self.to_shown(self.buf.caret()));
+        self.scroll = (self.scroll)
+            .min(line.width - room)
+            .max(caret - room)
+            .min(caret)
+            .max(px(0.));
+        let left = area.left() - self.scroll;
+        self.painted = Some(Painted {
+            line: line.clone(),
+            left,
+        });
+        (line, left)
+    }
+
+    /// The text, the selection and the caret. Painted here and not built of
+    /// elements, so that the pointer can be mapped back to a character.
+    fn text_line(&self, focused: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        let entity = cx.entity();
+        let selection = self.buf.selection();
+        let [from, to, caret] =
+            [selection.start, selection.end, self.buf.caret()].map(|at| self.to_shown(at));
+        canvas(
+            {
+                let entity = entity.clone();
+                move |area, window, cx| entity.update(cx, |this, _| this.lay_out(area, window))
+            },
+            move |area, (line, left), window, cx| {
+                let height = window.line_height();
+                let top = area.top() + (area.size.height - height) / 2.;
+                let x = |at| left + line.x_for_index(at);
+                if from != to {
+                    let marked =
+                        Bounds::from_corners(point(x(from), top), point(x(to), top + height));
+                    window.paint_quad(fill(marked, color(theme::PLUM)));
+                }
+                let _ = line.paint(point(left, top), height, TextAlign::Left, None, window, cx);
+                if focused {
+                    let tall = theme::at(16.).to_pixels(window.rem_size());
+                    let top = area.top() + (area.size.height - tall) / 2.;
+                    let bar = Bounds::new(point(x(caret), top), size(px(1.), tall));
+                    window.paint_quad(fill(bar, color(theme::TEXT)));
+                }
+                // Anywhere in the window, so that a drag can leave the field.
+                let dragged = entity.clone();
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture {
+                        dragged.update(cx, |this, cx| this.drag(event, cx));
+                    }
+                });
+                window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture {
+                        entity.update(cx, |this, _| this.dragging = false);
+                    }
+                });
+            },
+        )
+        .size_full()
     }
 }
 
@@ -331,8 +469,6 @@ impl Render for SecretField {
         let entity = cx.entity();
         let focus = self.focus.clone();
         let empty = self.buf.is_empty();
-        let backwards = self.buf.caret() == self.buf.selection().start;
-        let [before, selected, after] = self.pieces();
         let caret = || {
             div()
                 .flex_none()
@@ -362,10 +498,12 @@ impl Render for SecretField {
             .flex_1()
             .min_w_0()
             .h_full()
-            .items_center()
-            .overflow_hidden()
-            .whitespace_nowrap()
+            .pl_3()
             .cursor(CursorStyle::IBeam)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event, _, cx| this.press(event, cx)),
+            )
             .on_action(cx.listener(Self::paste))
             .on_action(cx.listener(|_, _: &Swallow, _, _| {}))
             .on_action(cx.listener(|_, _: &Submit, _, cx| cx.emit(SecretEvent::Submit)));
@@ -427,45 +565,25 @@ impl Render for SecretField {
         ));
         on!(input, SelectAll, |t: &mut Self, cx| t.select_all(cx));
 
+        let text = div()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .items_center()
+            .overflow_hidden()
+            .whitespace_nowrap();
+        let text = match empty {
+            true => text.child(caret()).child(
+                div()
+                    .text_color(color(theme::MUTED))
+                    .truncate()
+                    .child(self.label.clone()),
+            ),
+            false => text.child(self.text_line(focused, cx)),
+        };
         let input = input
-            .map(|d| {
-                if empty {
-                    d.child(caret()).child(
-                        div()
-                            .text_color(color(theme::MUTED))
-                            .truncate()
-                            .child(self.label.clone()),
-                    )
-                } else {
-                    let selected = (!selected.is_empty())
-                        .then(|| div().flex_none().bg(color(theme::PLUM)).child(selected));
-                    let (left, right) = match backwards {
-                        true => (None, selected),
-                        false => (selected, None),
-                    };
-                    // A long secret overflows to the left of the caret and to
-                    // the right of what follows it, so the caret never leaves.
-                    d.child(
-                        div()
-                            .flex()
-                            .justify_end()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .child(div().flex_none().child(before))
-                            .children(left),
-                    )
-                    .child(caret())
-                    .child(
-                        div()
-                            .flex()
-                            .flex_1()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .children(right)
-                            .child(div().flex_none().child(after)),
-                    )
-                }
-            })
+            .child(text)
             // Text input is registered during paint; an invisible canvas does that.
             .child(
                 canvas(
@@ -493,7 +611,6 @@ impl Render for SecretField {
             } else {
                 theme::CONTROL_HEIGHT
             })
-            .pl_3()
             .pr(theme::at(if self.tall { 5. } else { 0. }))
             .rounded(theme::RADIUS)
             .bg(color(theme::WELL))
